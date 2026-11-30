@@ -95,6 +95,7 @@ jobs:
         env:
           DJANGO_SETTINGS_MODULE: config.settings.test
           DATABASE_URL: postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_ci
+          TEST_DATABASE_URL: postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_ci
           BACKUP_ENCRYPTION_KEY: "ci-ephemeral-backup-encryption-key-distinct-005"
           SIJARA_ENVIRONMENT: STAGING
           PRIVATE_STORAGE_ROOT: /tmp/sijara_ci_private
