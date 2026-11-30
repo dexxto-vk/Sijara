@@ -1,34 +1,15 @@
-# Laporan Penyelesaian Pengembangan — SIJARA Stage S2
+# Laporan Penyelesaian Pengembangan — SIJARA Stage S2.1 (Audit & Hardening)
 
-**Tahap:** S2 — Database & Data Processing Engine (Penyelarasan P02)  
-**Versi:** `0.3.0`  
+**Tahap:** S2.1 — Source Code Audit, Verification & Hardening (`P02.1`)  
+**Versi:** `0.3.1`  
 **Tanggal:** 30 November 2026  
-**Status Keseluruhan:** `READY FOR REVIEW` (seluruh fitur S2 terimplementasi & 21/21 `pytest` lulus; belum untuk produksi)
+**Status Keseluruhan:** `READY FOR REVIEW` (seluruh celah audit P02.1 telah diperbaiki & 29/29 `pytest` lulus pada SQLite; pengujian PostgreSQL 16 langsung menunggu eksekusi di lingkungan Docker/PostgreSQL)
 
 ---
 
-## A. Ringkasan Eksekutif
-Tahap S2 memperluas repositori S1 menjadi sistem database terpusat dan mesin pemrosesan spreadsheet fleksibel (`Smart Import Engine`). Pembaruan utama mencakup pencatatan pertemuan skrining mentah (`ScreeningRecord` tanpa skoring MMYS penuh), pelacakan riwayat pindah sekolah dan perubahan profil (`ParticipantChangeLog`), periode pelaporan lengkap, deteksi *multi-sheet* Excel, pemetaan kolom otomatis (*exact* + *fuzzy matching* + skor *confidence* + template tersimpan), pencocokan peserta 4 tingkat, *rollback* transaksional dengan alasan wajib dan proteksi data klinis, pencarian/filter lintas periode, serta format tanggal **`dd/mm/yyyy`**.
-
-## B. Matriks Implementasi Fitur (P02)
-
-| Fitur | Fungsi yang Diharapkan | Implementasi Aktual | Status | Catatan |
-| --- | --- | --- | --- | --- |
-| Database Terpusat & Riwayat | Sekolah, Peserta (NIK opsional), Riwayat Sekolah, Sasaran Agregat/Individu, Periode, Skrining Mentah | Seluruh model aktif & terintegrasi di `schools`, `participants`, `imports` | COMPLETED | Kelas `1–12` tanpa sub-kelas |
-| Smart Import Multi-Sheet | Deteksi multi-sheet, abaikan sheet rekap BNBA, pilih baris header / tanpa header | `inspect_workbook_sheets` + `parse_tabular_file` | COMPLETED | `openpyxl read_only=True, data_only=True` |
-| Automatic Column Mapping | Saran exact + fuzzy + indikator confidence + simpan/reuse template | `suggest_column_mapping` + `/import/<id>/mapping/` + `ImportMappingTemplate` | COMPLETED | Dapat dikoreksi manual sebelum commit |
-| Preview, Validasi & Error CSV | Pisahkan warning vs error, unduh baris gagal anti-formula-injection | `/import/<id>/` + `/import/<id>/gagal.csv` | COMPLETED | Data mentah `raw_data` tetap tersimpan |
-| Matching 4 Tingkat & Repeat Screening | Exact, High Confidence, Uncertain, New; tanpa auto-merge nama; skrining ulang sah | `find_duplicate_match` + antrean `NEEDS_REVIEW` | COMPLETED | Skrining ulang menghasilkan `ScreeningRecord` baru |
-| Batch Management & Rollback | Batch ID, hash, durasi, cancel staging, rollback + alasan & blokir dependensi | `commit_import_batch`, `cancel_import_batch`, `rollback_import_batch` | COMPLETED | Semua aksi tercatat di `AuditLog` |
-| Input Manual & Edit Peserta | Tambah/edit peserta, pindah sekolah, sasaran, periode, catat skrining | `/peserta/`, `/peserta/<id>/`, `/peserta/sasaran/` | COMPLETED | Format tanggal `dd/mm/yyyy` |
-| Search & Filter Terpadu | Cari nama/ID/NIK/NISN/sekolah/kelas/kelurahan/usia/periode/rentang tanggal | `search_participants`, `search_screenings`, `/peserta/skrining/` | COMPLETED | Dibatasi RBAC & sekolah |
-| Pemrosesan Latar Belakang Worker | Antrean worker terpisah untuk file sangat besar | Pemrosesan streaming efisien batas 10 MB sinkron | PARTIALLY COMPLETED | Worker DB asinkron penuh dijadwalkan pada S6 |
-
-## C. Perubahan Database & Migrasi
-- `participants/migrations/0003_participantchangelog_screeningrecord_and_more.py`: menambah `ParticipantChangeLog`, `ScreeningRecord`, tipe `ReportingPeriod`, serta kolom pelacakan sumber & kelas pada `TargetSet`/`TargetMember`.
-- `imports/migrations/0003_importbatch_available_sheets_and_more.py` & `0004_...`: menambah `available_sheets`, `detected_headers`, `mapping_confidence`, `period`, `processing_ms`, `rollback_reason`, `rolled_back_by`, `match_level`, dan `created_screening`.
-
-## D. Tinjauan Keamanan S2
-- Upload dibatasi maksimal **10 MB**, ekstensi `.xlsx`/`.csv`, validasi *magic bytes* `PK` untuk `.xlsx`, tidak pernah mengeksekusi formula/macro, dan file sementara selalu dihapus di `finally`.
-- Export CSV baris gagal menerapkan `sanitize_csv_cell` (`'` prefix untuk `=`, `+`, `-`, `@`).
-- Peran `GURU` diblokir (`403`) pada seluruh rute `/peserta/`, `/peserta/sasaran/`, `/peserta/skrining/`, dan `/import/`.
+## A. Ringkasan Audit & Perbaikan yang Dilakukan
+1. **Enkripsi NIK AES-256-GCM & Minimisasi Staging:** Mengganti enkripsi XOR+SHA256 dengan `AESGCM` (`cryptography`), memisahkan `NIK_ENCRYPTION_KEY`, `NIK_ENCRYPTION_KEY_PREVIOUS`, dan `NIK_HASH_PEPPER`, menyediakan `rotate_nik_keys`, serta menyensor/mengenkripsi NIK sebelum disimpan di `ImportRow`. Plaintext NIK hanya dapat didekripsi via `Participant.get_nik()` untuk keperluan export resmi oleh staf Puskesmas berwenang.
+2. **Rollback Otomatis Berbasis `ImportBatchEffect`:** Setiap efek DB (`CREATE_SCHOOL`, `UPDATE_SCHOOL`, `CREATE_PARTICIPANT`, `UPDATE_PARTICIPANT`, `CREATE_ENROLLMENT`, `CREATE_SCREENING`, `CREATE_TARGET_SET`, `UPDATE_TARGET_SET`, `CREATE_TARGET_MEMBER`) kini dilacak otomatis beserta `before_snapshot`. Rollback memulihkan nilai lama secara atomik dan otomatis memblokir penghapusan jika peserta memiliki skrining atau target lain di luar batch.
+3. **Dukungan Penuh Dataset `SCHOOLS` & Perbaikan `INDIVIDUAL_TARGETS`:** Import `SCHOOLS` memetakan NPSN, jenjang, alias, serta mendukung rollback; `INDIVIDUAL_TARGETS` kini menautkan peserta yang sudah ada ke `TargetMember` tanpa membuat duplikat.
+4. **Idempotensi Import, Respons `q1`–`q11`, & Consent Eksplisit:** Berkas identik diblokir secara default kecuali memakai override eksplisit beraudit; seluruh pertanyaan `q1`–`q11` dan kolom pertanyaan tambahan disimpan apa adanya; `ScreeningRecord.consent_status` memakai `UNKNOWN`/`PENDING`/`OBTAINED`/`DECLINED` tanpa asumsi otomatis `True`.
+5. **State Machine, Proteksi ZIP Bomb, `IdSequence` & `pg_trgm`:** Transisi batch ditegakkan di service layer; `.xlsx` dicek ukuran ekstrak maks 50 MB, maks 20 sheet, maks 50.000 baris, maks 150 kolom; ID SIJARA/Screening/Batch memakai `IdSequence` dengan `select_for_update()`; migrasi kondisional `pg_trgm` + `TrigramSimilarity` siap untuk PostgreSQL 16.

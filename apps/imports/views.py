@@ -128,7 +128,14 @@ def import_detail(request, batch_id):
                 resolve_review_row(actor=request.user, row=row, decision=request.POST.get("decision"))
                 messages.info(request, f"Baris #{row.row_number} diperbarui.")
             elif action == "commit":
-                count = commit_import_batch(actor=request.user, batch=batch)
+                override_dup = request.POST.get("override_duplicate") == "yes"
+                override_reason = request.POST.get("override_reason", "")
+                count = commit_import_batch(
+                    actor=request.user,
+                    batch=batch,
+                    override_duplicate=override_dup,
+                    override_reason=override_reason,
+                )
                 messages.success(request, f"Batch {batch.batch_code} tersimpan ({count} entitas).")
             elif action == "cancel":
                 cancel_import_batch(actor=request.user, batch=batch)

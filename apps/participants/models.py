@@ -3,6 +3,7 @@ import uuid
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
+from apps.core.models import IdSequence
 from apps.participants.normalizers import normalize_name
 from apps.participants.security import decrypt_nik, encrypt_nik, hash_nik
 from apps.schools.models import School
@@ -62,17 +63,19 @@ class Participant(models.Model):
             self.nik_hash = None
 
     def get_nik(self) -> str:
+        """Decrypt NIK for authorized official export only."""
         return decrypt_nik(self.nik_encrypted) if self.nik_encrypted else ""
 
     def save(self, *args, **kwargs):
         self.normalized_name = normalize_name(self.full_name)
         if not self.sijara_id:
-            seq = Participant.objects.count() + 1
-            candidate = f"SIJARA-{seq:05d}"
-            while Participant.objects.filter(sijara_id=candidate).exists():
-                seq += 1
+            floor = Participant.objects.count()
+            while True:
+                seq = IdSequence.next_value("participant_sijara_id", floor_value=floor)
                 candidate = f"SIJARA-{seq:05d}"
-            self.sijara_id = candidate
+                if not Participant.objects.filter(sijara_id=candidate).exists():
+                    self.sijara_id = candidate
+                    break
         super().save(*args, **kwargs)
 
     @property
@@ -224,7 +227,7 @@ class TargetMember(models.Model):
 
 
 class ScreeningRecord(models.Model):
-    """Raw screening encounter structure (S2 stores raw responses & traceability; S3 adds scoring engine)."""
+    """Raw screening encounter structure with explicit consent status (never assumed True)."""
 
     class Source(models.TextChoices):
         MANUAL = "MANUAL", "Input Manual"
@@ -235,6 +238,12 @@ class ScreeningRecord(models.Model):
         VERIFIED = "VERIFIED", "Terverifikasi"
         NEEDS_REVIEW = "NEEDS_REVIEW", "Perlu Verifikasi"
 
+    class ConsentStatus(models.TextChoices):
+        UNKNOWN = "UNKNOWN", "Tidak Diketahui"
+        PENDING = "PENDING", "Menunggu Persetujuan"
+        OBTAINED = "OBTAINED", "Diperoleh"
+        DECLINED = "DECLINED", "Menolak"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     screening_code = models.CharField(max_length=32, unique=True, db_index=True, editable=False)
     participant = models.ForeignKey(Participant, on_delete=models.PROTECT, related_name="screening_records")
@@ -244,7 +253,14 @@ class ScreeningRecord(models.Model):
     instrument_code = models.CharField(max_length=40, default="MMYS_10_18", db_index=True)
     instrument_version = models.CharField(max_length=24, default="v1.0")
     raw_responses = models.JSONField(default=dict, blank=True)
-    consent_given = models.BooleanField(default=True)
+    consent_status = models.CharField(
+        max_length=20, choices=ConsentStatus.choices, default=ConsentStatus.UNKNOWN, db_index=True
+    )
+    consent_source = models.CharField(max_length=120, blank=True, default="")
+    consent_timestamp = models.DateTimeField(null=True, blank=True)
+    consent_recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="recorded_consents"
+    )
     bnba_age_range = models.CharField(max_length=16, blank=True, default="")
     age_estimated = models.BooleanField(default=False)
     source = models.CharField(max_length=15, choices=Source.choices, default=Source.MANUAL, db_index=True)
@@ -252,7 +268,9 @@ class ScreeningRecord(models.Model):
     verification_status = models.CharField(
         max_length=20, choices=VerificationStatus.choices, default=VerificationStatus.PENDING, db_index=True
     )
-    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="created_screenings"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -264,14 +282,20 @@ class ScreeningRecord(models.Model):
         verbose_name = "Catatan Skrining"
         verbose_name_plural = "Catatan Skrining"
 
+    @property
+    def consent_given(self) -> bool:
+        return self.consent_status == self.ConsentStatus.OBTAINED
+
     def save(self, *args, **kwargs):
         if not self.screening_code:
-            seq = ScreeningRecord.objects.count() + 1
-            candidate = f"SCR-{timezone.localdate().year}-{seq:05d}"
-            while ScreeningRecord.objects.filter(screening_code=candidate).exists():
-                seq += 1
-                candidate = f"SCR-{timezone.localdate().year}-{seq:05d}"
-            self.screening_code = candidate
+            yr = timezone.localdate().year
+            floor = ScreeningRecord.objects.count()
+            while True:
+                seq = IdSequence.next_value(f"screening_code_{yr}", floor_value=floor)
+                candidate = f"SCR-{yr}-{seq:05d}"
+                if not ScreeningRecord.objects.filter(screening_code=candidate).exists():
+                    self.screening_code = candidate
+                    break
         super().save(*args, **kwargs)
 
     def __str__(self) -> str:

@@ -4,42 +4,38 @@ Seluruh perubahan bermakna pada repositori SIJARA dicatat secara kronologis pada
 
 ---
 
-## [0.3.0] — Tahap S2 (Penyelarasan P02: Database & Data Processing Engine) — 2026-11-30
-
-### Added
-- Model `ScreeningRecord` (penyimpanan respons mentah skrining, `consent_given`, `bnba_age_range`, `age_estimated`, `source`, `import_batch_code`) dan `ParticipantChangeLog` (riwayat perubahan profil per kolom).
-- Halaman Detail Peserta (`/peserta/<uuid>/`) untuk edit profil, pencatatan riwayat pindah sekolah (`Enrollment` historis tanpa menimpa data lama), dan input manual pertemuan skrining baru.
-- Halaman Pencarian & Filter Skrining (`/peserta/skrining/`) lintas periode, rentang tanggal `dd/mm/yyyy`, sekolah, kelas `1–12`, instrumen, dan sumber data.
-- Halaman Pemetaan Kolom interaktif (`/import/<uuid>/mapping/`) dengan deteksi *multi-sheet* (menandai sheet ringkasan/rekap BNBA), saran mapping otomatis (*exact* + *fuzzy matching* dengan indikator persentase *confidence*), serta simpan/pakai ulang `ImportMappingTemplate`.
-- Dukungan penuh format tanggal **`dd/mm/yyyy`** pada seluruh input form dan tampilan tabel/log.
-- Dua berkas contoh 100% sintetis di `tests/fixtures/` (`sample_mmys_sintetis.csv`, `sample_multi_sheet_sintetis.xlsx`) dan suite uji `tests/test_p02_s2_acceptance.py`.
-- Dokumentasi S2: `docs/DEVELOPMENT_REPORT_S2.md` dan `docs/TEST_REPORT_S2.md`.
-
-### Changed
-- `ReportingPeriod` diperluas mendukung tipe `MONTH`, `QUARTER`, `SEMESTER`, `YEAR`, `ACADEMIC_YEAR`, dan `CUSTOM`.
-- `TargetSet` dan `TargetMember` diperluas dengan kolom `grade` (1–12), `academic_year`, dan `source_info`.
-- `ImportBatch` dan `ImportRow` diperluas dengan klasifikasi pencocokan 4 tingkat (`EXACT_MATCH`, `HIGH_CONFIDENCE_POSSIBLE`, `UNCERTAIN`, `NEW`), pemisahan jumlah *warning* vs *error*, pembatalan staging (`CANCELLED`), serta pencatatan `rollback_reason` dan `rolled_back_by`.
-- `find_duplicate_match` kini mengklasifikasikan kecocokan 4 tingkat tanpa pernah menggabungkan otomatis hanya karena nama sama, serta membedakan skrining ulang yang sah pada dataset `SCREENING_RESULTS`.
+## [0.3.1] — Tahap S2.1 (Audit Keamanan, Verifikasi & Hardening P02.1) — 2026-11-30
 
 ### Security
-- Batas maksimal upload berkas `10 MB`, validasi ekstensi `.xlsx`/`.csv`, validasi magic header `PK` untuk `.xlsx`, parsing `openpyxl read_only=True, data_only=True` (tidak mengeksekusi formula/macro), dan pembersihan file sementara otomatis di blok `finally`.
-- Pembatasan akses pencarian skrining di query database (`search_screenings`) agar peran `GURU` hanya melihat sekolahnya sendiri.
+- Mengganti enkripsi NIK kustom (XOR+SHA256) dengan **AES-256-GCM terotentikasi (`cryptography.hazmat.primitives.ciphers.aead.AESGCM`)** menggunakan variabel lingkungan terpisah `NIK_ENCRYPTION_KEY`, `NIK_ENCRYPTION_KEY_ID`, `NIK_ENCRYPTION_KEY_PREVIOUS`, dan `NIK_HASH_PEPPER`.
+- Menambahkan dukungan rotasi kunci berversi (`v2:<key_id>:...`) serta command `python manage.py rotate_nik_keys` untuk memigrasi token lama tanpa kehilangan data.
+- Menghapus seluruh NIK *plaintext* dari `ImportRow.raw_data` (diganti `mask_nik`, mis. `3174••••••••0001`), `ImportRow.normalized_data` (disimpan sebagai `nik_encrypted` + `nik_hash` + `nik_masked`), dan log audit; dekripsi *plaintext* hanya dilakukan melalui `Participant.get_nik()` saat export resmi oleh staf berwenang.
+- Menambahkan proteksi ZIP bomb pada `.xlsx` (batas ukuran *uncompressed* 50 MB, maks 20 worksheet, maks 50.000 baris, maks 150 kolom) serta deteksi encoding & delimiter CSV.
+
+### Added
+- Model `ImportBatchEffect` untuk pelacakan efek database otomatis per baris (`CREATE_SCHOOL`, `UPDATE_SCHOOL`, `CREATE_PARTICIPANT`, `UPDATE_PARTICIPANT`, `CREATE_ENROLLMENT`, `CREATE_SCREENING`, `CREATE_TARGET_SET`, `UPDATE_TARGET_SET`, `CREATE_TARGET_MEMBER`) lengkap dengan `before_snapshot`.
+- Model `IdSequence` (`apps/core/models.py`) dengan `select_for_update()` untuk generasi `sijara_id`, `screening_code`, dan `batch_code` yang aman terhadap konkurensi.
+- Implementasi penuh commit & rollback untuk dataset **`SCHOOLS`** (NPSN, jenjang, alias, pembaruan terkontrol).
+- Migrasi kondisional PostgreSQL `pg_trgm` (`participants/0005_pg_trgm_index.py`) dan pencarian `TrigramSimilarity` dengan fallback `icontains` untuk SQLite.
+- Suite uji hardening `tests/test_p02_1_hardening.py` (8 skenario uji baru; total **29/29 `pytest` lulus**).
+
+### Changed
+- Memperbaiki import `INDIVIDUAL_TARGETS` agar peserta yang sudah ada tetap cocok tanpa diduplikasi dan ditambahkan sebagai `TargetMember`.
+- Mengubah `ScreeningRecord.consent_given` menjadi `consent_status` eksplisit (`UNKNOWN`, `PENDING`, `OBTAINED`, `DECLINED`), `consent_source`, `consent_timestamp`, dan `consent_recorded_by` — data import tanpa bukti persetujuan tidak pernah diasumsikan `OBTAINED`.
+- Memperketat *idempotency* import berdasarkan `(file_hash, dataset_type, period, sheet_name, instrument_code)` dengan blokir default dan opsi *override* eksplisit beraudit.
+- Memperluas penyimpanan respons mentah skrining agar menyimpan **seluruh pertanyaan `q1`–`q11` dan kolom pertanyaan tambahan** tanpa menghitung skor klinis.
+- Menegakkan *state machine* `ImportBatch` di service layer.
 
 ### Database
-- Migrasi `participants.0003_participantchangelog_screeningrecord_and_more`.
-- Migrasi `imports.0003_importbatch_available_sheets_and_more` dan `imports.0004_importrow_created_screening_importrow_match_level_and_more`.
+- Migrasi `core.0001_initial`, `imports.0005_...`, `participants.0004_...`, dan `participants.0005_pg_trgm_index`.
 
 ---
+
+## [0.3.0] — Tahap S2 (Penyelarasan P02: Database & Data Processing Engine) — 2026-11-30
+- Menambahkan `ScreeningRecord`, `ParticipantChangeLog`, `ReportingPeriod` multi-tipe, deteksi *multi-sheet*, *column mapping* + *fuzzy confidence*, dan format tanggal `dd/mm/yyyy`.
 
 ## [0.2.0] — Tahap S1 (Penyelarasan P01: Foundation & Authentication) — 2026-11-30
-
-### Added
-- Batas struktur 14 modul Django sesuai P01: `core`, `accounts`, `schools`, `participants`, `targets`, `screening`, `imports`, `cases`, `documentation`, `analytics`, `reports`, `notifications`, `audit`, dan `archives`.
-- 7 halaman otentikasi lengkap, *login throttling* HTTP `429`, Approval Center Admin lengkap, dan `seed_s1_demo` (opt-in `DEBUG=True`).
-
----
+- Batas 14 modul Django, 7 halaman otentikasi, login throttling, Approval Center Admin, dan `seed_s1_demo` (opt-in `DEBUG=True`).
 
 ## [0.1.0] — Fondasi Awal S1 & Modul Awal S2 — 2026-11-30
-
-### Added
-- Struktur proyek Django 5.2 LTS, Custom UUID `User`, `School`/`SchoolAlias`/`SchoolMembership`, `Participant`/`Enrollment`/`TargetSet`, `AuditEvent`, dan 3 aset logo resmi.
+- Struktur awal Django 5.2 LTS, Custom UUID User, School/Alias/Membership, RBAC, dan 3 logo resmi.

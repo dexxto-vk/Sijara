@@ -178,7 +178,8 @@ def participant_detail(request, participant_id):
                         screening_date=cd["screening_date"],
                         instrument_code=cd["instrument_code"],
                         raw_responses={"notes": cd["notes"]},
-                        consent_given=cd["consent_given"],
+                        consent_status=cd["consent_status"],
+                        consent_source=cd.get("consent_source") or "Formulir Input Manual",
                     )
                     messages.success(request, f"Catatan skrining {rec.screening_code} disimpan (skoring aktif di S3).")
                 return redirect("participants:detail", participant_id=participant.id)

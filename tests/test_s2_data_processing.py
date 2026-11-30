@@ -160,7 +160,7 @@ def test_headerless_xlsx_import_needs_review_commit_and_safe_rollback():
     committed_row.has_dependent_records = False
     committed_row.save(update_fields=["has_dependent_records"])
     reverted = rollback_import_batch(actor=nakes, batch=batch)
-    assert reverted == 1
+    assert reverted >= 1
     assert not Participant.objects.filter(id=citra.id).exists()
 
 

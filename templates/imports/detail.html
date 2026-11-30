@@ -8,7 +8,13 @@
   </div>
   <div class="d-flex gap-2 flex-wrap">
     {% if batch.status == 'VALIDATED' %}
-      <form method="post">{% csrf_token %}<input type="hidden" name="action" value="commit"><button class="btn btn-sijara btn-sm">Konfirmasi &amp; Simpan</button></form>
+      <form method="post" class="d-flex gap-2 align-items-center flex-wrap">{% csrf_token %}<input type="hidden" name="action" value="commit">
+        {% if batch.duplicate_of_batch_code %}
+          <label class="small text-warning fw-semibold"><input type="checkbox" name="override_duplicate" value="yes" required> Override duplikat ({{ batch.duplicate_of_batch_code }})</label>
+          <input type="text" name="override_reason" class="form-control form-control-sm" style="width:200px;" placeholder="Alasan impor ulang..." required>
+        {% endif %}
+        <button class="btn btn-sijara btn-sm">Konfirmasi &amp; Simpan</button>
+      </form>
     {% endif %}
     {% if batch.status != 'COMMITTED' and batch.status != 'ROLLED_BACK' and batch.status != 'CANCELLED' %}
       <a href="{% url 'imports:mapping' batch.id %}" class="btn btn-outline-secondary btn-sm">Ubah Mapping</a>

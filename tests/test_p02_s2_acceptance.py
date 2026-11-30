@@ -125,7 +125,7 @@ def test_p02_multisheet_screening_import_repeat_screening_and_rollback():
         has_header=True,
         header_row=2,
     )
-    commit_import_batch(actor=nakes, batch=batch2)
+    commit_import_batch(actor=nakes, batch=batch2, override_duplicate=True, override_reason="Skrining ulang sah")
     assert ScreeningRecord.objects.filter(participant=andi).count() == 2
 
     # Rollback batch2 removes only second screening while preserving participant and first screening

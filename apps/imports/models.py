@@ -1,8 +1,9 @@
-"""Models for reusable column mapping templates, staged import batches, and 4-tier matching/rollback."""
+"""Models for column mapping templates, import batches, staged rows, and automatic DB effect tracking for safe rollback."""
 import uuid
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
+from apps.core.models import IdSequence
 from apps.participants.models import Participant, ReportingPeriod, ScreeningRecord
 
 
@@ -58,6 +59,8 @@ class ImportBatch(models.Model):
     column_map = models.JSONField(default=dict, blank=True)
     mapping_confidence = models.JSONField(default=dict, blank=True)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.UPLOADED, db_index=True)
+    duplicate_of_batch_code = models.CharField(max_length=40, blank=True, default="")
+    duplicate_override_reason = models.TextField(blank=True, default="")
     total_rows = models.PositiveIntegerField(default=0)
     valid_rows = models.PositiveIntegerField(default=0)
     warning_rows = models.PositiveIntegerField(default=0)
@@ -76,15 +79,20 @@ class ImportBatch(models.Model):
         verbose_name = "Batch Import"
         verbose_name_plural = "Batch Import"
 
+    @property
+    def is_closed(self) -> bool:
+        return self.status in {self.Status.COMMITTED, self.Status.ROLLED_BACK, self.Status.CANCELLED, self.Status.FAILED}
+
     def save(self, *args, **kwargs):
         if not self.batch_code:
             stamp = timezone.localdate().strftime("%Y%m%d")
-            seq = ImportBatch.objects.count() + 1
-            candidate = f"BATCH-{stamp}-{seq:03d}"
-            while ImportBatch.objects.filter(batch_code=candidate).exists():
-                seq += 1
+            floor = ImportBatch.objects.count()
+            while True:
+                seq = IdSequence.next_value(f"import_batch_{stamp}", floor_value=floor)
                 candidate = f"BATCH-{stamp}-{seq:03d}"
-            self.batch_code = candidate
+                if not ImportBatch.objects.filter(batch_code=candidate).exists():
+                    self.batch_code = candidate
+                    break
         super().save(*args, **kwargs)
 
     def __str__(self) -> str:
@@ -96,7 +104,7 @@ class ImportRow(models.Model):
         EXACT_MATCH = "EXACT_MATCH", "Cocok Pasti"
         HIGH_CONFIDENCE_POSSIBLE = "HIGH_CONFIDENCE_POSSIBLE", "Kemungkinan Tinggi"
         UNCERTAIN = "UNCERTAIN", "Perlu Verifikasi"
-        NEW = "NEW", "Peserta Baru"
+        NEW = "NEW", "Entitas Baru"
 
     class State(models.TextChoices):
         VALID = "VALID", "Valid"
@@ -108,8 +116,8 @@ class ImportRow(models.Model):
 
     class ReviewDecision(models.TextChoices):
         PENDING = "PENDING", "Menunggu"
-        CREATE_NEW = "CREATE_NEW", "Buat Peserta Baru"
-        MERGE_EXISTING = "MERGE_EXISTING", "Gabung ke Peserta Ada"
+        CREATE_NEW = "CREATE_NEW", "Buat Baru"
+        MERGE_EXISTING = "MERGE_EXISTING", "Gabung ke Data Ada"
         SKIP = "SKIP", "Lewati Baris"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -137,3 +145,32 @@ class ImportRow(models.Model):
         ordering = ["row_number"]
         verbose_name = "Baris Import"
         verbose_name_plural = "Baris Import"
+
+
+class ImportBatchEffect(models.Model):
+    """Automatic DB effect log per imported row with before_snapshot for safe atomic rollback."""
+
+    class EffectType(models.TextChoices):
+        CREATE_SCHOOL = "CREATE_SCHOOL", "Buat Sekolah"
+        UPDATE_SCHOOL = "UPDATE_SCHOOL", "Perbarui Sekolah"
+        CREATE_PARTICIPANT = "CREATE_PARTICIPANT", "Buat Peserta"
+        UPDATE_PARTICIPANT = "UPDATE_PARTICIPANT", "Perbarui Peserta"
+        CREATE_ENROLLMENT = "CREATE_ENROLLMENT", "Buat Enrollment"
+        CREATE_SCREENING = "CREATE_SCREENING", "Buat Skrining"
+        CREATE_TARGET_SET = "CREATE_TARGET_SET", "Buat TargetSet"
+        UPDATE_TARGET_SET = "UPDATE_TARGET_SET", "Perbarui TargetSet"
+        CREATE_TARGET_MEMBER = "CREATE_TARGET_MEMBER", "Buat TargetMember"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    batch = models.ForeignKey(ImportBatch, on_delete=models.CASCADE, related_name="effects")
+    row = models.ForeignKey(ImportRow, null=True, blank=True, on_delete=models.SET_NULL, related_name="effects")
+    effect_type = models.CharField(max_length=32, choices=EffectType.choices, db_index=True)
+    object_id = models.UUIDField(db_index=True)
+    before_snapshot = models.JSONField(default=dict, blank=True)
+    reverted = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Efek Database Batch"
+        verbose_name_plural = "Efek Database Batch"

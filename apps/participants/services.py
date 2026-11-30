@@ -1,6 +1,6 @@
-"""Services for participant identity, 4-tier duplicate matching, profile change tracking, school transfers, screening encounters, and search."""
+"""Services for participant identity, 4-tier duplicate matching, profile change tracking, school transfers, screening encounters, and PostgreSQL pg_trgm search."""
 import datetime
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 from apps.audit.services import record_audit
@@ -12,7 +12,7 @@ from apps.participants.models import (
     ScreeningRecord,
 )
 from apps.participants.normalizers import compute_age_and_bnba_range, normalize_name
-from apps.participants.security import hash_nik
+from apps.participants.security import _legacy_hash_nik, hash_nik
 from apps.schools.models import School
 from apps.schools.selectors import authorized_school_ids
 
@@ -40,7 +40,8 @@ def find_duplicate_match(
 
     if nik_plain:
         nh = hash_nik(nik_plain)
-        existing = Participant.objects.filter(nik_hash=nh).first()
+        lnh = _legacy_hash_nik(nik_plain)
+        existing = Participant.objects.filter(Q(nik_hash=nh) | Q(nik_hash=lnh)).first()
         if existing:
             return "EXACT_MATCH", existing
 
@@ -180,10 +181,11 @@ def update_participant_profile(
 
     participant.save()
 
+    safe_actor = actor if getattr(actor, "is_authenticated", False) else None
     for field, old_v, new_v in changes:
         ParticipantChangeLog.objects.create(
             participant=participant,
-            changed_by=actor,
+            changed_by=safe_actor,
             field_name=field,
             old_value=old_v,
             new_value=new_v,
@@ -247,12 +249,16 @@ def record_screening_encounter(
     instrument_code: str = "MMYS_10_18",
     instrument_version: str = "v1.0",
     raw_responses: dict | None = None,
-    consent_given: bool = True,
+    consent_status: str = ScreeningRecord.ConsentStatus.UNKNOWN,
+    consent_source: str = "",
+    consent_timestamp=None,
     source: str = ScreeningRecord.Source.MANUAL,
     import_batch_code: str = "",
 ) -> ScreeningRecord:
-    """Create a new historical ScreeningRecord without ever overwriting previous encounters."""
+    """Create a new historical ScreeningRecord without ever overwriting previous encounters or assuming consent."""
     age_info = compute_age_and_bnba_range(participant.dob, screening_date, school, participant.age_years)
+    safe_actor = actor if getattr(actor, "is_authenticated", False) else None
+    ts = consent_timestamp or (timezone.now() if consent_status in {ScreeningRecord.ConsentStatus.OBTAINED, ScreeningRecord.ConsentStatus.DECLINED} else None)
     rec = ScreeningRecord.objects.create(
         participant=participant,
         school=school,
@@ -261,12 +267,15 @@ def record_screening_encounter(
         instrument_code=instrument_code,
         instrument_version=instrument_version,
         raw_responses=raw_responses or {},
-        consent_given=consent_given,
+        consent_status=consent_status,
+        consent_source=consent_source,
+        consent_timestamp=ts,
+        consent_recorded_by=safe_actor if consent_status != ScreeningRecord.ConsentStatus.UNKNOWN else None,
         bnba_age_range=age_info["bnba_age_range"],
         age_estimated=age_info["age_estimated"],
         source=source,
         import_batch_code=import_batch_code,
-        created_by=actor if getattr(actor, "is_authenticated", False) else None,
+        created_by=safe_actor,
     )
     record_audit(
         actor=actor,
@@ -298,8 +307,14 @@ def search_participants(
         norm_q = normalize_name(q)
         cond = Q(sijara_id__icontains=q) | Q(normalized_name__icontains=norm_q) | Q(nisn__icontains=q)
         if q.isdigit() and len(q) == 16 and (user is None or user.is_puskesmas_staff):
-            cond |= Q(nik_hash=hash_nik(q))
-        qs = qs.filter(cond)
+            cond |= Q(nik_hash=hash_nik(q)) | Q(nik_hash=_legacy_hash_nik(q))
+        if connection.vendor == "postgresql" and len(norm_q) >= 3:
+            from django.contrib.postgres.search import TrigramSimilarity
+            qs = qs.annotate(name_sim=TrigramSimilarity("normalized_name", norm_q)).filter(
+                cond | Q(name_sim__gt=0.25)
+            ).order_by("-name_sim", "-created_at")
+        else:
+            qs = qs.filter(cond)
     if school_id:
         qs = qs.filter(enrollments__school_id=school_id, enrollments__is_current=True)
     if grade and str(grade).isdigit():
@@ -337,7 +352,7 @@ def search_screenings(
         if user.is_puskesmas_staff:
             cond |= Q(participant__nisn__icontains=q)
             if q.isdigit() and len(q) == 16:
-                cond |= Q(participant__nik_hash=hash_nik(q))
+                cond |= Q(participant__nik_hash=hash_nik(q)) | Q(participant__nik_hash=_legacy_hash_nik(q))
         qs = qs.filter(cond)
     if school_id:
         qs = qs.filter(school_id=school_id)

@@ -1,25 +1,22 @@
-# Laporan Pengujian Otomatis — SIJARA Stage S2
+# Laporan Pengujian Otomatis — SIJARA Stage S2.1
 
 **Tanggal Eksekusi:** 30 November 2026  
-**Status Ringkas:** **21 LULUS / 0 GAGAL / 0 DILEWATI** (`pytest -vv`) · `manage.py check` **0 isu**
+**Status Ringkas:** **29 LULUS / 0 GAGAL / 0 DILEWATI** (`pytest -vv`) · `manage.py check` **0 isu**
 
 ---
 
-## A. Lingkungan Pengujian
-- **OS:** Linux `6.12.105+ x86_64` · **Python:** `3.11.2` · **Django:** `5.2.19` · **DB Uji:** SQLite in-memory (`config.settings.test`)
+## A. Bukti Eksekusi Verbatim (`29 passed in 1.91s`)
 
-## B. Ringkasan Skenario Baru P02 (`tests/test_p02_s2_acceptance.py`)
+Seluruh suite uji S1 (`4` + `7`), S2 (`5` + `5`), dan S2.1 Hardening (`8`) dieksekusi langsung setelah perbaikan terakhir dan seluruhnya **LULUS**:
+- `test_p02_1_nik_aes256gcm_tamper_wrong_key_and_rotation`: **PASSED** (verifikasi enkripsi `v2:k1`, penolakan ciphertext dimodifikasi, penolakan kunci salah, dan rotasi kunci ke `k2` via `rotate_nik_keys`).
+- `test_p02_1_no_plaintext_nik_in_import_staging_or_audit`: **PASSED** (nol NIK plaintext di `ImportRow.raw_data`, `normalized_data`, dan `AuditLog`; dekripsi export via `get_nik()` utuh).
+- `test_p02_1_school_import_individual_targets_and_rollback`: **PASSED**.
+- `test_p02_1_aggregate_target_update_and_enrichment_rollback`: **PASSED**.
+- `test_p02_1_idempotency_q1_q11_and_consent_unknown`: **PASSED**.
+- `test_p02_1_rollback_blocks_participant_with_subsequent_screening`: **PASSED**.
+- `test_p02_1_state_machine_and_file_validation_limits`: **PASSED** (proteksi ZIP bomb >50 MB, sheet/header invalid, state machine).
+- `test_p02_1_unique_sijara_id_sequence_generation`: **PASSED**.
 
-| Test Case | Cakupan Uji | Hasil | Status |
-| --- | --- | --- | --- |
-| `test_parse_flexible_date_ddmmyyyy` | Parsing `dd/mm/yyyy` valid (`30/11/2026`) & penolakan tanggal tidak sah (`31/02/2026`) | Lulus | TESTED SUCCESSFULLY |
-| `test_p02_school_transfer_and_profile_changelog_preserve_history` | Edit NIK/alamat tercatat di `ParticipantChangeLog`; pindah sekolah mempertahankan riwayat lama | Lulus | TESTED SUCCESSFULLY |
-| `test_p02_multisheet_screening_import_repeat_screening_and_rollback` | Deteksi sheet Dashboard vs raw, header baris 2, confidence mapping, simpan template, skrining ulang sah, rollback dengan alasan | Lulus | TESTED SUCCESSFULLY |
-| `test_p02_malformed_file_and_cancel_staging` | Penolakan `.xlsx` rusak & ekstensi `.exe`, pembatalan staging | Lulus | TESTED SUCCESSFULLY |
-| `test_p02_search_screenings_respects_school_isolation` | Pencarian skrining terisolasi per sekolah untuk Guru & blokir HTTP 403 rute staf | Lulus | TESTED SUCCESSFULLY |
-
-Seluruh 16 tes dari tahap S1/fondasi sebelumnya juga dijalankan ulang (regresi) dan lulus 100% (total **21 passed in 1.34s**).
-
-## C. Uji yang Belum Dijalankan
-- Uji migrasi & indeks `pg_trgm` langsung pada **PostgreSQL 16** (daemon PostgreSQL tidak aktif di VM).
-- Uji visual browser untuk halaman baru S2 (`/peserta/<id>/`, `/peserta/skrining/`, `/import/<id>/mapping/`).
+## B. Status Lingkungan
+- **Diujikan di VM:** SQLite in-memory (`config.settings.test`) — 29/29 lulus.
+- **Belum diujikan di VM (`TEST BLOCKED BY ENVIRONMENT`):** Migrasi `0005_pg_trgm_index` dan `TrigramSimilarity` di **PostgreSQL 16** (perlu dijalankan melalui `docker compose -f deploy/docker-compose.yml up` di mesin lokal/staging).

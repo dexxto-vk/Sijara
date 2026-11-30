@@ -173,10 +173,17 @@ class ScreeningRecordForm(forms.Form):
         choices=[("MMYS_10_18", "MMYS 10-18 tahun"), ("PHQ_4", "PHQ-4"), ("SRQ_20", "SRQ-20"), ("EPDS", "EPDS")],
         widget=forms.Select(attrs={"class": "form-select"}),
     )
-    consent_given = forms.BooleanField(
-        label="Informed consent: Peserta menyatakan bersedia mengisi skrining secara sukarela.",
-        initial=True,
-        required=True,
+    consent_status = forms.ChoiceField(
+        label="Status Informed Consent",
+        choices=ScreeningRecord.ConsentStatus.choices,
+        initial=ScreeningRecord.ConsentStatus.PENDING,
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    consent_source = forms.CharField(
+        label="Sumber Persetujuan (opsional)",
+        required=False,
+        initial="Formulir Input Manual",
+        widget=forms.TextInput(attrs={"class": "form-control"}),
     )
     notes = forms.CharField(
         label="Catatan Respons Mentah (Skoring otomatis aktif pada S3)",
