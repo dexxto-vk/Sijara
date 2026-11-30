@@ -1,10 +1,12 @@
-name: SIJARA CI Quality & Security Gate
+name: SIJARA CI Quality, Security, DR & Browser E2E Gate
 
 on:
   push:
     branches: [main, develop]
+    tags: ["v*"]
   pull_request:
     branches: [main, develop]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -38,14 +40,17 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
-      - name: Install dependencies & QA tools
+      - name: Install PostgreSQL 16 client, Chromium driver & Python dependencies
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-16 chromium-browser chromium-chromedriver || \
+            sudo apt-get install -y -qq postgresql-client chromium chromium-driver
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install ruff bandit pip-audit
+          pip install ruff bandit pip-audit psutil selenium
 
       - name: Lint & format check (Ruff)
-        run: ruff check apps config tests
+        run: ruff check apps config tests scripts
 
       - name: Static security analysis (Bandit)
         run: bandit -r apps config -ll -x "*/migrations/*"
@@ -61,7 +66,7 @@ jobs:
           python manage.py check
           python manage.py makemigrations --check --dry-run
 
-      - name: Django deployment security check (staging/production)
+      - name: Django deployment security check (production profile, 4 distinct keys)
         env:
           DJANGO_SETTINGS_MODULE: config.settings.production
           SECRET_KEY: "ci-ephemeral-secret-key-at-least-fifty-characters-long-0123456789"
@@ -72,10 +77,66 @@ jobs:
           NIK_HASH_PEPPER: "ci-ephemeral-nik-hash-pepper-distinct-002"
           ARCHIVE_ENCRYPTION_KEY: "ci-ephemeral-archive-encryption-key-distinct-003"
           MFA_ENCRYPTION_KEY: "ci-ephemeral-mfa-encryption-key-distinct-004"
+          BACKUP_ENCRYPTION_KEY: "ci-ephemeral-backup-encryption-key-distinct-005"
         run: python manage.py check --deploy --fail-level WARNING
 
-      - name: Full automated regression & S7 acceptance suite (PostgreSQL 16)
+      - name: Full automated regression & P07.1 remediation suite (PostgreSQL 16)
         env:
           DJANGO_SETTINGS_MODULE: config.settings.test
           TEST_DATABASE_URL: postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_ci
         run: python -m pytest -vv
+
+      - name: Encrypted Backup, Isolated Restore & DeletionManifest Reconciliation DR Test (PostgreSQL 16)
+        env:
+          DJANGO_SETTINGS_MODULE: config.settings.test
+          DATABASE_URL: postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_ci
+          BACKUP_ENCRYPTION_KEY: "ci-ephemeral-backup-encryption-key-distinct-005"
+          SIJARA_ENVIRONMENT: STAGING
+          PRIVATE_STORAGE_ROOT: /tmp/sijara_ci_private
+        run: |
+          mkdir -p /tmp/sijara_ci_private /tmp/sijara_ci_backups
+          echo "synthetic-private-artifact" > /tmp/sijara_ci_private/sample.txt
+          python manage.py migrate --noinput
+          sh deploy/scripts/backup.sh /tmp/sijara_ci_backups
+          PKG=$(ls -1 /tmp/sijara_ci_backups/*.sijara.bkp.enc | head -n1)
+          MAN=$(ls -1 /tmp/sijara_ci_backups/*.manifest.json | head -n1)
+          sh deploy/scripts/restore.sh "$PKG" "$MAN"
+
+      - name: Real Headless Chromium + Selenium Browser E2E Verification
+        env:
+          DJANGO_SETTINGS_MODULE: config.settings.local
+          DATABASE_URL: sqlite:////tmp/sijara_ci_e2e.sqlite3
+          SIJARA_ENVIRONMENT: LOCAL
+          REQUIRE_PRIVILEGED_MFA: "False"
+        run: |
+          python manage.py migrate --noinput
+          python manage.py collectstatic --noinput
+          python - << 'EOF'
+          import django; django.setup()
+          import datetime
+          from apps.accounts.models import User
+          from apps.schools.models import School, SchoolMembership
+          from apps.participants.models import Participant, Enrollment, ReportingPeriod, ScreeningRecord
+          from apps.cases.models import FollowUpCase
+          def mk(email, role, name):
+              return User.objects.create_user(
+                  email=email, password="SijaraPass123!", full_name=name, role=role,
+                  approval_status=User.ApprovalStatus.APPROVED, is_active=True, is_staff=(role=="ADMIN"),
+              )
+          admin = mk("admin_e2e@sijara.local", User.Role.ADMIN, "Admin E2E")
+          mk("nakes_e2e@sijara.local", User.Role.NAKES, "Nakes E2E")
+          guru = mk("guru_e2e@sijara.local", User.Role.GURU, "Guru BK E2E")
+          sch = School.objects.create(npsn="20107199", name="SMPN Cilandak E2E", kelurahan="Cilandak Barat")
+          SchoolMembership.objects.create(user=guru, school=sch)
+          per = ReportingPeriod.objects.create(code="E2E-2026", year=2026, label="2026", start_date=datetime.date(2026,1,1), end_date=datetime.date(2026,12,31))
+          for i in range(2):
+              p = Participant.objects.create(sijara_id=f"SJR-E2E-{i:03d}", full_name=f"Siswa E2E {i}", normalized_name=f"siswa e2e {i}")
+              Enrollment.objects.create(participant=p, school=sch, grade=8, school_year="2026/2027", is_current=True)
+              ScreeningRecord.objects.create(screening_code=f"SCR-E2E-{i:03d}", participant=p, school=sch, period=per, screening_date=datetime.date(2026,5,10), created_by=admin)
+              FollowUpCase.objects.create(participant=p, school=sch, reporting_period=per, status=FollowUpCase.Status.FOLLOW_UP_IN_PROGRESS, created_by=admin)
+          EOF
+          python manage.py runserver 127.0.0.1:8765 --noreload &
+          SRV_PID=$!
+          sleep 3
+          python scripts/browser_e2e_selenium.py
+          kill $SRV_PID || true

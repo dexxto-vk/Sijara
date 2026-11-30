@@ -11,7 +11,6 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.analytics.models import ReportRun
-from apps.analytics.selectors import is_analytics_simulation_mode
 from apps.audit.services import record_audit
 from apps.cases.models import FollowUpCase
 from apps.notifications.models import Notification
@@ -32,6 +31,22 @@ from apps.retention.policies import (
     get_active_retention_policy,
 )
 from apps.screening.models import RiskIndicator, ScoringExecution, ScreeningResult
+
+VALID_SIJARA_ENVIRONMENTS = {"LOCAL", "SIMULATION", "STAGING", "PRODUCTION", "TEST"}
+SIMULATION_ALLOWED_ENVIRONMENTS = {"LOCAL", "SIMULATION", "TEST"}
+
+
+def get_authoritative_environment() -> str:
+    """
+    Return the authoritative application environment from settings.SIJARA_ENVIRONMENT.
+    Fails closed if missing, empty, or unrecognized. NEVER inspects clinical algorithm state.
+    """
+    env = (getattr(settings, "SIJARA_ENVIRONMENT", "") or "").strip().upper()
+    if env not in VALID_SIJARA_ENVIRONMENTS:
+        raise ValidationError(
+            "Konfigurasi SIJARA_ENVIRONMENT tidak valid atau kosong; eksekusi purge diblokir (fail-closed)."
+        )
+    return env
 
 
 def _compute_preview_fingerprint(screenings: list[ScreeningRecord]) -> tuple[dict, str]:
@@ -77,7 +92,7 @@ def create_retention_batch(
         reference_year=ref_year,
         cutoff_year=cutoff_year,
         is_dry_run=is_dry_run,
-        is_simulation_run=is_analytics_simulation_mode(),
+        is_simulation_run=(get_authoritative_environment() in SIMULATION_ALLOWED_ENVIRONMENTS),
         lifecycle_state=state,
         summary_counts={
             "active_screenings": elig["active_screenings_count"],
@@ -152,10 +167,12 @@ def execute_authorized_purge(
     if batch.lock_active:
         raise ValidationError("Batch retensi sedang dikunci oleh proses lain.")
 
+    env = get_authoritative_environment()
     pol = get_active_retention_policy()
-    if not dry_run and not batch.is_simulation_run and not pol.production_purge_approved:
+    # Authoritative environment check (fail-closed): NEVER trust batch.is_simulation_run or MMYS algorithm status!
+    if env in {"PRODUCTION", "STAGING"} and not dry_run and not pol.production_purge_approved:
         raise ValidationError(
-            "Penghapusan produksi terkunci (RetentionPolicy.production_purge_approved = False). "
+            f"Penghapusan permanen pada lingkungan {env} terkunci (RetentionPolicy.production_purge_approved = False). "
             "Diperlukan persetujuan formal kebijakan retensi sebelum purge produksi."
         )
 

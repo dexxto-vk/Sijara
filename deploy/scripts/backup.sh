@@ -1,29 +1,49 @@
 #!/usr/bin/env sh
-# SIJARA Consistent Backup Script (PostgreSQL + PRIVATE_STORAGE_ROOT)
-# NEVER bundles .env or encryption keys (NIK_ENCRYPTION_KEY, ARCHIVE_ENCRYPTION_KEY, MFA_ENCRYPTION_KEY).
+# SIJARA Encrypted Consistent Backup Script (v0.8.1 — AES-256-GCM / SIJARA_BKP_V1)
+# - Covers PostgreSQL + PRIVATE_STORAGE_ROOT consistently
+# - Encrypts with dedicated BACKUP_ENCRYPTION_KEY before writing final archive
+# - Produces non-sensitive external JSON manifest with SHA-256 checksums
+# - NEVER bundles .env or encryption keys (NIK, ARCHIVE, MFA, BACKUP)
+# - Cleans up ALL plaintext temporary files on exit or error (zero retained plaintext)
 set -eu
 
 BACKUP_DIR="${1:-./backups}"
 TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-TARGET_DIR="${BACKUP_DIR}/sijara_backup_${TIMESTAMP}"
 PRIVATE_DIR="${PRIVATE_STORAGE_ROOT:-/data/private_storage}"
+PYTHON_BIN="${PYTHON_BIN:-python3}"
 
-mkdir -p "${TARGET_DIR}"
+: "${DATABASE_URL:?DATABASE_URL wajib diisi}"
+: "${BACKUP_ENCRYPTION_KEY:?BACKUP_ENCRYPTION_KEY wajib diisi (kunci terpisah khusus backup)}"
 
-echo "[BACKUP] Dumping PostgreSQL database..."
-pg_dump --format=custom --no-owner --no-privileges "${DATABASE_URL:?DATABASE_URL wajib diisi}" \
-    -f "${TARGET_DIR}/database.dump"
+mkdir -p "${BACKUP_DIR}"
+WORK_TMP="$(mktemp -d "${BACKUP_DIR}/.sijara_bkp_tmp_XXXXXX")"
+cleanup() {
+    rm -rf "${WORK_TMP}"
+}
+trap cleanup EXIT INT TERM
 
-echo "[BACKUP] Archiving PRIVATE_STORAGE_ROOT (${PRIVATE_DIR})..."
-if [ -d "${PRIVATE_DIR}" ]; then
-    tar -czf "${TARGET_DIR}/private_storage.tar.gz" -C "${PRIVATE_DIR}" .
-else
-    mkdir -p "${PRIVATE_DIR}"
-    tar -czf "${TARGET_DIR}/private_storage.tar.gz" -C "${PRIVATE_DIR}" .
-fi
+OUT_PACKAGE="${BACKUP_DIR}/sijara_backup_${TIMESTAMP}.sijara.bkp.enc"
+OUT_MANIFEST="${BACKUP_DIR}/sijara_backup_${TIMESTAMP}.manifest.json"
 
-echo "[BACKUP] Generating SHA-256 checksums..."
-(cd "${TARGET_DIR}" && sha256sum database.dump private_storage.tar.gz > SHA256SUMS.txt)
+echo "[BACKUP] Dumping PostgreSQL database into isolated temporary workspace..."
+pg_dump --format=custom --no-owner --no-privileges "${DATABASE_URL}" \
+    -f "${WORK_TMP}/database.dump"
 
-echo "[BACKUP] Completed: ${TARGET_DIR}"
-echo "[BACKUP] REMINDER: Encryption keys are intentionally excluded. Store keys separately in a secret manager."
+echo "[BACKUP] Encrypting database.dump + PRIVATE_STORAGE_ROOT (${PRIVATE_DIR}) with AES-256-GCM (SIJARA_BKP_V1)..."
+"${PYTHON_BIN}" -m apps.retention.backup_crypto encrypt \
+    --db-dump "${WORK_TMP}/database.dump" \
+    --private-dir "${PRIVATE_DIR}" \
+    --out-package "${OUT_PACKAGE}" \
+    --out-manifest "${OUT_MANIFEST}" \
+    --environment "${SIJARA_ENVIRONMENT:-LOCAL}"
+
+echo "[BACKUP] Verifying encrypted backup package integrity (SHA-256 + AES-GCM tag)..."
+"${PYTHON_BIN}" -m apps.retention.backup_crypto verify \
+    --package "${OUT_PACKAGE}" \
+    --manifest "${OUT_MANIFEST}"
+
+echo "[BACKUP] Completed encrypted backup:"
+echo "  Package : ${OUT_PACKAGE}"
+echo "  Manifest: ${OUT_MANIFEST}"
+echo "[BACKUP] Plaintext temporary workspace will be removed automatically."
+echo "[BACKUP] REMINDER: All encryption keys are intentionally excluded. Store keys separately in a secret manager."

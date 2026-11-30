@@ -1,4 +1,4 @@
-"""Base settings for SIJARA modular monolith (v0.8.0)."""
+"""Base settings for SIJARA modular monolith (v0.8.1)."""
 import os
 from pathlib import Path
 
@@ -158,7 +158,7 @@ LOGGING = {
     "root": {"handlers": ["console"], "level": "INFO"},
 }
 
-# Cryptographic key separation (overridden with mandatory env vars in staging/production)
+# Cryptographic key separation (overridden with mandatory distinct env vars in staging/production)
 NIK_ENCRYPTION_KEY = os.environ.get("NIK_ENCRYPTION_KEY", SECRET_KEY)
 NIK_ENCRYPTION_KEY_ID = os.environ.get("NIK_ENCRYPTION_KEY_ID", "k1")
 NIK_ENCRYPTION_KEY_PREVIOUS = os.environ.get("NIK_ENCRYPTION_KEY_PREVIOUS", "")
@@ -174,3 +174,8 @@ MFA_ENCRYPTION_KEY = os.environ.get("MFA_ENCRYPTION_KEY", f"{SECRET_KEY}:mfa-dev
 MFA_ENCRYPTION_KEY_ID = os.environ.get("MFA_ENCRYPTION_KEY_ID", "mk1")
 MFA_ENCRYPTION_KEY_PREVIOUS = os.environ.get("MFA_ENCRYPTION_KEY_PREVIOUS", "")
 MFA_ISSUER_NAME = os.environ.get("MFA_ISSUER_NAME", "SIJARA Puskesmas Cilandak")
+
+# Encrypted Backup at Rest (strictly separate from NIK, Archive, and MFA keys)
+BACKUP_ENCRYPTION_KEY = os.environ.get("BACKUP_ENCRYPTION_KEY", f"{SECRET_KEY}:backup-dev-separate")
+BACKUP_ENCRYPTION_KEY_ID = os.environ.get("BACKUP_ENCRYPTION_KEY_ID", "bk1")
+BACKUP_ENCRYPTION_KEY_PREVIOUS = os.environ.get("BACKUP_ENCRYPTION_KEY_PREVIOUS", "")

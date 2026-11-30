@@ -34,6 +34,6 @@ def healthz_view(request):
         "database": "ok" if db_ok else "error",
         "private_storage": "ok" if storage_ok else "error",
         "environment": getattr(settings, "SIJARA_ENVIRONMENT", "LOCAL"),
-        "version": "0.8.0",
+        "version": "0.8.1",
     }
     return JsonResponse(payload, status=200 if healthy else 503)

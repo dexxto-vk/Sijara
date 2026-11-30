@@ -62,7 +62,10 @@ def login_view(request):
             user = form.get_user()
             clear_failed_login(ip, user.email)
             login(request, user)
+            request.session["user_session_version"] = user.session_version
+            request.session["fresh_auth_ts"] = int(__import__("time").time())
             request.session.pop("mfa_verified_user_id", None)
+            request.session.pop("mfa_verified_session_version", None)
             record_audit(
                 actor=user,
                 action="auth.login",
@@ -377,6 +380,20 @@ def mfa_enroll_view(request):
     if not is_privileged_user(request.user):
         raise PermissionDenied("Pendaftaran MFA hanya berlaku untuk akun ADMIN dan PJ Keswa.")
 
+    # If user already has an active confirmed MFA device, require fresh auth AND MFA verification before re-enrollment!
+    has_active = MFADevice.objects.filter(user=request.user, is_confirmed=True).exists()
+    if has_active:
+        mfa_verified = (
+            request.session.get("mfa_verified_user_id") == str(request.user.id)
+            and request.session.get("mfa_verified_session_version") == request.user.session_version
+        )
+        fresh_ts = request.session.get("fresh_auth_ts")
+        is_fresh = bool(fresh_ts and (__import__("time").time() - int(fresh_ts)) <= 600)
+        if getattr(settings, "REQUIRE_PRIVILEGED_MFA", False) and not mfa_verified:
+            return redirect("accounts:mfa_verify")
+        if not is_fresh:
+            raise PermissionDenied("Autentikasi ulang diperlukan sebelum mendaftarkan ulang perangkat MFA aktif.")
+
     ip = _client_ip(request)
     if request.method == "POST":
         if is_mfa_throttled(request.user, ip):
@@ -385,7 +402,9 @@ def mfa_enroll_view(request):
         otp_code = request.POST.get("otp_code", "")
         try:
             recovery_codes = confirm_mfa_enrollment(user=request.user, otp_code=otp_code, ip_addr=ip)
+            request.session["user_session_version"] = request.user.session_version
             request.session["mfa_verified_user_id"] = str(request.user.id)
+            request.session["mfa_verified_session_version"] = request.user.session_version
             messages.success(request, "MFA TOTP berhasil diaktifkan.")
             return render(request, "accounts/mfa_enroll.html", {"recovery_codes": recovery_codes})
         except ValidationError as exc:
@@ -399,6 +418,7 @@ def mfa_enroll_view(request):
         {
             "secret_display": data["secret_display"],
             "provisioning_uri": data["provisioning_uri"],
+            "has_existing_active": has_active,
         },
     )
 
@@ -418,7 +438,9 @@ def mfa_verify_view(request):
         token = request.POST.get("token", "")
         try:
             verify_mfa_token(user=request.user, token=token, ip_addr=ip)
+            request.session["user_session_version"] = request.user.session_version
             request.session["mfa_verified_user_id"] = str(request.user.id)
+            request.session["mfa_verified_session_version"] = request.user.session_version
             return redirect("accounts:post_login_redirect")
         except ValidationError as exc:
             msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
@@ -431,11 +453,19 @@ def mfa_verify_view(request):
 def mfa_admin_reset_view(request, user_id):
     if request.method != "POST":
         raise PermissionDenied("Hanya metode POST yang diizinkan.")
+    # Explicit defense-in-depth: require MFA-verified ADMIN session when REQUIRE_PRIVILEGED_MFA=True
+    if getattr(settings, "REQUIRE_PRIVILEGED_MFA", False):
+        mfa_ok = (
+            request.session.get("mfa_verified_user_id") == str(request.user.id)
+            and request.session.get("mfa_verified_session_version") == request.user.session_version
+        )
+        if not mfa_ok:
+            raise PermissionDenied("Administrator wajib menyelesaikan verifikasi MFA sebelum mereset MFA pengguna lain.")
     target_user = get_object_or_404(User, id=user_id)
     justification = request.POST.get("justification", "")
     try:
         admin_reset_user_mfa(admin_user=request.user, target_user=target_user, justification=justification)
-        messages.success(request, f"MFA untuk {target_user.full_name} berhasil direset.")
+        messages.success(request, f"MFA untuk {target_user.full_name} berhasil direset dan sesi lama dicabut.")
     except (PermissionDenied, ValidationError) as exc:
         msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
         messages.error(request, msg)

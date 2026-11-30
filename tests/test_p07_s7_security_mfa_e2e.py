@@ -238,7 +238,7 @@ def test_s7_security_headers_csp_no_cdn_open_redirect_path_traversal_and_healthz
     assert h_data["status"] == "ok"
     assert h_data["database"] == "ok"
     assert h_data["private_storage"] == "ok"
-    assert h_data["version"] == "0.8.0"
+    assert h_data["version"] == "0.8.1"
 
 
 @pytest.mark.django_db
@@ -370,15 +370,14 @@ def test_s7_end_to_end_workflows_a_through_i(s7_users, tmp_path):
 
         policy = get_active_retention_policy()
         assert policy.production_purge_approved is False
-        batch.is_simulation_run = False
-        batch.save(update_fields=["is_simulation_run"])
-        with pytest.raises(ValidationError, match="production_purge_approved"):
-            execute_authorized_purge(
-                admin_user=admin,
-                batch=batch,
-                justification="Uji kunci produksi S7 harus ditolak karena production_purge_approved=False.",
-                dry_run=False,
-            )
+        with override_settings(SIJARA_ENVIRONMENT="PRODUCTION"):
+            with pytest.raises(ValidationError, match="production_purge_approved"):
+                execute_authorized_purge(
+                    admin_user=admin,
+                    batch=batch,
+                    justification="Uji kunci produksi S7 harus ditolak karena production_purge_approved=False.",
+                    dry_run=False,
+                )
 
         restored = restore_archived_case(
             actor=pj,

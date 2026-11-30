@@ -26,15 +26,15 @@
   <div class="col-md-3 col-sm-6">
     <div class="sijara-card p-3 h-100">
       <div class="small text-muted fw-semibold">Siswa Diskrining</div>
-      <div class="fs-2 fw-bold" style="color: var(--sijara-teal);">{{ scoring_stats.unique_participants }}</div>
-      <div class="small text-muted">{{ scoring_stats.total_screenings }} catatan · Cakupan {{ coverage_pct }}%</div>
+      <div class="fs-2 fw-bold" style="color: var(--sijara-teal);">{{ school_analytics.screened_participants_display }}</div>
+      <div class="small text-muted">Cakupan {{ school_analytics.coverage_pct_display }}</div>
     </div>
   </div>
   <div class="col-md-3 col-sm-6">
     <div class="sijara-card p-3 h-100">
       <div class="small text-muted fw-semibold">Koordinasi &amp; Dokumen Sekolah</div>
-      <div class="fs-2 fw-bold text-warning">{{ coordination.active_coordination_count }}</div>
-      <div class="small text-muted">{{ coordination.approved_documents_count }} dokumen arahan terotorisasi</div>
+      <div class="fs-2 fw-bold text-warning">{{ school_analytics.active_coordination_display }}</div>
+      <div class="small text-muted">{{ school_analytics.approved_documents_display }} dokumen arahan terotorisasi</div>
     </div>
   </div>
 </div>
@@ -45,7 +45,7 @@
 {% endif %}
 <div class="sijara-card p-3 mb-4">
   <h2 class="h6 fw-bold mb-1">Ringkasan Distribusi Skrining Sekolah (Proteksi Privasi n &lt; 5)</h2>
-  <p class="small text-muted mb-2">{{ school_analytics.interpretation_disclaimer }} Nilai 1–4 serta sel komplementer disamarkan dari backend untuk mencegah identifikasi siswa.</p>
+  <p class="small text-muted mb-2">{{ school_analytics.interpretation_disclaimer }} Nilai 1–4, sel komplementer, dan total berisiko rekonstruksi disamarkan dari backend untuk mencegah identifikasi siswa.</p>
   <div class="row g-3 align-items-center">
     <div class="col-md-6">
       <canvas id="chartTeacherDist" height="150"></canvas>
@@ -57,6 +57,7 @@
           <tr><td>Normal</td><td>{{ school_analytics.anxiety_suppressed.NORMAL.display }}</td><td>{{ school_analytics.depression_suppressed.NORMAL.display }}</td></tr>
           <tr><td>Ringan</td><td>{{ school_analytics.anxiety_suppressed.RINGAN.display }}</td><td>{{ school_analytics.depression_suppressed.RINGAN.display }}</td></tr>
           <tr><td>Berat</td><td>{{ school_analytics.anxiety_suppressed.BERAT.display }}</td><td>{{ school_analytics.depression_suppressed.BERAT.display }}</td></tr>
+          <tr class="table-light fw-semibold"><td>Total</td><td>{{ school_analytics.anxiety_total.display }}</td><td>{{ school_analytics.depression_total.display }}</td></tr>
         </tbody>
       </table>
       <div class="small text-muted mt-2">Koordinasi tindak lanjut aktif: <strong>{{ school_analytics.active_coordination_display }}</strong></div>

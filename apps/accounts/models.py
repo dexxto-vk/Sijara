@@ -76,6 +76,8 @@ class User(AbstractBaseUser, PermissionsMixin):
         related_name="verified_users",
     )
     verified_at = models.DateTimeField(null=True, blank=True)
+    session_version = models.PositiveIntegerField(default=1)
+    mfa_session_invalidated_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -120,6 +122,9 @@ class MFADevice(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="mfa_device")
     secret_encrypted = models.TextField()
     key_id = models.CharField(max_length=32, default="mk1")
+    pending_secret_encrypted = models.TextField(blank=True, default="")
+    pending_key_id = models.CharField(max_length=32, blank=True, default="")
+    pending_created_at = models.DateTimeField(null=True, blank=True)
     is_confirmed = models.BooleanField(default=False, db_index=True)
     enrolled_at = models.DateTimeField(null=True, blank=True)
     last_verified_at = models.DateTimeField(null=True, blank=True)

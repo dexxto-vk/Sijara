@@ -1,5 +1,16 @@
 # Changelog — SIJARA (Sistem Informasi Kesehatan Jiwa)
 
+## [v0.8.1] — 2026-11-30 (P07.1 — Security Remediation, Retention Integrity & Release Verification)
+### Diperbaiki & Diperkeras
+- **P0 #1 MFA Bypass & Enrollment Security:** Migrasi `accounts.0004` (`pending_secret_encrypted`, `pending_key_id`, `pending_created_at`, `session_version`, `mfa_session_invalidated_at`); pengecualian endpoint MFA eksak (memblokir `/mfa/reset/<id>/` tanpa verifikasi MFA); invalidasi sesi per-pengguna via `session_version` tanpa menghapus sesi pengguna lain.
+- **P0 #2 Pemisahan Lingkungan Production Purge (Fail-Closed):** `get_authoritative_environment()` membaca `SIJARA_ENVIRONMENT` secara independen dari status simulasi MMYS dan `batch.is_simulation_run`.
+- **P0 #3 & P2 #9 Benchmark Aman Terisolasi:** `scripts/benchmark_s7.py` mewajibkan `--authorize-benchmark`, menolak `PRODUCTION`/`STAGING`/DB non-terisolasi, menambahkan `--run-id`, `--dry-run`, cleanup selektif `--confirm-cleanup`, serta metrik `psutil` RSS + `tracemalloc` dan latency ORM vs DB vs full HTTP.
+- **P0 #4 Backup Terenkripsi (`SIJARA_BKP_V1`) & Rekonsiliasi Otomatis:** `apps/retention/backup_crypto.py` (AES-256-GCM + `BACKUP_ENCRYPTION_KEY` terpisah sebagai kunci ke-4 di `staging`/`production`), `reconcile_deletions`, dan pembaruan `deploy/scripts/{backup.sh,restore.sh}`.
+- **P1 #5 Siklus Arsip & Restorasi Rekonstruksi Penuh:** Penghapusan operasional terkontrol pasca-verifikasi arsip (mempertahankan peserta multi-tahun) dan rekonstruksi penuh `FollowUpCase`, `ScreeningRecord`, `ScreeningResult`, tindak lanjut, rujukan, serta lampiran dari paket arsip terenkripsi.
+- **P1 #6 Penegakan RBAC Retensi:** `NAKES` read-only pada `/retensi/arsip/` dan HTTP 403 pada `/retensi/dashboard/`, `/retensi/kebijakan/`, serta seluruh mutasi POST; pembersihan `ReportRun` kedaluwarsa dipisahkan ke command sistem `purge_expired_reports`.
+- **P1 #7 Supresi `n < 5` & Anti-Rekonstruksi Total:** `summarize_teacher_suppressed_total()` menyamarkan baris total dan kartu ringkasan Portal Guru apabila sel tunggal kecil dapat direkonstruksi.
+- **P1 #8 CI/CD & Browser E2E Nyata:** `.github/workflows/ci.yml` memicu `main`, `develop`, `pull_request`, tag `v*`, dan `workflow_dispatch` dengan PostgreSQL 16, uji DR terenkripsi, dan Chromium/Selenium Browser E2E (`scripts/browser_e2e_selenium.py`).
+
 ## [0.8.0] — 2026-11-30 (P07 / Stage S7: Security, QA & Deployment)
 ### Added
 - **Privileged TOTP MFA (RFC 6238)** untuk peran `ADMIN` dan `PJ_KESWA` (`apps/accounts/mfa.py`, model `MFADevice` & `MFARecoveryCode`, migrasi `accounts.0003`) dengan `pyotp==2.9.0`, enkripsi rahasia AES-256-GCM memakai `MFA_ENCRYPTION_KEY` terpisah + rotasi kunci, 8 kode pemulihan *single-use* ter-hash, proteksi *anti-replay*, rate-limit HTTP 429, reset administratif berjustifikasi, dan `PrivilegedMFAEnforcementMiddleware` tanpa celah bypass endpoint.

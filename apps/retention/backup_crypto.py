@@ -1,0 +1,410 @@
+"""Dedicated AES-256-GCM encryption-at-rest for SIJARA full backups (SIJARA_BKP_V1).
+
+Strictly separated from NIK_ENCRYPTION_KEY, ARCHIVE_ENCRYPTION_KEY, and MFA_ENCRYPTION_KEY.
+Supports unique 96-bit nonces, GCM authentication tag verification, key ID & key rotation,
+non-sensitive external JSON manifests, and SHA-256 integrity verification.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import datetime
+import hashlib
+import io
+import json
+import os
+import sys
+import tarfile
+import zipfile
+from pathlib import Path
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+try:
+    from django.conf import settings as django_settings
+    from django.core.exceptions import ValidationError
+except Exception:  # pragma: no cover - standalone CLI fallback
+    django_settings = None
+
+    class ValidationError(ValueError):  # type: ignore[no-redef]
+        pass
+
+
+BACKUP_ENVELOPE_HEADER = b"SIJARA_BKP_V1\n"
+BACKUP_SCHEMA_VERSION = "1.0"
+
+
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _get_setting(name: str, default: str = "") -> str:
+    if django_settings is not None and getattr(django_settings, "configured", False):
+        val = getattr(django_settings, name, "")
+        if val:
+            return str(val)
+    return os.environ.get(name, default)
+
+
+def _derive_aes256_key(raw_key: str) -> bytes:
+    if not raw_key or not raw_key.strip():
+        raise ValidationError("BACKUP_ENCRYPTION_KEY tidak dikonfigurasi atau kosong.")
+    return hashlib.sha256(raw_key.encode("utf-8")).digest()
+
+
+def _get_active_backup_key_pair(
+    *,
+    key_override: str | None = None,
+    key_id_override: str | None = None,
+) -> tuple[str, bytes]:
+    key_id = (key_id_override or _get_setting("BACKUP_ENCRYPTION_KEY_ID", "bk1") or "bk1").strip()
+    raw = key_override if key_override is not None else _get_setting("BACKUP_ENCRYPTION_KEY", "")
+    if not raw:
+        raise ValidationError("BACKUP_ENCRYPTION_KEY wajib diatur sebelum enkripsi atau dekripsi backup.")
+    return key_id, _derive_aes256_key(raw)
+
+
+def _get_all_backup_decryption_keys(
+    *,
+    key_override: str | None = None,
+    key_id_override: str | None = None,
+    previous_keys_override: str | None = None,
+) -> dict[str, bytes]:
+    keys: dict[str, bytes] = {}
+    active_id, active_key = _get_active_backup_key_pair(
+        key_override=key_override,
+        key_id_override=key_id_override,
+    )
+    keys[active_id] = active_key
+
+    prev_raw = (
+        previous_keys_override
+        if previous_keys_override is not None
+        else _get_setting("BACKUP_ENCRYPTION_KEY_PREVIOUS", "")
+    )
+    for item in (prev_raw or "").split(","):
+        item = item.strip()
+        if not item:
+            continue
+        if ":" in item:
+            kid, kval = item.split(":", 1)
+            keys[kid.strip()] = _derive_aes256_key(kval.strip())
+        else:
+            keys["prev"] = _derive_aes256_key(item)
+    return keys
+
+
+def encrypt_backup_bytes(
+    plaintext: bytes,
+    *,
+    aad: bytes = b"",
+    key_override: str | None = None,
+    key_id_override: str | None = None,
+) -> tuple[bytes, str, str]:
+    """
+    Encrypt raw backup archive bytes with AES-256-GCM (SIJARA_BKP_V1).
+    Uses a fresh 96-bit os.urandom(12) nonce on every call.
+    Returns (envelope_bytes, key_id, encrypted_sha256).
+    """
+    key_id, key = _get_active_backup_key_pair(
+        key_override=key_override,
+        key_id_override=key_id_override,
+    )
+    nonce = os.urandom(12)
+    aesgcm = AESGCM(key)
+    effective_aad = aad or f"SIJARA_BKP_V1:{key_id}".encode()
+    ct = aesgcm.encrypt(nonce, plaintext, effective_aad)
+    meta_line = f"{key_id}:{base64.b64encode(nonce).decode('ascii')}\n".encode("ascii")
+    envelope = BACKUP_ENVELOPE_HEADER + meta_line + ct
+    return envelope, key_id, sha256_hex(envelope)
+
+
+def decrypt_backup_bytes(
+    envelope: bytes,
+    *,
+    expected_encrypted_sha256: str = "",
+    aad: bytes = b"",
+    key_override: str | None = None,
+    key_id_override: str | None = None,
+    previous_keys_override: str | None = None,
+) -> tuple[bytes, str]:
+    """
+    Verify outer SHA-256 (if provided), parse SIJARA_BKP_V1 envelope, and decrypt with AES-GCM tag verification.
+    Returns (plaintext_bytes, key_id). Raises ValidationError on any tamper, corruption, or wrong key.
+    """
+    if expected_encrypted_sha256 and sha256_hex(envelope) != expected_encrypted_sha256:
+        raise ValidationError(
+            "Verifikasi SHA-256 berkas backup terenkripsi gagal (berkas rusak atau dimodifikasi)."
+        )
+    if not envelope.startswith(BACKUP_ENVELOPE_HEADER):
+        raise ValidationError("Header amplop backup SIJARA_BKP_V1 tidak valid.")
+
+    rest = envelope[len(BACKUP_ENVELOPE_HEADER):]
+    nl_idx = rest.find(b"\n")
+    if nl_idx == -1:
+        raise ValidationError("Metadata header amplop backup SIJARA_BKP_V1 rusak.")
+    meta_line = rest[:nl_idx].decode("ascii")
+    ct = rest[nl_idx + 1:]
+
+    if ":" not in meta_line:
+        raise ValidationError("Format key_id:nonce amplop backup tidak valid.")
+    key_id, nonce_b64 = meta_line.split(":", 1)
+    try:
+        nonce = base64.b64decode(nonce_b64.encode("ascii"))
+    except Exception as exc:
+        raise ValidationError(f"Nonce backup tidak valid: {exc}") from exc
+    if len(nonce) != 12:
+        raise ValidationError("Panjang nonce AES-GCM backup harus 12 byte.")
+
+    keys = _get_all_backup_decryption_keys(
+        key_override=key_override,
+        key_id_override=key_id_override,
+        previous_keys_override=previous_keys_override,
+    )
+    candidates = []
+    if key_id in keys:
+        candidates.append(keys[key_id])
+    for kid, kbytes in keys.items():
+        if kid != key_id:
+            candidates.append(kbytes)
+
+    effective_aad = aad or f"SIJARA_BKP_V1:{key_id}".encode()
+    for kbytes in candidates:
+        try:
+            pt = AESGCM(kbytes).decrypt(nonce, ct, effective_aad)
+            return pt, key_id
+        except InvalidTag:
+            continue
+
+    raise ValidationError(
+        "Dekripsi backup gagal: tag autentikasi AES-GCM tidak valid atau BACKUP_ENCRYPTION_KEY tidak cocok."
+    )
+
+
+def rotate_backup_envelope(
+    envelope: bytes,
+    *,
+    expected_encrypted_sha256: str = "",
+) -> tuple[bytes, str, str]:
+    """Decrypt with previous/current backup key and re-encrypt under the active BACKUP_ENCRYPTION_KEY_ID."""
+    plaintext, _ = decrypt_backup_bytes(envelope, expected_encrypted_sha256=expected_encrypted_sha256)
+    return encrypt_backup_bytes(plaintext)
+
+
+def create_encrypted_backup_package(
+    *,
+    db_dump_path: Path,
+    private_storage_dir: Path,
+    output_package_path: Path,
+    output_manifest_path: Path,
+    environment: str | None = None,
+) -> dict:
+    """
+    Package database.dump + private_storage.tar.gz into an AES-256-GCM encrypted SIJARA_BKP_V1 file
+    alongside a non-sensitive external JSON manifest (zero PII, zero clinical data, zero keys).
+    """
+    if not db_dump_path.exists() or db_dump_path.stat().st_size == 0:
+        raise ValidationError(f"Berkas dump database tidak ditemukan atau kosong: {db_dump_path}")
+
+    db_bytes = db_dump_path.read_bytes()
+    db_sha = sha256_hex(db_bytes)
+
+    # Create deterministic tar.gz of PRIVATE_STORAGE_ROOT in memory (excluding probe files)
+    tar_buf = io.BytesIO()
+    file_count = 0
+    if private_storage_dir.exists():
+        with tarfile.open(fileobj=tar_buf, mode="w:gz") as tf:
+            for item in sorted(private_storage_dir.rglob("*")):
+                if item.is_file() and item.name != ".healthz_probe":
+                    rel = item.relative_to(private_storage_dir).as_posix()
+                    tf.add(item, arcname=rel)
+                    file_count += 1
+    else:
+        with tarfile.open(fileobj=tar_buf, mode="w:gz"):
+            pass
+    tar_bytes = tar_buf.getvalue()
+    tar_sha = sha256_hex(tar_bytes)
+
+    inner_manifest = {
+        "schema_version": BACKUP_SCHEMA_VERSION,
+        "database_dump_sha256": db_sha,
+        "database_dump_bytes": len(db_bytes),
+        "private_storage_tar_sha256": tar_sha,
+        "private_storage_file_count": file_count,
+    }
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("database.dump", db_bytes)
+        zf.writestr("private_storage.tar.gz", tar_bytes)
+        zf.writestr("inner_manifest.json", json.dumps(inner_manifest, sort_keys=True, indent=2).encode("utf-8"))
+
+    plain_zip_bytes = zbuf.getvalue()
+    plain_zip_sha = sha256_hex(plain_zip_bytes)
+
+    envelope, key_id, enc_sha = encrypt_backup_bytes(plain_zip_bytes)
+
+    output_package_path.parent.mkdir(parents=True, exist_ok=True)
+    output_manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    output_package_path.write_bytes(envelope)
+
+    external_manifest = {
+        "schema_version": BACKUP_SCHEMA_VERSION,
+        "envelope_format": "SIJARA_BKP_V1",
+        "cipher": "AES-256-GCM",
+        "app_version": "0.8.1",
+        "environment": (environment or _get_setting("SIJARA_ENVIRONMENT", "LOCAL")).upper(),
+        "created_at_utc": datetime.datetime.now(datetime.UTC).isoformat(),
+        "package_filename": output_package_path.name,
+        "encryption_key_id": key_id,
+        "encrypted_package_sha256": enc_sha,
+        "encrypted_package_bytes": len(envelope),
+        "plaintext_bundle_sha256": plain_zip_sha,
+        "database_dump_sha256": db_sha,
+        "private_storage_tar_sha256": tar_sha,
+        "private_storage_file_count": file_count,
+        "encryption_keys_excluded": True,
+    }
+    output_manifest_path.write_text(json.dumps(external_manifest, indent=2, sort_keys=True), encoding="utf-8")
+    return external_manifest
+
+
+def decrypt_and_verify_backup_package(
+    *,
+    package_path: Path,
+    manifest_path: Path,
+    extract_dir: Path | None = None,
+) -> dict:
+    """
+    Verify external manifest, outer SHA-256, AES-256-GCM tag, inner plaintext bundle SHA-256,
+    and individual database.dump + private_storage.tar.gz SHA-256 checksums.
+    If extract_dir is provided, extracts verified database.dump and private_storage.tar.gz there.
+    """
+    if not package_path.exists():
+        raise ValidationError(f"Berkas backup terenkripsi tidak ditemukan: {package_path}")
+    if not manifest_path.exists():
+        raise ValidationError(f"Manifest eksternal backup tidak ditemukan: {manifest_path}")
+
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise ValidationError(f"Manifest backup JSON rusak: {exc}") from exc
+
+    if manifest.get("envelope_format") != "SIJARA_BKP_V1":
+        raise ValidationError("Format amplop pada manifest backup tidak dikenali.")
+
+    envelope = package_path.read_bytes()
+    expected_enc_sha = manifest.get("encrypted_package_sha256", "")
+    if not expected_enc_sha:
+        raise ValidationError("Manifest backup tidak memiliki encrypted_package_sha256.")
+
+    plain_zip_bytes, key_id = decrypt_backup_bytes(
+        envelope,
+        expected_encrypted_sha256=expected_enc_sha,
+    )
+
+    expected_plain_sha = manifest.get("plaintext_bundle_sha256", "")
+    if expected_plain_sha and sha256_hex(plain_zip_bytes) != expected_plain_sha:
+        raise ValidationError("Checksum SHA-256 paket plaintext backup tidak cocok dengan manifest.")
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(plain_zip_bytes), "r") as zf:
+            inner_manifest = json.loads(zf.read("inner_manifest.json").decode("utf-8"))
+            db_bytes = zf.read("database.dump")
+            tar_bytes = zf.read("private_storage.tar.gz")
+    except Exception as exc:
+        raise ValidationError(f"Struktur paket backup bagian dalam rusak: {exc}") from exc
+
+    if sha256_hex(db_bytes) != inner_manifest.get("database_dump_sha256") or sha256_hex(db_bytes) != manifest.get("database_dump_sha256"):
+        raise ValidationError("Checksum SHA-256 database.dump tidak cocok.")
+    if sha256_hex(tar_bytes) != inner_manifest.get("private_storage_tar_sha256") or sha256_hex(tar_bytes) != manifest.get("private_storage_tar_sha256"):
+        raise ValidationError("Checksum SHA-256 private_storage.tar.gz tidak cocok.")
+
+    # Validate tar.gz readability and path safety (block path traversal)
+    with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:gz") as tf:
+        members = tf.getmembers()
+        for m in members:
+            if m.name.startswith("/") or ".." in Path(m.name).parts:
+                raise ValidationError(f"Path tidak aman terdeteksi dalam arsip private_storage: {m.name}")
+
+    result = {
+        "verified": True,
+        "key_id": key_id,
+        "environment": manifest.get("environment", ""),
+        "database_dump_bytes": len(db_bytes),
+        "private_storage_file_count": inner_manifest.get("private_storage_file_count", 0),
+    }
+
+    if extract_dir is not None:
+        extract_dir.mkdir(parents=True, exist_ok=True)
+        db_out = extract_dir / "database.dump"
+        tar_out = extract_dir / "private_storage.tar.gz"
+        db_out.write_bytes(db_bytes)
+        tar_out.write_bytes(tar_bytes)
+        result["database_dump_path"] = str(db_out)
+        result["private_storage_tar_path"] = str(tar_out)
+
+    return result
+
+
+def _cli() -> int:
+    parser = argparse.ArgumentParser(description="SIJARA Encrypted Backup CLI (SIJARA_BKP_V1 / AES-256-GCM)")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_enc = sub.add_parser("encrypt", help="Encrypt database.dump + private_storage into SIJARA_BKP_V1 package")
+    p_enc.add_argument("--db-dump", required=True, type=Path)
+    p_enc.add_argument("--private-dir", required=True, type=Path)
+    p_enc.add_argument("--out-package", required=True, type=Path)
+    p_enc.add_argument("--out-manifest", required=True, type=Path)
+    p_enc.add_argument("--environment", default=None)
+
+    p_ver = sub.add_parser("verify", help="Verify encrypted backup package without writing plaintext files")
+    p_ver.add_argument("--package", required=True, type=Path)
+    p_ver.add_argument("--manifest", required=True, type=Path)
+
+    p_dec = sub.add_parser("decrypt", help="Verify and extract encrypted backup package into a temp directory")
+    p_dec.add_argument("--package", required=True, type=Path)
+    p_dec.add_argument("--manifest", required=True, type=Path)
+    p_dec.add_argument("--extract-dir", required=True, type=Path)
+
+    args = parser.parse_args()
+    try:
+        if args.cmd == "encrypt":
+            res = create_encrypted_backup_package(
+                db_dump_path=args.db_dump,
+                private_storage_dir=args.private_dir,
+                output_package_path=args.out_package,
+                output_manifest_path=args.out_manifest,
+                environment=args.environment,
+            )
+            print(json.dumps(res, indent=2))
+        elif args.cmd == "verify":
+            res = decrypt_and_verify_backup_package(
+                package_path=args.package,
+                manifest_path=args.manifest,
+                extract_dir=None,
+            )
+            print(json.dumps(res, indent=2))
+        elif args.cmd == "decrypt":
+            res = decrypt_and_verify_backup_package(
+                package_path=args.package,
+                manifest_path=args.manifest,
+                extract_dir=args.extract_dir,
+            )
+            print(json.dumps(res, indent=2))
+        return 0
+    except Exception as exc:
+        print(f"[BACKUP_CRYPTO ERROR] {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli())

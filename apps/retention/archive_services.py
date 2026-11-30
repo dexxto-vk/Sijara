@@ -1,6 +1,8 @@
-"""Encrypted unresolved-case archiving, read-only inspection, key rotation, and controlled restoration."""
+"""Encrypted unresolved-case archiving, controlled operational removal, read-only inspection, key rotation, and true reconstruction restoration."""
+import datetime
 import io
 import json
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -10,10 +12,18 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.models import User
-from apps.audit.services import record_audit
-from apps.cases.models import FollowUpCase
+from apps.audit.services import AuditLog, record_audit
+from apps.cases.models import (
+    CaseAssignmentHistory,
+    CaseStatusTransition,
+    FollowUpCase,
+    ReferralRecord,
+)
+from apps.documentation.models import CaseDocument, FollowUpRecord
 from apps.notifications.models import Notification
 from apps.notifications.services import notify_role
+from apps.participants.models import Enrollment, Participant, ReportingPeriod, ScreeningRecord
+from apps.participants.normalizers import normalize_name
 from apps.retention.crypto import (
     decrypt_archive_bytes,
     encrypt_archive_bytes,
@@ -21,10 +31,14 @@ from apps.retention.crypto import (
     sha256_hex,
 )
 from apps.retention.models import ArchiveRecord, LifecycleEvent, LifecycleState, RetentionBatch
+from apps.schools.models import School
+from apps.screening.models import AlgorithmVersion, RiskIndicator, ScoringExecution, ScreeningResult
+
+ARCHIVE_WRITE_ROLES = {User.Role.ADMIN, User.Role.PJ_KESWA}
 
 
 def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
-    """Bundle full case context into a ZIP archive + non-sensitive outer manifest (zero plaintext NIK/clinical notes)."""
+    """Bundle complete case context into a ZIP archive + non-sensitive outer manifest (zero plaintext NIK/clinical notes)."""
     enr_history = [
         {
             "school_id": str(e.school_id),
@@ -36,24 +50,63 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
         }
         for e in case.participant.enrollments.select_related("school").all()
     ]
+
     scr_data = None
+    res_data = None
     if case.source_screening:
         scr = case.source_screening
         scr_data = {
             "screening_id": str(scr.id),
             "screening_code": scr.screening_code,
+            "period_id": str(scr.period_id),
             "screening_date": scr.screening_date.isoformat() if scr.screening_date else None,
             "instrument_code": scr.instrument_code,
             "instrument_version": scr.instrument_version,
             "raw_responses": scr.raw_responses,
             "consent_status": scr.consent_status,
+            "verification_status": scr.verification_status,
+            "bnba_age_range": scr.bnba_age_range,
+            "created_at": scr.created_at.isoformat(),
         }
+        res_obj = case.source_result or ScreeningResult.objects.filter(screening=scr, is_latest=True).first()
+        if res_obj:
+            res_data = {
+                "result_id": str(res_obj.id),
+                "instrument_version": res_obj.instrument_version,
+                "algorithm_version_id": str(res_obj.algorithm_version_id),
+                "normalized_answers": res_obj.normalized_answers,
+                "anxiety_category": res_obj.anxiety_category,
+                "depression_category": res_obj.depression_category,
+                "completion_status": res_obj.completion_status,
+                "explanation": res_obj.explanation,
+                "processing_status": res_obj.processing_status,
+                "is_latest": res_obj.is_latest,
+            }
+
+    audit_refs = list(
+        AuditLog.objects.filter(object_id=str(case.id))
+        .order_by("created_at")
+        .values("id", "action", "summary", "created_at")[:50]
+    )
+    serialized_audits = [
+        {
+            "id": str(a["id"]),
+            "action": a["action"],
+            "summary": a["summary"],
+            "created_at": a["created_at"].isoformat(),
+        }
+        for a in audit_refs
+    ]
 
     bundle = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "case": {
             "case_id": str(case.id),
             "case_code": case.case_code,
+            "reporting_period_id": str(case.reporting_period_id),
+            "reporting_period_code": case.reporting_period.code,
+            "reporting_period_year": case.reporting_period.year,
+            "reporting_period_label": case.reporting_period.label,
             "status": case.status,
             "priority": case.priority,
             "case_category": case.case_category,
@@ -63,23 +116,44 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
             "source_depression_category": case.source_depression_category,
             "source_q7_q11_snapshot": case.source_q7_q11_snapshot,
             "safety_assessment_flag": case.safety_assessment_flag,
+            "requires_human_priority_review": case.requires_human_priority_review,
+            "assigned_staff_id": str(case.assigned_staff_id) if case.assigned_staff_id else None,
             "initial_notes": case.initial_notes,
+            "closure_reason": case.closure_reason,
             "episode_number": case.episode_number,
+            "created_at": case.created_at.isoformat(),
         },
         "participant": {
             "participant_id": str(case.participant_id),
             "sijara_id": case.participant.sijara_id,
             "full_name": case.participant.full_name,
+            "nik_status": case.participant.nik_status,
+            "dob": case.participant.dob.isoformat() if case.participant.dob else None,
+            "age_years": case.participant.age_years,
+            "sex": case.participant.sex,
+            "kelurahan": case.participant.kelurahan,
+            "kecamatan": case.participant.kecamatan,
             "enrollments": enr_history,
         },
-        "school": {"school_id": str(case.school_id), "name": case.school.name},
+        "school": {
+            "school_id": str(case.school_id),
+            "npsn": case.school.npsn,
+            "name": case.school.name,
+        },
         "source_screening": scr_data,
+        "source_result": res_data,
         "risk_indicators": [
-            {"question_code": ri.question_code, "risk_category": ri.risk_category, "priority_status": ri.priority_status}
+            {
+                "id": str(ri.id),
+                "question_code": ri.question_code,
+                "risk_category": ri.risk_category,
+                "priority_status": ri.priority_status,
+            }
             for ri in case.linked_risk_indicators.all()
         ],
         "status_history": [
             {
+                "id": str(tr.id),
                 "previous_status": tr.previous_status,
                 "new_status": tr.new_status,
                 "reason": tr.reason,
@@ -90,6 +164,8 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
         ],
         "assignment_history": [
             {
+                "id": str(a.id),
+                "previous_staff_id": str(a.previous_staff_id) if a.previous_staff_id else None,
                 "new_staff_id": str(a.new_staff_id) if a.new_staff_id else None,
                 "notes": a.notes,
                 "created_at": a.created_at.isoformat(),
@@ -98,25 +174,37 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
         ],
         "follow_ups": [
             {
+                "id": str(fu.id),
                 "follow_up_code": fu.follow_up_code,
                 "activity_date": fu.activity_date.isoformat(),
                 "activity_type": fu.activity_type,
                 "description": fu.description,
                 "outcome": fu.outcome,
+                "next_action": fu.next_action,
+                "visibility": fu.visibility,
+                "school_summary": fu.school_summary,
+                "responsible_staff_id": str(fu.responsible_staff_id) if fu.responsible_staff_id else None,
+                "created_at": fu.created_at.isoformat(),
             }
             for fu in case.follow_ups.all()
         ],
         "referrals": [
             {
+                "id": str(rf.id),
                 "referral_code": rf.referral_code,
+                "referring_facility": rf.referring_facility,
                 "destination_facility": rf.destination_facility,
                 "referral_date": rf.referral_date.isoformat(),
+                "referral_reason": rf.referral_reason,
                 "status": rf.status,
                 "follow_up_result": rf.follow_up_result,
+                "completion_status": rf.completion_status,
+                "created_at": rf.created_at.isoformat(),
             }
             for rf in case.referrals.all()
         ],
         "attachments": [],
+        "audit_references": serialized_audits,
     }
 
     zbuf = io.BytesIO()
@@ -124,23 +212,31 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
     root = Path(settings.PRIVATE_STORAGE_ROOT)
     with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED) as zf:
         for doc in case.documents.all():
+            zip_entry = f"attachments/{doc.document_code}_{doc.original_filename}"
             att_entry = {
+                "id": str(doc.id),
                 "document_code": doc.document_code,
                 "original_filename": doc.original_filename,
+                "stored_relative_path": doc.stored_relative_path,
                 "mime_type": doc.mime_type,
-                "visibility": doc.visibility,
+                "file_extension": doc.file_extension,
+                "file_size": doc.file_size,
                 "sha256_hash": doc.sha256_hash,
+                "description": doc.description,
+                "visibility": doc.visibility,
+                "is_sanitized_school_copy": doc.is_sanitized_school_copy,
+                "zip_entry": zip_entry,
             }
             bundle["attachments"].append(att_entry)
             src_file = root / doc.stored_relative_path
             if src_file.exists():
                 b = src_file.read_bytes()
                 att_checksums[doc.document_code] = sha256_hex(b)
-                zf.writestr(f"attachments/{doc.document_code}_{doc.original_filename}", b)
+                zf.writestr(zip_entry, b)
 
         bundle_bytes = json.dumps(bundle, ensure_ascii=False, indent=2).encode("utf-8")
         inner_manifest = {
-            "schema_version": "1.0",
+            "schema_version": "1.1",
             "case_code": case.case_code,
             "bundle_sha256": sha256_hex(bundle_bytes),
             "attachment_checksums": att_checksums,
@@ -154,7 +250,7 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
 
     # Non-sensitive manifest stored in DB (ZERO plaintext NIK, ZERO clinical narratives!)
     non_sensitive_manifest = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "original_case_code": case.case_code,
         "original_screening_code": case.source_screening.screening_code if case.source_screening else "",
         "original_participant_sijara_id": case.participant.sijara_id,
@@ -174,13 +270,21 @@ def archive_unresolved_case(
     actor: User,
     case: FollowUpCase,
     batch: RetentionBatch | None = None,
+    remove_operational_records: bool = False,
 ) -> ArchiveRecord:
-    """Idempotently archive an unresolved expired case into AES-256-GCM encrypted private storage without closing it."""
-    if not actor or not actor.is_puskesmas_staff:
-        raise PermissionDenied("Hanya staf Puskesmas berwenang yang dapat mengarsipkan kasus.")
+    """
+    Idempotently archive an unresolved expired case into AES-256-GCM encrypted private storage without closing it.
+    Restricted to ADMIN and PJ_KESWA (NAKES is read-only for archives).
+    When remove_operational_records=True, removes the expired operational case/screening rows after archive verification
+    while preserving shared multi-year participants.
+    """
+    if not actor or not getattr(actor, "is_authenticated", False) or actor.role not in ARCHIVE_WRITE_ROLES:
+        raise PermissionDenied("Hanya Administrator dan PJ Kesehatan Jiwa yang berwenang mengarsipkan kasus.")
 
     existing = ArchiveRecord.objects.filter(original_case_id=str(case.id), is_restored=False).first()
     if existing:
+        if remove_operational_records:
+            remove_archived_operational_case(actor=actor, archive_record=existing)
         return existing
 
     zip_bytes, _, non_sensitive_manifest = _build_case_archive_zip(case)
@@ -207,6 +311,7 @@ def archive_unresolved_case(
         stored_relative_path="pending",
         encrypted_sha256=enc_sha,
         encryption_key_id=key_id,
+        schema_version="1.1",
         non_sensitive_manifest=non_sensitive_manifest,
         created_by=actor,
     )
@@ -218,6 +323,9 @@ def archive_unresolved_case(
     abs_path.write_bytes(envelope)
     arc.stored_relative_path = rel_path.as_posix()
     arc.save(update_fields=["stored_relative_path"])
+
+    # Verify newly written encrypted package before modifying operational state
+    verify_and_read_archive(user=actor, archive_record=arc)
 
     # Mark case as archived (read-only) WITHOUT closing it
     case.is_archived = True
@@ -241,7 +349,60 @@ def archive_unresolved_case(
         object_id=arc.id,
         summary=f"Arsip terenkripsi {arc.archive_code} dibuat untuk kasus {case.case_code}",
     )
+
+    if remove_operational_records:
+        remove_archived_operational_case(actor=actor, archive_record=arc)
+
     return arc
+
+
+@transaction.atomic
+def remove_archived_operational_case(*, actor: User, archive_record: ArchiveRecord) -> dict:
+    """
+    Controlled removal of an expired operational FollowUpCase (and its unreferenced expired source screening)
+    strictly AFTER encrypted archive verification. Preserves Participant (including shared multi-year participants).
+    """
+    if not actor or not getattr(actor, "is_authenticated", False) or actor.role not in ARCHIVE_WRITE_ROLES:
+        raise PermissionDenied("Hanya Administrator dan PJ Kesehatan Jiwa yang berwenang memindahkan catatan operasional terarsip.")
+
+    # Mandatory integrity verification before removing operational rows
+    verify_and_read_archive(user=actor, archive_record=archive_record)
+
+    case = FollowUpCase.objects.filter(id=archive_record.original_case_id).first()
+    if case is None:
+        return {"removed_case": False, "removed_screening": False}
+
+    root = Path(settings.PRIVATE_STORAGE_ROOT)
+    for doc in case.documents.all():
+        p = root / doc.stored_relative_path
+        if p.exists():
+            p.unlink(missing_ok=True)
+
+    source_scr = case.source_screening
+    case.delete()
+
+    removed_screening = False
+    if source_scr and not FollowUpCase.objects.filter(source_screening=source_scr).exists():
+        RiskIndicator.objects.filter(screening=source_scr).delete()
+        ScreeningResult.objects.filter(screening=source_scr).delete()
+        ScoringExecution.objects.filter(screening=source_scr).delete()
+        source_scr.delete()
+        removed_screening = True
+
+    LifecycleEvent.objects.create(
+        batch=archive_record.batch,
+        event_type="archive.operational_removed",
+        object_type="ArchiveRecord",
+        object_id=str(archive_record.id),
+        previous_state=LifecycleState.ARCHIVED,
+        new_state=LifecycleState.ARCHIVED,
+        summary=(
+            f"Catatan operasional kasus {archive_record.original_case_code} dihapus terkontrol pasca-verifikasi arsip "
+            f"{archive_record.archive_code} (peserta tetap dipertahankan)."
+        ),
+        actor=actor,
+    )
+    return {"removed_case": True, "removed_screening": removed_screening}
 
 
 def verify_and_read_archive(*, user: User, archive_record: ArchiveRecord) -> tuple[bytes, dict]:
@@ -300,13 +461,273 @@ def rotate_archive_record_key(*, admin_user: User, archive_record: ArchiveRecord
     return archive_record
 
 
+def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord, zip_bytes: bytes, bundle: dict) -> FollowUpCase:
+    """Reconstruct FollowUpCase, ScreeningRecord, ScreeningResult, RiskIndicators, FollowUps, Referrals, and Attachments from verified archive bundle."""
+    c_data = bundle["case"]
+    p_data = bundle["participant"]
+    s_data = bundle["school"]
+
+    orig_case_uuid = uuid.UUID(c_data["case_id"])
+    orig_case_code = c_data["case_code"]
+    if FollowUpCase.objects.filter(case_code=orig_case_code).exists():
+        raise ValidationError(f"Kode kasus {orig_case_code} sudah ada di database operasional (mencegah penimpaan ID).")
+
+    # 1. Resolve or reconstruct School
+    school = School.objects.filter(id=s_data["school_id"]).first() or archive_record.school
+
+    # 2. Resolve or reconstruct ReportingPeriod
+    period = None
+    if c_data.get("reporting_period_id"):
+        period = ReportingPeriod.objects.filter(id=c_data["reporting_period_id"]).first()
+    if period is None:
+        yr = c_data.get("reporting_period_year") or archive_record.calendar_year
+        code = c_data.get("reporting_period_code") or f"RESTORED-{yr}"
+        period, _ = ReportingPeriod.objects.get_or_create(
+            code=code,
+            defaults={
+                "year": yr,
+                "label": c_data.get("reporting_period_label") or archive_record.period_label or f"Periode {yr}",
+                "start_date": datetime.date(yr, 1, 1),
+                "end_date": datetime.date(yr, 12, 31),
+            },
+        )
+
+    # 3. Resolve or reconstruct Participant (preserving shared multi-year participant if still active)
+    participant = Participant.objects.filter(id=p_data["participant_id"]).first()
+    if participant is None:
+        participant = Participant.objects.filter(sijara_id=p_data["sijara_id"]).first()
+    if participant is None:
+        participant = Participant.objects.create(
+            id=uuid.UUID(p_data["participant_id"]),
+            sijara_id=p_data["sijara_id"],
+            full_name=p_data["full_name"],
+            normalized_name=normalize_name(p_data["full_name"]),
+            nik_status=p_data.get("nik_status") or Participant.NikStatus.TIDAK_TERSEDIA,
+            dob=datetime.date.fromisoformat(p_data["dob"]) if p_data.get("dob") else None,
+            age_years=p_data.get("age_years"),
+            sex=p_data.get("sex") or "",
+            kelurahan=p_data.get("kelurahan") or "",
+            kecamatan=p_data.get("kecamatan") or "Cilandak",
+        )
+        for enr in p_data.get("enrollments", []):
+            enr_school = School.objects.filter(id=enr["school_id"]).first() or school
+            Enrollment.objects.get_or_create(
+                participant=participant,
+                school=enr_school,
+                school_year=enr["school_year"],
+                defaults={
+                    "grade": enr.get("grade"),
+                    "status": enr.get("status") or Enrollment.Status.AKTIF,
+                    "is_current": bool(enr.get("is_current", False)),
+                },
+            )
+
+    # 4. Reconstruct ScreeningRecord & ScreeningResult if absent
+    scr_obj = None
+    res_obj = None
+    scr_data = bundle.get("source_screening")
+    if scr_data:
+        scr_uuid = uuid.UUID(scr_data["screening_id"])
+        scr_obj = ScreeningRecord.objects.filter(id=scr_uuid).first()
+        if scr_obj is None:
+            if ScreeningRecord.objects.filter(screening_code=scr_data["screening_code"]).exists():
+                raise ValidationError(
+                    f"Kode skrining {scr_data['screening_code']} sudah ada di database operasional (mencegah konflik ID)."
+                )
+            scr_period = (
+                ReportingPeriod.objects.filter(id=scr_data.get("period_id")).first()
+                if scr_data.get("period_id")
+                else period
+            ) or period
+            scr_obj = ScreeningRecord.objects.create(
+                id=scr_uuid,
+                screening_code=scr_data["screening_code"],
+                participant=participant,
+                school=school,
+                period=scr_period,
+                screening_date=(
+                    datetime.date.fromisoformat(scr_data["screening_date"])
+                    if scr_data.get("screening_date")
+                    else None
+                ),
+                instrument_code=scr_data.get("instrument_code") or "MMYS_10_18",
+                instrument_version=scr_data.get("instrument_version") or "v1",
+                raw_responses=scr_data.get("raw_responses") or {},
+                consent_status=scr_data.get("consent_status") or ScreeningRecord.ConsentStatus.OBTAINED,
+                verification_status=scr_data.get("verification_status") or ScreeningRecord.VerificationStatus.VERIFIED,
+                bnba_age_range=scr_data.get("bnba_age_range") or "",
+                created_by=actor,
+            )
+
+        res_data = bundle.get("source_result")
+        if res_data:
+            res_uuid = uuid.UUID(res_data["result_id"])
+            res_obj = ScreeningResult.objects.filter(id=res_uuid).first()
+            if res_obj is None:
+                algo = AlgorithmVersion.objects.filter(id=res_data["algorithm_version_id"]).first()
+                if algo is None:
+                    algo = AlgorithmVersion.objects.first()
+                if algo is not None:
+                    res_obj = ScreeningResult.objects.create(
+                        id=res_uuid,
+                        screening=scr_obj,
+                        instrument_version=res_data.get("instrument_version") or scr_obj.instrument_version,
+                        algorithm_version=algo,
+                        normalized_answers=res_data.get("normalized_answers") or {},
+                        anxiety_category=res_data.get("anxiety_category") or ScreeningResult.Category.NORMAL,
+                        depression_category=res_data.get("depression_category") or ScreeningResult.Category.NORMAL,
+                        completion_status=res_data.get("completion_status") or ScreeningResult.CompletionStatus.COMPLETE,
+                        explanation=res_data.get("explanation") or "",
+                        processing_status=res_data.get("processing_status") or "PROCESSED",
+                        is_latest=bool(res_data.get("is_latest", True)),
+                    )
+
+    # 5. Reconstruct FollowUpCase with original UUID & case_code
+    assigned_staff = (
+        User.objects.filter(id=c_data["assigned_staff_id"]).first()
+        if c_data.get("assigned_staff_id")
+        else None
+    )
+    case = FollowUpCase.objects.create(
+        id=orig_case_uuid,
+        case_code=orig_case_code,
+        participant=participant,
+        school=school,
+        source_screening=scr_obj,
+        source_result=res_obj,
+        reporting_period=period,
+        source_algorithm_version_label=c_data.get("source_algorithm_version_label") or archive_record.algorithm_version_label,
+        source_anxiety_category=c_data.get("source_anxiety_category") or "",
+        source_depression_category=c_data.get("source_depression_category") or "",
+        source_q7_q11_snapshot=c_data.get("source_q7_q11_snapshot") or {},
+        safety_assessment_flag=bool(c_data.get("safety_assessment_flag", False)),
+        requires_human_priority_review=bool(c_data.get("requires_human_priority_review", True)),
+        case_created_date=datetime.date.fromisoformat(c_data["case_created_date"]),
+        case_category=c_data.get("case_category") or FollowUpCase.Category.SCREENING_FOLLOW_UP,
+        status=c_data.get("status") or FollowUpCase.Status.PENDING_REVIEW,
+        priority=c_data.get("priority") or FollowUpCase.Priority.UNASSIGNED_REVIEW,
+        assigned_staff=assigned_staff,
+        initial_notes=c_data.get("initial_notes") or "",
+        closure_reason=c_data.get("closure_reason") or "",
+        episode_number=int(c_data.get("episode_number") or 1),
+        is_archived=False,
+        archived_at=None,
+        created_by=actor,
+        updated_by=actor,
+    )
+
+    # 6. Reconstruct RiskIndicators, Status History, Assignments, FollowUps, Referrals, and Attachments
+    if scr_obj and res_obj:
+        for ri in bundle.get("risk_indicators", []):
+            ri_id = uuid.UUID(ri["id"]) if ri.get("id") else uuid.uuid4()
+            ri_obj, _ = RiskIndicator.objects.get_or_create(
+                id=ri_id,
+                defaults={
+                    "screening": scr_obj,
+                    "result": res_obj,
+                    "question_code": ri["question_code"],
+                    "risk_category": ri.get("risk_category") or "RISK",
+                    "priority_status": ri.get("priority_status") or RiskIndicator.PriorityStatus.REVIEW_REQUIRED,
+                },
+            )
+            case.linked_risk_indicators.add(ri_obj)
+
+    for tr in bundle.get("status_history", []):
+        CaseStatusTransition.objects.create(
+            case=case,
+            previous_status=tr["previous_status"],
+            new_status=tr["new_status"],
+            changed_by=actor,
+            reason=tr.get("reason") or "Restorasi dari arsip terenkripsi",
+            is_reopen=bool(tr.get("is_reopen", False)),
+        )
+
+    for a in bundle.get("assignment_history", []):
+        new_s = User.objects.filter(id=a["new_staff_id"]).first() if a.get("new_staff_id") else None
+        prev_s = User.objects.filter(id=a["previous_staff_id"]).first() if a.get("previous_staff_id") else None
+        CaseAssignmentHistory.objects.create(
+            case=case,
+            previous_staff=prev_s,
+            new_staff=new_s,
+            assigned_by=actor,
+            notes=a.get("notes") or "",
+        )
+
+    for fu in bundle.get("follow_ups", []):
+        if not FollowUpRecord.objects.filter(follow_up_code=fu["follow_up_code"]).exists():
+            resp_s = User.objects.filter(id=fu["responsible_staff_id"]).first() if fu.get("responsible_staff_id") else None
+            FollowUpRecord.objects.create(
+                follow_up_code=fu["follow_up_code"],
+                case=case,
+                activity_date=datetime.date.fromisoformat(fu["activity_date"]),
+                activity_type=fu["activity_type"],
+                description=fu["description"],
+                outcome=fu.get("outcome") or "",
+                next_action=fu.get("next_action") or "",
+                visibility=fu.get("visibility") or "HEALTHCARE_ONLY",
+                school_summary=fu.get("school_summary") or "",
+                responsible_staff=resp_s,
+                created_by=actor,
+            )
+
+    for rf in bundle.get("referrals", []):
+        if not ReferralRecord.objects.filter(referral_code=rf["referral_code"]).exists():
+            ReferralRecord.objects.create(
+                referral_code=rf["referral_code"],
+                case=case,
+                referring_facility=rf.get("referring_facility") or "Puskesmas Kecamatan Cilandak",
+                destination_facility=rf["destination_facility"],
+                referral_date=datetime.date.fromisoformat(rf["referral_date"]),
+                referral_reason=rf.get("referral_reason") or "Restorasi arsip kasus",
+                status=rf["status"],
+                follow_up_result=rf.get("follow_up_result") or "",
+                completion_status=rf.get("completion_status") or "OPEN",
+                created_by=actor,
+            )
+
+    # Restore attachment binaries from encrypted ZIP into PRIVATE_STORAGE_ROOT with SHA-256 verification
+    root = Path(settings.PRIVATE_STORAGE_ROOT)
+    with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+        for att in bundle.get("attachments", []):
+            zip_entry = att.get("zip_entry") or f"attachments/{att['document_code']}_{att['original_filename']}"
+            if zip_entry in zf.namelist():
+                raw_bytes = zf.read(zip_entry)
+                if att.get("sha256_hash") and sha256_hex(raw_bytes) != att["sha256_hash"]:
+                    raise ValidationError(
+                        f"Checksum SHA-256 lampiran {att['document_code']} di dalam arsip tidak cocok."
+                    )
+                rel_path = att.get("stored_relative_path") or f"restored/{case.case_code}/{att['document_code']}_{att['original_filename']}"
+                dest = root / rel_path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(raw_bytes)
+                if not CaseDocument.objects.filter(document_code=att["document_code"]).exists():
+                    CaseDocument.objects.create(
+                        document_code=att["document_code"],
+                        case=case,
+                        original_filename=att["original_filename"],
+                        stored_relative_path=rel_path,
+                        mime_type=att.get("mime_type") or "application/octet-stream",
+                        file_extension=att.get("file_extension") or Path(att["original_filename"]).suffix.lstrip("."),
+                        file_size=len(raw_bytes),
+                        sha256_hash=sha256_hex(raw_bytes),
+                        description=att.get("description") or "",
+                        visibility=att.get("visibility") or "HEALTHCARE_ONLY",
+                        is_sanitized_school_copy=bool(att.get("is_sanitized_school_copy", False)),
+                        uploaded_by=actor,
+                    )
+
+    return case
+
+
 @transaction.atomic
 def restore_archived_case(*, actor: User, archive_record: ArchiveRecord, reason: str) -> FollowUpCase:
     """
     Controlled archive restoration (ADMIN and PJ_KESWA only).
+    Supports BOTH unarchiving an in-place archived record AND full reconstruction from the encrypted archive package
+    when the original operational Case/Screening records were removed from the database.
     Preserves original Case ID, Screening ID, algorithm version, and audit history; prevents duplicate restoration.
     """
-    if not actor or not getattr(actor, "is_authenticated", False) or actor.role not in {User.Role.ADMIN, User.Role.PJ_KESWA}:
+    if not actor or not getattr(actor, "is_authenticated", False) or actor.role not in ARCHIVE_WRITE_ROLES:
         raise PermissionDenied("Hanya Administrator dan PJ Kesehatan Jiwa yang berwenang merestorasi arsip klinis.")
     if not (reason or "").strip():
         raise ValidationError("Alasan tertulis wajib diisi untuk restorasi arsip.")
@@ -314,17 +735,24 @@ def restore_archived_case(*, actor: User, archive_record: ArchiveRecord, reason:
         raise ValidationError(f"Arsip {archive_record.archive_code} sudah pernah direstorasi (pencegahan duplikasi).")
 
     # Verify full encryption & SHA-256 integrity before restoring
-    verify_and_read_archive(user=actor, archive_record=archive_record)
+    zip_bytes, bundle = verify_and_read_archive(user=actor, archive_record=archive_record)
 
     case = FollowUpCase.objects.filter(id=archive_record.original_case_id).first()
-    if case is None:
-        raise ValidationError("Kasus asli tidak ditemukan pada database terpusat.")
-    if not case.is_archived:
-        raise ValidationError(f"Kasus {case.case_code} sudah berada dalam status aktif (mencegah duplikasi).")
-
-    case.is_archived = False
-    case.updated_by = actor
-    case.save(update_fields=["is_archived", "updated_by", "updated_at"])
+    if case is not None:
+        if not case.is_archived:
+            raise ValidationError(f"Kasus {case.case_code} sudah berada dalam status aktif (mencegah duplikasi).")
+        case.is_archived = False
+        case.updated_by = actor
+        case.save(update_fields=["is_archived", "updated_by", "updated_at"])
+        mode_note = "unarchive operasional"
+    else:
+        case = _reconstruct_case_from_bundle(
+            actor=actor,
+            archive_record=archive_record,
+            zip_bytes=zip_bytes,
+            bundle=bundle,
+        )
+        mode_note = "rekonstruksi penuh dari paket arsip terenkripsi"
 
     archive_record.is_restored = True
     archive_record.restored_at = timezone.now()
@@ -339,7 +767,7 @@ def restore_archived_case(*, actor: User, archive_record: ArchiveRecord, reason:
         object_id=str(case.id),
         previous_state=LifecycleState.ARCHIVED,
         new_state=LifecycleState.ACTIVE,
-        summary=f"Restorasi arsip {archive_record.archive_code} -> kasus asli {case.case_code}",
+        summary=f"Restorasi arsip {archive_record.archive_code} ({mode_note}) -> kasus asli {case.case_code}",
         actor=actor,
     )
     record_audit(
@@ -347,7 +775,7 @@ def restore_archived_case(*, actor: User, archive_record: ArchiveRecord, reason:
         action="retention.archive_restored",
         object_type="ArchiveRecord",
         object_id=archive_record.id,
-        summary=f"Merestorasi arsip {archive_record.archive_code} (kasus asli {case.case_code}): {reason.strip()[:120]}",
+        summary=f"Merestorasi arsip {archive_record.archive_code} ({mode_note}, kasus {case.case_code}): {reason.strip()[:120]}",
     )
     notify_role(
         role=User.Role.PJ_KESWA,

@@ -66,6 +66,33 @@ def apply_teacher_cell_suppression(counts: dict[str, int]) -> dict[str, dict]:
     return result
 
 
+def summarize_teacher_suppressed_total(
+    counts: dict[str, int],
+    suppressed_cells: dict[str, dict],
+) -> dict:
+    """
+    Compute total row for teacher breakdown with reconstruction protection:
+    - If 0 < total < 5 -> suppress total.
+    - If exactly ONE primary cell was suppressed and NO complementary cell was suppressed
+      (e.g. Normal=0, Ringan=0, Berat=3 -> Total=3), suppress total so hidden count cannot be reconstructed.
+    """
+    total_all = sum(counts.values())
+    primary_suppressed = [k for k, v in suppressed_cells.items() if v.get("suppressed") and not v.get("complementary")]
+    comp_suppressed = [k for k, v in suppressed_cells.items() if v.get("complementary")]
+    reconstructable = (0 < total_all < 5) or (len(primary_suppressed) == 1 and len(comp_suppressed) == 0)
+    if reconstructable:
+        return {
+            "display": SUPPRESSED_LABEL,
+            "chart_value": None,
+            "suppressed": True,
+        }
+    return {
+        "display": str(total_all),
+        "chart_value": total_all,
+        "suppressed": False,
+    }
+
+
 def _filter_screenings_qs(
     *,
     user,

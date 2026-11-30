@@ -1,9 +1,11 @@
+
 """Comprehensive automated test suite for SIJARA P06 — Stage S6: Data Retention, Encrypted Archive & Governance (v0.7.0)."""
 import datetime
 from pathlib import Path
 
 import pytest
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -272,13 +274,10 @@ def test_p06_two_layer_purge_dry_run_legal_hold_corrupt_export_and_backup_reconc
     assert str(scr_2024_purgeable.id) in prev["snapshot"]["screening_ids"]
     assert str(scr_2024_held.id) not in prev["snapshot"]["screening_ids"]
 
-    # Production purge gate check (simulate non-simulation production batch while policy.production_purge_approved=False)
-    batch.is_simulation_run = False
-    batch.save(update_fields=["is_simulation_run"])
-    with pytest.raises(ValidationError):
-        execute_authorized_purge(admin_user=admin, batch=batch, justification="Coba purge produksi terkunci", dry_run=False)
-    batch.is_simulation_run = True
-    batch.save(update_fields=["is_simulation_run"])
+    # Production purge gate check (authoritative SIJARA_ENVIRONMENT=PRODUCTION while policy.production_purge_approved=False)
+    with override_settings(SIJARA_ENVIRONMENT="PRODUCTION"):
+        with pytest.raises(ValidationError):
+            execute_authorized_purge(admin_user=admin, batch=batch, justification="Coba purge produksi terkunci", dry_run=False)
 
     # Corrupt export file on disk -> purge MUST be blocked!
     exp_path = Path(settings.PRIVATE_STORAGE_ROOT) / exp.stored_relative_path

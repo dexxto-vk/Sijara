@@ -1,4 +1,4 @@
-"""Staging settings (production-like security, mandatory privileged MFA, shared DB cache)."""
+"""Staging settings (production-like security, mandatory privileged MFA, 4 distinct keys, shared DB cache)."""
 import os
 
 from django.core.exceptions import ImproperlyConfigured
@@ -14,10 +14,11 @@ NIK_ENCRYPTION_KEY = os.environ["NIK_ENCRYPTION_KEY"]
 NIK_HASH_PEPPER = os.environ["NIK_HASH_PEPPER"]
 ARCHIVE_ENCRYPTION_KEY = os.environ["ARCHIVE_ENCRYPTION_KEY"]
 MFA_ENCRYPTION_KEY = os.environ["MFA_ENCRYPTION_KEY"]
+BACKUP_ENCRYPTION_KEY = os.environ["BACKUP_ENCRYPTION_KEY"]
 
-if len({NIK_ENCRYPTION_KEY, ARCHIVE_ENCRYPTION_KEY, MFA_ENCRYPTION_KEY}) < 3:
+if len({NIK_ENCRYPTION_KEY, ARCHIVE_ENCRYPTION_KEY, MFA_ENCRYPTION_KEY, BACKUP_ENCRYPTION_KEY}) < 4:
     raise ImproperlyConfigured(
-        "NIK_ENCRYPTION_KEY, ARCHIVE_ENCRYPTION_KEY, dan MFA_ENCRYPTION_KEY harus berbeda satu sama lain."
+        "NIK_ENCRYPTION_KEY, ARCHIVE_ENCRYPTION_KEY, MFA_ENCRYPTION_KEY, dan BACKUP_ENCRYPTION_KEY harus berbeda satu sama lain."
     )
 
 CACHES = {

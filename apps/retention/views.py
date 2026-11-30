@@ -33,12 +33,30 @@ from apps.retention.selectors import get_retention_dashboard_stats, search_archi
 from apps.schools.models import School
 
 STAFF_ROLES = (User.Role.ADMIN, User.Role.PJ_KESWA, User.Role.NAKES)
+RETENTION_MONITOR_ROLES = (User.Role.ADMIN, User.Role.PJ_KESWA)
+ARCHIVE_WRITE_ROLES = {User.Role.ADMIN, User.Role.PJ_KESWA}
 
 
-@require_roles(*STAFF_ROLES)
+@require_roles(*RETENTION_MONITOR_ROLES)
 def retention_dashboard_view(request):
+    """
+    Retention & Lifecycle Governance Dashboard.
+    - ADMIN: full batch, export, purge preview, authorized purge, archive, and ReportRun cleanup controls.
+    - PJ_KESWA: retention monitoring + archive unresolved case controls.
+    - NAKES & GURU: strictly HTTP 403 Forbidden (NAKES only has read-only archive search/review).
+    """
     if request.method == "POST":
         action = request.POST.get("action")
+        # Strict RBAC enforcement BEFORE try/except so PermissionDenied always returns HTTP 403
+        if action in {"create_batch", "run_export", "purge_preview", "execute_purge", "purge_expired_reports"}:
+            if not request.user.is_admin_role:
+                raise PermissionDenied("Hanya Administrator yang berwenang menjalankan aksi tata kelola retensi ini.")
+        elif action == "archive_unresolved":
+            if request.user.role not in ARCHIVE_WRITE_ROLES:
+                raise PermissionDenied("Hanya Administrator dan PJ Kesehatan Jiwa yang berwenang mengarsipkan kasus.")
+        else:
+            raise PermissionDenied("Aksi retensi tidak valid atau tidak diizinkan.")
+
         try:
             if action == "create_batch":
                 ref_year = int(request.POST.get("reference_year") or 0) or None
@@ -74,7 +92,7 @@ def retention_dashboard_view(request):
             elif action == "purge_expired_reports":
                 res = purge_expired_report_run_files(actor=request.user)
                 messages.info(request, f"{res['purged_report_files']} berkas ReportRun kedaluwarsa dihapus aman (metadata tetap utuh).")
-        except (ValidationError, PermissionDenied, ValueError) as exc:
+        except (ValidationError, ValueError) as exc:
             msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
             messages.error(request, msg)
         return redirect("retention:dashboard")
@@ -97,9 +115,25 @@ def retention_dashboard_view(request):
 
 @require_roles(*STAFF_ROLES)
 def archive_manager_view(request):
-    can_restore = request.user.role in {User.Role.ADMIN, User.Role.PJ_KESWA}
+    """
+    Archive Search & Review Manager.
+    - NAKES: strictly read-only search/review (all POST mutations return HTTP 403).
+    - PJ_KESWA: search/review + controlled restoration.
+    - ADMIN: search/review + controlled restoration + archive key rotation.
+    - GURU: strictly HTTP 403.
+    """
+    can_restore = request.user.role in ARCHIVE_WRITE_ROLES
     if request.method == "POST":
         action = request.POST.get("action")
+        if action == "restore":
+            if not can_restore:
+                raise PermissionDenied("NAKES hanya memiliki akses baca (read-only) pada arsip historis.")
+        elif action == "rotate_key":
+            if not request.user.is_admin_role:
+                raise PermissionDenied("Hanya Administrator yang berwenang melakukan rotasi kunci enkripsi arsip.")
+        else:
+            raise PermissionDenied("Aksi arsip tidak valid atau tidak diizinkan.")
+
         arc = get_object_or_404(ArchiveRecord, id=request.POST.get("archive_id"))
         try:
             if action == "restore":
@@ -109,7 +143,7 @@ def archive_manager_view(request):
             elif action == "rotate_key":
                 rotate_archive_record_key(admin_user=request.user, archive_record=arc)
                 messages.success(request, f"Kunci enkripsi arsip {arc.archive_code} berhasil dirotasi.")
-        except (ValidationError, PermissionDenied) as exc:
+        except ValidationError as exc:
             msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
             messages.error(request, msg)
         return redirect("retention:archives")
@@ -174,7 +208,7 @@ def retention_policy_view(request):
                     reason=request.POST.get("reason", ""),
                 )
                 messages.success(request, f"Legal/Administrative Hold {h.hold_code} diaktifkan.")
-        except (ValidationError, PermissionDenied, ValueError) as exc:
+        except (ValidationError, ValueError) as exc:
             msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
             messages.error(request, msg)
         return redirect("retention:policy")
