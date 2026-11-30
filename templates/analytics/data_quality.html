@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Dashboard Kualitas Data | SIJARA{% endblock %}
+{% block content %}
+{% if simulation_report_label %}
+<div class="alert alert-warning border-warning fw-bold small py-2 mb-3">{{ simulation_report_label }}</div>
+{% endif %}
+
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+  <div>
+    <h1 class="h3 fw-bold mb-0">Dashboard Kualitas Data</h1>
+    <p class="small text-muted mb-0">Pemantauan kelengkapan data aktual. {{ dq.missing_nik_note }}</p>
+  </div>
+  <a href="{% url 'analytics:master_dashboard' %}" class="btn btn-outline-secondary btn-sm">Dashboard Utama</a>
+</div>
+
+<div class="row g-3">
+  <div class="col-md-4"><div class="sijara-card p-3"><div class="small text-muted fw-semibold">Profil Peserta Belum Lengkap</div><div class="fs-2 fw-bold">{{ dq.incomplete_profiles }}</div><div class="small text-muted">Dari {{ dq.total_participants }} peserta terdaftar</div></div></div>
+  <div class="col-md-4"><div class="sijara-card p-3"><div class="small text-muted fw-semibold">Peserta Tanpa NIK (Opsional)</div><div class="fs-2 fw-bold text-secondary">{{ dq.missing_nik_optional }}</div><div class="small text-muted">Informatif — bukan kesalahan data</div></div></div>
+  <div class="col-md-4"><div class="sijara-card p-3"><div class="small text-muted fw-semibold">Peserta Tanpa Penugasan Sekolah Aktif</div><div class="fs-2 fw-bold text-warning">{{ dq.missing_school_enrollment }}</div></div></div>
+  <div class="col-md-4"><div class="sijara-card p-3"><div class="small text-muted fw-semibold">Sekolah Tanpa Denominator Sasaran</div><div class="fs-2 fw-bold text-warning">{{ dq.schools_without_target }}</div></div></div>
+  <div class="col-md-4"><div class="sijara-card p-3"><div class="small text-muted fw-semibold">Kandidat Duplikat Import Menunggu Tinjauan</div><div class="fs-2 fw-bold text-danger">{{ dq.duplicate_candidates_pending }}</div></div></div>
+  <div class="col-md-4"><div class="sijara-card p-3"><div class="small text-muted fw-semibold">Respons Skrining Tidak Valid / Error Import</div><div class="fs-2 fw-bold text-danger">{{ dq.invalid_screening_responses }} / {{ dq.unresolved_import_errors }}</div></div></div>
+</div>
+{% endblock %}

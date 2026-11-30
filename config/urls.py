@@ -16,4 +16,5 @@ urlpatterns = [
     path("kasus/", include("apps.cases.urls")),
     path("dokumen/", include("apps.documentation.urls")),
     path("notifikasi/", include("apps.notifications.urls")),
+    path("analitik/", include("apps.analytics.urls")),
 ]

@@ -35,6 +35,7 @@ INSTALLED_APPS = [
     "apps.cases",
     "apps.documentation",
     "apps.notifications",
+    "apps.analytics",
 ]
 
 MIDDLEWARE = [

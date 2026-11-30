@@ -18,6 +18,8 @@ from apps.accounts.services import (
     reject_user,
 )
 from apps.audit.services import AuditLog, record_audit
+import json
+from apps.analytics.selectors import get_teacher_school_analytics
 from apps.cases.selectors import get_case_dashboard_stats, visible_teacher_coordination_summary
 from apps.participants.models import Enrollment, Participant, TargetSet
 from apps.schools.models import School
@@ -245,6 +247,19 @@ def _guru_school_metrics(user):
 @require_roles(User.Role.GURU, read_only=True)
 def guru_dashboard(request):
     schools, student_count, target_total, scoring_stats, coordination, coverage_pct = _guru_school_metrics(request.user)
+    school_analytics = get_teacher_school_analytics(user=request.user)
+    teacher_chart_json = json.dumps({
+        "anxiety": [
+            school_analytics["anxiety_suppressed"]["NORMAL"]["chart_value"],
+            school_analytics["anxiety_suppressed"]["RINGAN"]["chart_value"],
+            school_analytics["anxiety_suppressed"]["BERAT"]["chart_value"],
+        ],
+        "depression": [
+            school_analytics["depression_suppressed"]["NORMAL"]["chart_value"],
+            school_analytics["depression_suppressed"]["RINGAN"]["chart_value"],
+            school_analytics["depression_suppressed"]["BERAT"]["chart_value"],
+        ],
+    })
     return render(
         request,
         "portal_guru/module.html",
@@ -254,9 +269,11 @@ def guru_dashboard(request):
             "target_total": target_total,
             "scoring_stats": scoring_stats,
             "coordination": coordination,
+            "school_analytics": school_analytics,
+            "teacher_chart_json": teacher_chart_json,
             "coverage_pct": coverage_pct,
             "module_title": "Dashboard Sekolah",
-            "module_note": "Menampilkan metrik khusus sekolah Anda secara baca-saja tanpa detail klinis rahasia.",
+            "module_note": "Menampilkan metrik khusus sekolah Anda secara baca-saja dengan proteksi kelompok kecil (n < 5 disamarkan).",
             "active_nav": "guru_dashboard",
             "is_dashboard": True,
         },

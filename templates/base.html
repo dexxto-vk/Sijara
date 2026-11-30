@@ -98,6 +98,14 @@
             <li class="nav-item"><a class="nav-link {% if active_nav == 'cases_export' %}active{% endif %}" href="{% url 'cases:export' %}">Export Kasus</a></li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'notifications' %}active{% endif %}" href="{% url 'notifications:center' %}">Notifikasi</a></li>
 
+            <li class="nav-item mt-2 px-2 text-uppercase small fw-bold text-muted">Analitik &amp; Laporan</li>
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'analytics_master' %}active{% endif %}" href="{% url 'analytics:master_dashboard' %}">Dashboard Analitik</a></li>
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'analytics_coverage' %}active{% endif %}" href="{% url 'analytics:coverage' %}">Cakupan Skrining</a></li>
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'analytics_risk_cases' %}active{% endif %}" href="{% url 'analytics:risk_cases' %}">Analitik Risiko &amp; Kasus</a></li>
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'analytics_dq' %}active{% endif %}" href="{% url 'analytics:data_quality' %}">Kualitas Data</a></li>
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'analytics_builder' %}active{% endif %}" href="{% url 'analytics:report_builder' %}">Report Builder</a></li>
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'analytics_reports' %}active{% endif %}" href="{% url 'analytics:report_center' %}">Pusat Laporan</a></li>
+
             <li class="nav-item mt-2 px-2 text-uppercase small fw-bold text-muted">Tata Kelola</li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'audit' %}active{% endif %}" href="{% url 'accounts:audit_log' %}">Log Audit</a></li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'profile' %}active{% endif %}" href="{% url 'accounts:profile' %}">Profil Pengguna</a></li>

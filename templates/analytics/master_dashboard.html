@@ -1,0 +1,196 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Dashboard Analitik Utama | SIJARA{% endblock %}
+{% block content %}
+{% if simulation_report_label %}
+<div class="alert alert-warning border-warning fw-bold small py-2 mb-3">{{ simulation_report_label }}</div>
+{% endif %}
+
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+  <div>
+    <h1 class="h3 fw-bold mb-0">Dashboard Analitik Utama Puskesmas</h1>
+    <p class="small text-muted mb-0">Periode: {{ period_label }} · Sumber Sasaran: {{ cov.denominator_source_used }}</p>
+  </div>
+  <div class="d-flex gap-2 flex-wrap">
+    <a href="{% url 'analytics:coverage' %}" class="btn btn-outline-secondary btn-sm">Cakupan &amp; Perbandingan</a>
+    <a href="{% url 'analytics:report_builder' %}" class="btn btn-sijara btn-sm">Report Builder</a>
+    <a href="{% url 'analytics:report_center' %}" class="btn btn-outline-secondary btn-sm">Pusat Laporan</a>
+  </div>
+</div>
+
+<form method="get" class="sijara-card p-3 mb-4">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-2"><label class="form-label small fw-semibold mb-1">Tahun</label><input type="text" name="year" value="{{ selected_year }}" class="form-control form-control-sm" placeholder="2026"></div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Periode</label>
+      <select name="period" class="form-select form-select-sm">
+        <option value="">Semua Periode</option>
+        {% for p in periods %}<option value="{{ p.id }}" {% if selected_period == p.id|stringformat:"s" %}selected{% endif %}>{{ p.label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Sekolah</label>
+      <select name="school" class="form-select form-select-sm">
+        <option value="">Semua Sekolah</option>
+        {% for s in schools %}<option value="{{ s.id }}" {% if selected_school == s.id|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2"><label class="form-label small fw-semibold mb-1">Kelurahan</label><input type="text" name="kelurahan" value="{{ selected_kelurahan }}" class="form-control form-control-sm" placeholder="Cilandak Barat"></div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Instrumen</label>
+      <select name="instrument" class="form-select form-select-sm">
+        <option value="">Semua Instrumen</option>
+        {% for i in instruments %}<option value="{{ i.code }}" {% if selected_instrument == i.code %}selected{% endif %}>{{ i.code }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Sumber Sasaran</label>
+      <select name="denominator_source" class="form-select form-select-sm">
+        {% for code, lbl in denominator_choices %}<option value="{{ code }}" {% if selected_denom == code %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-12 text-end"><button type="submit" class="btn btn-sijara btn-sm">Terapkan Filter Analitik</button></div>
+  </div>
+</form>
+
+{% if scr.comparability_warning %}
+<div class="alert alert-danger small"><strong>Peringatan Kompatibilitas Algoritma:</strong> {{ scr.comparability_note }}</div>
+{% endif %}
+
+<div class="row g-3 mb-4">
+  <div class="col-lg-3 col-sm-6">
+    <div class="sijara-card p-3 h-100">
+      <div class="small text-muted fw-semibold">Total Peserta Unik Diskrining</div>
+      <div class="fs-2 fw-bold" style="color: var(--sijara-teal);">{{ cov.total_unique_screened }}</div>
+      <div class="small text-muted">{{ participants_count }} terdaftar · {{ schools_count }} sekolah aktif</div>
+    </div>
+  </div>
+  <div class="col-lg-3 col-sm-6">
+    <div class="sijara-card p-3 h-100">
+      <div class="small text-muted fw-semibold">Cakupan Skrining</div>
+      {% if cov.overall_coverage_pct is not None %}
+        <div class="fs-2 fw-bold" style="color: var(--sijara-teal);">{{ cov.overall_coverage_pct }}%</div>
+        <div class="small text-muted">Sasaran: {{ cov.total_targets }} {% if cov.reconciliation_flag %}<span class="badge text-bg-warning">{{ cov.status_note }}</span>{% endif %}</div>
+      {% else %}
+        <div class="fs-6 fw-semibold text-muted mt-2">{{ cov.status_note }}</div>
+      {% endif %}
+    </div>
+  </div>
+  <div class="col-lg-3 col-sm-6">
+    <div class="sijara-card p-3 h-100">
+      <div class="small text-muted fw-semibold">Total Catatan Skrining</div>
+      <div class="fs-2 fw-bold" style="color: var(--sijara-teal);">{{ cov.total_encounters }}</div>
+      <div class="small text-muted">Lengkap: {{ cov.completed_screenings }} · Belum lengkap/invalid: {{ cov.incomplete_screenings }}</div>
+    </div>
+  </div>
+  <div class="col-lg-3 col-sm-6">
+    <div class="sijara-card p-3 h-100">
+      <div class="small text-muted fw-semibold">Kasus Tindak Lanjut &amp; Risiko</div>
+      <div class="fs-2 fw-bold text-danger">{{ cases.cases.total }}</div>
+      <div class="small text-muted">Menunggu tinjauan: {{ cases.cases.pending_review }} · Dirujuk: {{ cases.cases.referred }} · Peserta risiko Q7–Q11: {{ risk.total_unique_participants_with_any_risk }}</div>
+    </div>
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-lg-6">
+    <div class="sijara-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-1">Distribusi Interpretasi Ansietas &amp; Depresi</h2>
+      <p class="small text-muted mb-2">Periode: {{ period_label }} · Denominator valid lengkap: Ansietas={{ scr.anxiety.valid_denominator }}, Depresi={{ scr.depression.valid_denominator }} · {{ scr.interpretation_disclaimer }}</p>
+      {% if scr.anxiety.valid_denominator > 0 or scr.depression.valid_denominator > 0 %}
+        <canvas id="chartScreeningDist" height="160"></canvas>
+      {% else %}
+        <div class="text-center text-muted small py-4">Belum ada hasil skrining lengkap untuk ditampilkan pada grafik.</div>
+      {% endif %}
+      <table class="table table-sm small mt-3 mb-0">
+        <thead><tr><th>Kategori Interpretasi</th><th>Ansietas</th><th>Depresi</th></tr></thead>
+        <tbody>
+          <tr><td>Tidak menunjukkan kemungkinan gejala</td><td>{{ scr.anxiety.NORMAL }}</td><td>{{ scr.depression.NORMAL }}</td></tr>
+          <tr><td>Kemungkinan gejala ringan</td><td>{{ scr.anxiety.RINGAN }}</td><td>{{ scr.depression.RINGAN }}</td></tr>
+          <tr><td>Kemungkinan gejala berat</td><td>{{ scr.anxiety.BERAT }}</td><td>{{ scr.depression.BERAT }}</td></tr>
+          <tr class="table-light"><td>Tidak lengkap / Tidak valid (terpisah dari denominator)</td><td>{{ scr.anxiety.INCOMPLETE }} / {{ scr.anxiety.INVALID }}</td><td>{{ scr.depression.INCOMPLETE }} / {{ scr.depression.INVALID }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="sijara-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-1">Tren Skrining Bulanan (Peserta Unik vs Total Catatan)</h2>
+      <p class="small text-muted mb-2">Sumber: Database ScreeningRecord SIJARA · Periode: {{ period_label }}</p>
+      {% if cov.monthly_trends %}
+        <canvas id="chartMonthlyTrends" height="160"></canvas>
+      {% else %}
+        <div class="text-center text-muted small py-4">Belum ada data tren bulanan pada periode ini.</div>
+      {% endif %}
+      <table class="table table-sm small mt-3 mb-0">
+        <thead><tr><th>Bulan</th><th>Peserta Unik</th><th>Total Catatan Skrining</th></tr></thead>
+        <tbody>
+          {% for m in cov.monthly_trends %}
+          <tr><td>{{ m.month }}</td><td>{{ m.unique_screened }}</td><td>{{ m.encounters }}</td></tr>
+          {% empty %}
+          <tr><td colspan="3" class="text-center text-muted">Data belum tersedia.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-lg-6">
+    <div class="sijara-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-2">Monitoring Tindak Lanjut &amp; Rujukan</h2>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Menunggu peninjauan</span><strong>{{ cases.cases.pending_review }}</strong></div>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Dalam asesmen / tindak lanjut berjalan</span><strong>{{ cases.cases.under_assessment }} / {{ cases.cases.follow_up_in_progress }}</strong></div>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Dirujuk / Menunggu hasil rujukan</span><strong>{{ cases.cases.referred }} / {{ cases.cases.waiting_for_referral_result }}</strong></div>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Selesai / Ditutup / Dibuka kembali</span><strong>{{ cases.cases.completed }} / {{ cases.cases.closed }} / {{ cases.cases.reopened }}</strong></div>
+      <div class="d-flex justify-content-between small py-1"><span>Total aktivitas tindak lanjut / Rujukan selesai</span><strong>{{ cases.follow_ups.total }} / {{ cases.referrals.completed }}</strong></div>
+    </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="sijara-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-2">Ringkasan Kualitas Data</h2>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Profil peserta belum lengkap (usia/JK)</span><strong>{{ dq.incomplete_profiles }}</strong></div>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Peserta tanpa NIK <em class="text-muted">(opsional, bukan error)</em></span><strong>{{ dq.missing_nik_optional }}</strong></div>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Sekolah tanpa sasaran</span><strong>{{ dq.schools_without_target }}</strong></div>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Kandidat duplikat menunggu tinjauan</span><strong>{{ dq.duplicate_candidates_pending }}</strong></div>
+      <div class="d-flex justify-content-between small py-1"><span>Respons skrining tidak valid</span><strong>{{ dq.invalid_screening_responses }}</strong></div>
+    </div>
+  </div>
+</div>
+
+<script src="{% static 'vendor/chartjs/chart.umd.min.js' %}"></script>
+<script>
+(function() {
+  const payload = {{ chart_payload_json|safe }};
+  const elDist = document.getElementById("chartScreeningDist");
+  if (elDist && window.Chart) {
+    new Chart(elDist, {
+      type: "bar",
+      data: {
+        labels: ["Normal", "Ringan", "Berat"],
+        datasets: [
+          { label: "Ansietas", data: payload.anxiety_values, backgroundColor: "#135D53" },
+          { label: "Depresi", data: payload.depression_values, backgroundColor: "#0EA5E9" }
+        ]
+      },
+      options: { responsive: true, plugins: { legend: { position: "bottom" } } }
+    });
+  }
+  const elTrend = document.getElementById("chartMonthlyTrends");
+  if (elTrend && window.Chart) {
+    new Chart(elTrend, {
+      type: "line",
+      data: {
+        labels: payload.trend_labels,
+        datasets: [
+          { label: "Peserta Unik", data: payload.trend_unique, borderColor: "#135D53", tension: 0.2 },
+          { label: "Total Catatan", data: payload.trend_encounters, borderColor: "#F59E0B", tension: 0.2 }
+        ]
+      },
+      options: { responsive: true, plugins: { legend: { position: "bottom" } } }
+    });
+  }
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Analitik Risiko Q7–Q11 &amp; Kasus | SIJARA{% endblock %}
+{% block content %}
+{% if simulation_report_label %}
+<div class="alert alert-warning border-warning fw-bold small py-2 mb-3">{{ simulation_report_label }}</div>
+{% endif %}
+
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+  <div>
+    <h1 class="h3 fw-bold mb-0">Analitik Indikator Risiko (Q7–Q11) &amp; Manajemen Kasus</h1>
+    <p class="small text-muted mb-0">Khusus staf Puskesmas berwenang · Memisahkan peserta unik vs catatan skrining serta penutupan administratif vs pemulihan klinis</p>
+  </div>
+  <a href="{% url 'analytics:master_dashboard' %}" class="btn btn-outline-secondary btn-sm">Dashboard Utama</a>
+</div>
+
+<div class="sijara-card p-3 mb-4">
+  <h2 class="h6 fw-bold mb-2">Indikator Risiko Independen Q7–Q11 (Total Peserta Unik dengan Risiko: {{ risk.total_unique_participants_with_any_risk }})</h2>
+  <p class="small text-muted mb-2">Jawaban kosong tidak pernah diasumsikan negatif. Catatan memerlukan tinjauan: {{ risk.review_required_encounters }} · Tertaut kasus: {{ risk.linked_to_case_encounters }}</p>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Item</th><th>Peserta Unik (Positif)</th><th>Catatan Positif</th><th>Catatan Negatif</th><th>Kosong (Missing)</th><th>Tidak Valid</th></tr></thead>
+      <tbody>
+        {% for it in risk.items %}
+        <tr>
+          <td class="small fw-bold">{{ it.code }}</td>
+          <td class="small text-danger fw-semibold">{{ it.positive_participants }}</td>
+          <td class="small">{{ it.positive_encounters }}</td>
+          <td class="small">{{ it.negative_encounters }}</td>
+          <td class="small text-muted">{{ it.missing_encounters }}</td>
+          <td class="small text-warning">{{ it.invalid_encounters }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-md-6">
+    <div class="sijara-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-2">Aktivitas Tindak Lanjut ({{ cases.follow_ups.total }} total)</h2>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Kontak Orang Tua / Wali</span><strong>{{ cases.follow_ups.parent_contacts }}</strong></div>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Koordinasi Sekolah</span><strong>{{ cases.follow_ups.school_coordination }}</strong></div>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Asesmen Klinis</span><strong>{{ cases.follow_ups.assessments }}</strong></div>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Kunjungan Rumah</span><strong>{{ cases.follow_ups.home_visits }}</strong></div>
+      <div class="d-flex justify-content-between small py-1"><span>Aktivitas Rujukan</span><strong>{{ cases.follow_ups.referrals }}</strong></div>
+    </div>
+  </div>
+  <div class="col-md-6">
+    <div class="sijara-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-2">Progres Rujukan ({{ cases.referrals.total }} total)</h2>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Diinisiasi / Dirujuk</span><strong>{{ cases.referrals.initiated }}</strong></div>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Diterima Fasilitas Tujuan</span><strong>{{ cases.referrals.accepted }}</strong></div>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Menunggu Layanan</span><strong>{{ cases.referrals.waiting_service }}</strong></div>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Selesai (Hasil Terdokumentasi)</span><strong class="text-success">{{ cases.referrals.completed }}</strong></div>
+      <div class="d-flex justify-content-between small py-1"><span>Hasil Belum Didokumentasikan</span><strong class="text-warning">{{ cases.referrals.undocumented_outcomes }}</strong></div>
+    </div>
+  </div>
+</div>
+{% endblock %}

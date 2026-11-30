@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Pusat Laporan &amp; ReportRun | SIJARA{% endblock %}
+{% block content %}
+{% if simulation_report_label %}
+<div class="alert alert-warning border-warning fw-bold small py-2 mb-3">{{ simulation_report_label }}</div>
+{% endif %}
+
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+  <div>
+    <h1 class="h3 fw-bold mb-0">Pusat Laporan &amp; Riwayat ReportRun (Immutable)</h1>
+    <p class="small text-muted mb-0">Seluruh berkas laporan disimpan di penyimpanan privat terotorisasi dan dapat ditelusuri ulang berdasarkan Report ID</p>
+  </div>
+  <a href="{% url 'analytics:report_builder' %}" class="btn btn-sijara btn-sm">Buat Laporan Baru</a>
+</div>
+
+<div class="sijara-card p-3">
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Report ID</th><th>Nama Laporan &amp; Periode</th><th>Dataset &amp; Algoritma</th><th>Baris &amp; Format</th><th>Pembuat &amp; Waktu</th><th>Unduh Privat</th></tr></thead>
+      <tbody>
+        {% for run in page_obj %}
+        <tr>
+          <td class="small fw-bold">
+            {{ run.report_code }}
+            {% if run.is_simulation_data %}<div><span class="badge text-bg-warning">DATA SIMULASI</span></div>{% endif %}
+            {% if run.include_sensitive %}<div><span class="badge text-bg-danger">SENSITIF</span></div>{% endif %}
+          </td>
+          <td class="small">
+            <strong>{{ run.report_name }}</strong>
+            <div class="text-muted">Periode: {{ run.reporting_period_label }} · Checksum: {{ run.file_checksum|slice:":12" }}…</div>
+          </td>
+          <td class="small">
+            {{ run.get_dataset_type_display }}
+            <div class="text-muted">{% if run.algorithm_versions %}{{ run.algorithm_versions|join:", " }}{% else %}-{% endif %}</div>
+          </td>
+          <td class="small">{{ run.record_count }} baris · <span class="badge text-bg-light border">{{ run.export_format }}</span></td>
+          <td class="small">{{ run.generated_by.full_name }}<div class="text-muted">{{ run.created_at|date:"d/m/Y H:i" }} · Unduhan: {{ run.download_count }}</div></td>
+          <td><a href="{% url 'analytics:download_report' run.id %}" class="btn btn-sijara btn-sm">Unduh</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="text-center text-muted small py-4">Belum ada ReportRun yang dibuat.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

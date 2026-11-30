@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}Custom Report Builder | SIJARA{% endblock %}
+{% block content %}
+{% if simulation_report_label %}
+<div class="alert alert-warning border-warning fw-bold small py-2 mb-3">{{ simulation_report_label }}</div>
+{% endif %}
+
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+  <div>
+    <h1 class="h3 fw-bold mb-0">Custom Report Builder (Lintas Instrumen)</h1>
+    <p class="small text-muted mb-0">Pilih dataset, kolom dinamis sesuai konfigurasi instrumen, filter gabungan, pratinjau, simpan template, atau buat laporan CSV/XLSX/PDF</p>
+  </div>
+  <a href="{% url 'analytics:report_center' %}" class="btn btn-outline-secondary btn-sm">Riwayat ReportRun</a>
+</div>
+
+<form method="get" class="sijara-card p-3 mb-3">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-4">
+      <label class="form-label small fw-semibold mb-1">Dataset Sumber</label>
+      <select name="dataset_type" class="form-select form-select-sm">
+        {% for code, lbl in dataset_choices %}<option value="{{ code }}" {% if selected_dataset == code %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-4">
+      <label class="form-label small fw-semibold mb-1">Instrumen (Kolom Pertanyaan Dinamis)</label>
+      <select name="instrument_code" class="form-select form-select-sm">
+        {% for inst in instruments %}<option value="{{ inst.code }}" {% if selected_instrument == inst.code %}selected{% endif %}>{{ inst.code }} — {{ inst.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-4"><button type="submit" class="btn btn-outline-secondary btn-sm">Muat Kolom Dataset &amp; Instrumen</button></div>
+  </div>
+</form>
+
+<form method="post" class="sijara-card p-4 mb-4">
+  {% csrf_token %}
+  <input type="hidden" name="dataset_type" value="{{ selected_dataset }}">
+  <input type="hidden" name="instrument_code" value="{{ selected_instrument }}">
+
+  <div class="row g-2 mb-3">
+    <div class="col-md-4"><label class="form-label small fw-semibold mb-1">Nama Laporan / Template</label><input type="text" name="report_name" class="form-control form-control-sm" placeholder="Contoh: Cakupan &amp; Hasil Skrining Cilandak"></div>
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Periode</label>
+      <select name="period" class="form-select form-select-sm"><option value="">Semua Periode</option>{% for p in periods %}<option value="{{ p.id }}">{{ p.label }}</option>{% endfor %}</select>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Sekolah</label>
+      <select name="school" class="form-select form-select-sm"><option value="">Semua Sekolah</option>{% for s in schools %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Format Export</label>
+      <select name="export_format" class="form-select form-select-sm">{% for code, lbl in format_choices %}<option value="{{ code }}">{{ lbl }}</option>{% endfor %}</select>
+    </div>
+  </div>
+
+  <h2 class="h6 fw-bold mb-2">Pilih Kolom Laporan</h2>
+  <div class="row g-1 mb-3 small">
+    {% for k, lbl in avail_fields.items %}
+    <div class="col-md-4 col-sm-6">
+      <label class="form-check-label"><input type="checkbox" name="columns" value="{{ k }}" class="form-check-input me-1" {% if forloop.counter <= 6 %}checked{% endif %}> {{ lbl }}</label>
+    </div>
+    {% endfor %}
+  </div>
+
+  {% if can_sensitive %}
+  <div class="alert alert-warning small">
+    <label class="form-check-label fw-semibold"><input type="checkbox" name="include_sensitive" value="yes" class="form-check-input me-1"> Sertakan kolom sensitif (wajib justifikasi tertulis &amp; audit)</label>
+    <input type="text" name="justification" class="form-control form-control-sm mt-2" placeholder="Justifikasi resmi penggunaan kolom sensitif...">
+  </div>
+  {% endif %}
+
+  <div class="d-flex gap-2 flex-wrap align-items-center">
+    <button type="submit" name="action" value="preview" class="btn btn-outline-secondary btn-sm">Pratinjau Data</button>
+    <button type="submit" name="action" value="generate_export" class="btn btn-sijara btn-sm">Buat Laporan &amp; Simpan ReportRun</button>
+    <input type="text" name="template_name" class="form-control form-control-sm" style="width:220px;" placeholder="Nama template untuk disimpan...">
+    <button type="submit" name="action" value="save_template" class="btn btn-outline-secondary btn-sm">Simpan Template</button>
+  </div>
+</form>
+
+{% if preview %}
+<div class="sijara-card p-3 mb-4">
+  <h2 class="h6 fw-bold mb-2">Pratinjau Laporan ({{ preview.record_count }} baris ditampilkan)</h2>
+  <div class="table-responsive">
+    <table class="table table-sm small mb-0">
+      <thead><tr>{% for h in preview.headers %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        {% for row in preview.rows %}
+        <tr>{% for val in row %}<td>{{ val }}</td>{% endfor %}</tr>
+        {% empty %}
+        <tr><td colspan="10" class="text-center text-muted">Tidak ada baris yang cocok.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+<div class="sijara-card p-3">
+  <h2 class="h6 fw-bold mb-2">Template Laporan Tersimpan ({{ templates.count }})</h2>
+  <div class="table-responsive">
+    <table class="table table-sm small align-middle mb-0">
+      <thead><tr><th>Nama Template</th><th>Dataset</th><th>Instrumen</th><th>Pembuat</th><th>Aksi</th></tr></thead>
+      <tbody>
+        {% for tpl in templates %}
+        <tr>
+          <td class="fw-semibold">{{ tpl.name }}</td>
+          <td>{{ tpl.get_dataset_type_display }}</td>
+          <td>{{ tpl.instrument_code|default:"-" }}</td>
+          <td>{{ tpl.created_by.full_name }}</td>
+          <td class="d-flex gap-1">
+            <a href="?dataset_type={{ tpl.dataset_type }}&instrument_code={{ tpl.instrument_code }}" class="btn btn-outline-secondary btn-sm">Buka</a>
+            <form method="post" class="m-0">{% csrf_token %}<input type="hidden" name="template_id" value="{{ tpl.id }}"><button name="action" value="duplicate_template" class="btn btn-outline-secondary btn-sm">Duplikat</button></form>
+            <form method="post" class="m-0">{% csrf_token %}<input type="hidden" name="template_id" value="{{ tpl.id }}"><button name="action" value="delete_template" class="btn btn-outline-danger btn-sm">Hapus</button></form>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5" class="text-center text-muted py-3">Belum ada template laporan tersimpan.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

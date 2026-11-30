@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}Analitik Cakupan Skrining | SIJARA{% endblock %}
+{% block content %}
+{% if simulation_report_label %}
+<div class="alert alert-warning border-warning fw-bold small py-2 mb-3">{{ simulation_report_label }}</div>
+{% endif %}
+
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+  <div>
+    <h1 class="h3 fw-bold mb-0">Analitik Cakupan Skrining</h1>
+    <p class="small text-muted mb-0">Sumber Denominator Aktual: <strong>{{ cov.denominator_source_used }}</strong> (sasaran individual dan agregat tidak pernah dijumlahkan)</p>
+  </div>
+  <a href="{% url 'analytics:master_dashboard' %}" class="btn btn-outline-secondary btn-sm">Dashboard Utama</a>
+</div>
+
+<form method="get" class="sijara-card p-3 mb-4">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Sumber Sasaran (Denominator)</label>
+      <select name="denominator_source" class="form-select form-select-sm">
+        {% for code, lbl in denominator_choices %}<option value="{{ code }}" {% if selected_denom == code %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Periode</label>
+      <select name="period" class="form-select form-select-sm">
+        <option value="">Semua</option>
+        {% for p in periods %}<option value="{{ p.id }}" {% if selected_period == p.id|stringformat:"s" %}selected{% endif %}>{{ p.label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Sekolah</label>
+      <select name="school" class="form-select form-select-sm">
+        <option value="">Semua</option>
+        {% for s in schools %}<option value="{{ s.id }}" {% if selected_school == s.id|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Bandingkan Periode A</label>
+      <select name="compare_a" class="form-select form-select-sm">
+        <option value="">-</option>
+        {% for p in periods %}<option value="{{ p.id }}" {% if compare_a == p.id|stringformat:"s" %}selected{% endif %}>{{ p.label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">vs Periode B</label>
+      <select name="compare_b" class="form-select form-select-sm">
+        <option value="">-</option>
+        {% for p in periods %}<option value="{{ p.id }}" {% if compare_b == p.id|stringformat:"s" %}selected{% endif %}>{{ p.label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-1"><button type="submit" class="btn btn-sijara btn-sm w-100">Hitung</button></div>
+  </div>
+</form>
+
+{% if comparison %}
+<div class="sijara-card p-3 mb-4 border-primary">
+  <h2 class="h6 fw-bold mb-2">Perbandingan Periode: {{ comparison.period_a.label }} vs {{ comparison.period_b.label }}</h2>
+  <div class="row g-2 small">
+    <div class="col-md-4"><strong>{{ comparison.period_a.label }}:</strong> {{ comparison.period_a.coverage.total_unique_screened }} peserta unik ({{ comparison.period_a.coverage.overall_coverage_pct|default:"-" }}%)</div>
+    <div class="col-md-4"><strong>{{ comparison.period_b.label }}:</strong> {{ comparison.period_b.coverage.total_unique_screened }} peserta unik ({{ comparison.period_b.coverage.overall_coverage_pct|default:"-" }}%)</div>
+    <div class="col-md-4"><strong>Selisih Peserta Unik:</strong> {{ comparison.delta_unique_screened }}</div>
+  </div>
+</div>
+{% endif %}
+
+<div class="sijara-card p-3 mb-4">
+  <h2 class="h6 fw-bold mb-3">Cakupan Skrining per Sekolah</h2>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Sekolah</th><th>Jenjang &amp; Kelurahan</th><th>Sumber Denominator</th><th>Sasaran</th><th>Peserta Unik</th><th>Total Catatan</th><th>Cakupan</th></tr></thead>
+      <tbody>
+        {% for row in cov.by_school %}
+        <tr>
+          <td class="small fw-semibold">{{ row.school_name }}</td>
+          <td class="small">{{ row.level }} · {{ row.kelurahan }}</td>
+          <td class="small text-muted">{{ row.denominator_source_used }}</td>
+          <td class="small">{{ row.target_count }}</td>
+          <td class="small fw-semibold">{{ row.unique_screened }}</td>
+          <td class="small">{{ row.total_encounters }}</td>
+          <td class="small">
+            {% if row.coverage_pct is not None %}
+              <strong>{{ row.coverage_pct }}%</strong>
+              {% if row.reconciliation_flag %}<span class="badge text-bg-warning ms-1">{{ row.status_note }}</span>{% endif %}
+            {% else %}
+              <span class="text-muted">{{ row.status_note }}</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-center text-muted small py-3">Belum ada sekolah terdaftar.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-md-6">
+    <div class="sijara-card p-3">
+      <h2 class="h6 fw-bold mb-2">Cakupan per Kelurahan</h2>
+      <table class="table table-sm small mb-0">
+        <thead><tr><th>Kelurahan</th><th>Sasaran</th><th>Peserta Unik</th><th>Cakupan</th></tr></thead>
+        <tbody>
+          {% for k in cov.by_kelurahan %}
+          <tr><td>{{ k.kelurahan }}</td><td>{{ k.target_count }}</td><td>{{ k.unique_screened }}</td><td>{% if k.coverage_pct is not None %}{{ k.coverage_pct }}%{% else %}Data sasaran belum tersedia.{% endif %}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="col-md-6">
+    <div class="sijara-card p-3">
+      <h2 class="h6 fw-bold mb-2">Cakupan per Jenjang Pendidikan</h2>
+      <table class="table table-sm small mb-0">
+        <thead><tr><th>Jenjang</th><th>Sasaran</th><th>Peserta Unik</th><th>Cakupan</th></tr></thead>
+        <tbody>
+          {% for l in cov.by_level %}
+          <tr><td>{{ l.level }}</td><td>{{ l.target_count }}</td><td>{{ l.unique_screened }}</td><td>{% if l.coverage_pct is not None %}{{ l.coverage_pct }}%{% else %}Data sasaran belum tersedia.{% endif %}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

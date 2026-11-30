@@ -1,3 +1,4 @@
+import re
 """Comprehensive automated test suite for SIJARA P03 — Stage S3: Clinical Scoring Engine (MMYS 10-18)."""
 import datetime
 from pathlib import Path
@@ -364,9 +365,10 @@ def test_teacher_portal_strict_isolation_and_q7_q11_hiding(client):
         assert "Siswa Sekolah Lain B" not in body
         # NIK must never appear
         assert "3174061111120009" not in body
-        # Specific Q7-Q11 risk disclosures must NEVER appear in Teacher Portal HTML
+        # Strip random CSRF token values so 2-char codes like q9 never match random tokens
+        body_clean = re.sub(r'name="csrfmiddlewaretoken"[^>]*>', "", body)
         for forbidden in ("Q7", "Q8", "Q9", "Q10", "Q11", "bunuh diri", "menyakiti diri", "halusinasi", "narkoba"):
-            assert forbidden.lower() not in body.lower()
+            assert not re.search(rf"\b{re.escape(forbidden)}\b", body_clean, flags=re.IGNORECASE)
 
     resp_risiko = client.get(reverse("accounts:guru_risiko"))
     assert TEACHER_GENERALIZED_RISK_STATUS in resp_risiko.content.decode("utf-8")

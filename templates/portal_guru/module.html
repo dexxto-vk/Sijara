@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}{{ module_title }} | Portal Sekolah SIJARA{% endblock %}
 {% block content %}
 <div class="alert alert-info small">
@@ -37,6 +38,52 @@
     </div>
   </div>
 </div>
+
+{% if school_analytics %}
+{% if school_analytics.simulation_label %}
+<div class="alert alert-warning border-warning fw-bold small py-2 mb-3">{{ school_analytics.simulation_label }}</div>
+{% endif %}
+<div class="sijara-card p-3 mb-4">
+  <h2 class="h6 fw-bold mb-1">Ringkasan Distribusi Skrining Sekolah (Proteksi Privasi n &lt; 5)</h2>
+  <p class="small text-muted mb-2">{{ school_analytics.interpretation_disclaimer }} Nilai 1–4 serta sel komplementer disamarkan dari backend untuk mencegah identifikasi siswa.</p>
+  <div class="row g-3 align-items-center">
+    <div class="col-md-6">
+      <canvas id="chartTeacherDist" height="150"></canvas>
+    </div>
+    <div class="col-md-6">
+      <table class="table table-sm small mb-0">
+        <thead><tr><th>Kategori</th><th>Ansietas</th><th>Depresi</th></tr></thead>
+        <tbody>
+          <tr><td>Normal</td><td>{{ school_analytics.anxiety_suppressed.NORMAL.display }}</td><td>{{ school_analytics.depression_suppressed.NORMAL.display }}</td></tr>
+          <tr><td>Ringan</td><td>{{ school_analytics.anxiety_suppressed.RINGAN.display }}</td><td>{{ school_analytics.depression_suppressed.RINGAN.display }}</td></tr>
+          <tr><td>Berat</td><td>{{ school_analytics.anxiety_suppressed.BERAT.display }}</td><td>{{ school_analytics.depression_suppressed.BERAT.display }}</td></tr>
+        </tbody>
+      </table>
+      <div class="small text-muted mt-2">Koordinasi tindak lanjut aktif: <strong>{{ school_analytics.active_coordination_display }}</strong></div>
+    </div>
+  </div>
+</div>
+<script src="{% static 'vendor/chartjs/chart.umd.min.js' %}"></script>
+<script>
+(function() {
+  const d = {{ teacher_chart_json|safe }};
+  const el = document.getElementById("chartTeacherDist");
+  if (el && window.Chart) {
+    new Chart(el, {
+      type: "bar",
+      data: {
+        labels: ["Normal", "Ringan", "Berat"],
+        datasets: [
+          { label: "Ansietas", data: d.anxiety, backgroundColor: "#135D53" },
+          { label: "Depresi", data: d.depression, backgroundColor: "#0EA5E9" }
+        ]
+      },
+      options: { responsive: true, plugins: { legend: { position: "bottom" } } }
+    });
+  }
+})();
+</script>
+{% endif %}
 
 {% elif view_mode == 'hasil' %}
 <div class="sijara-card p-3">
