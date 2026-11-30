@@ -40,11 +40,12 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
-      - name: Install PostgreSQL 16 client, Chromium driver & Python dependencies
+      - name: Install PostgreSQL 16 client & Python dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq postgresql-client-16 chromium-browser chromium-chromedriver || \
-            sudo apt-get install -y -qq postgresql-client chromium chromium-driver
+          sudo apt-get install -y -qq postgresql-client-16
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+          /usr/lib/postgresql/16/bin/pg_dump --version
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install ruff bandit pip-audit psutil selenium
@@ -102,7 +103,7 @@ jobs:
           MAN=$(ls -1 /tmp/sijara_ci_backups/*.manifest.json | head -n1)
           sh deploy/scripts/restore.sh "$PKG" "$MAN"
 
-      - name: Real Headless Chromium + Selenium Browser E2E Verification
+      - name: Real Headless Chrome/Chromium + Selenium Browser E2E Verification
         env:
           DJANGO_SETTINGS_MODULE: config.settings.local
           DATABASE_URL: sqlite:////tmp/sijara_ci_e2e.sqlite3

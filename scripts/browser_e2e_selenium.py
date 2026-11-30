@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Headless Chromium + Selenium Browser E2E Verification for SIJARA P07.1 (v0.8.1).
+"""Real Headless Chrome/Chromium + Selenium Browser E2E Verification for SIJARA P07.1 (v0.8.1).
 
 Tests actual DOM rendering, form login/logout, role dashboards, RBAC (NAKES 403 on retention dashboard,
 read-only archive view), Portal Guru n<5 suppression in live DOM, responsive desktop (1280x800) and
@@ -7,6 +7,7 @@ mobile (390x844) viewports, horizontal overflow checks, and captures real browse
 """
 import json
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -21,7 +22,11 @@ OUT_DIR = Path(os.environ.get("SIJARA_E2E_OUT_DIR", "docs/screenshots_p07_1"))
 
 def build_driver(width: int, height: int) -> webdriver.Chrome:
     opts = Options()
-    opts.binary_location = "/usr/bin/chromium"
+    for candidate in ("google-chrome", "chromium", "chromium-browser"):
+        found = shutil.which(candidate)
+        if found:
+            opts.binary_location = found
+            break
     opts.add_argument("--headless=new")
     opts.add_argument("--no-sandbox")
     opts.add_argument("--disable-gpu")
@@ -29,8 +34,12 @@ def build_driver(width: int, height: int) -> webdriver.Chrome:
     opts.add_argument("--proxy-server=direct://")
     opts.add_argument("--proxy-bypass-list=*")
     opts.add_argument(f"--window-size={width},{height}")
-    service = Service("/usr/bin/chromedriver")
-    driver = webdriver.Chrome(service=service, options=opts)
+
+    chromedriver_path = shutil.which("chromedriver")
+    if chromedriver_path:
+        driver = webdriver.Chrome(service=Service(chromedriver_path), options=opts)
+    else:
+        driver = webdriver.Chrome(options=opts)
     driver.set_page_load_timeout(20)
     return driver
 
@@ -67,7 +76,7 @@ def logout_via_browser(driver: webdriver.Chrome) -> None:
 def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     report: dict = {
-        "browser": "Chromium 156 + chromedriver + Selenium",
+        "browser": "Chrome/Chromium + Selenium",
         "base_url": BASE_URL,
         "checks": [],
         "screenshots": [],
