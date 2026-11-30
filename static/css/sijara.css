@@ -1,0 +1,76 @@
+:root {
+  --sijara-bg: #f3f7f6;
+  --sijara-surface: #ffffff;
+  --sijara-teal: #135d53;
+  --sijara-teal-dark: #0f4c44;
+  --sijara-mint: #e2f2ef;
+  --sijara-border: #d7e3e0;
+  --sijara-text: #102623;
+  --sijara-muted: #455c58;
+}
+
+body {
+  background-color: var(--sijara-bg);
+  color: var(--sijara-text);
+  font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.sijara-navbar {
+  background: var(--sijara-surface);
+  border-bottom: 1px solid var(--sijara-border);
+}
+
+.sijara-logo-strip img {
+  height: 28px;
+  width: auto;
+  object-fit: contain;
+}
+
+.sijara-sidebar {
+  background: var(--sijara-surface);
+  border-right: 1px solid var(--sijara-border);
+  min-height: calc(100vh - 64px);
+}
+
+.sijara-sidebar .nav-link {
+  color: var(--sijara-muted);
+  border-radius: 8px;
+  font-weight: 500;
+  padding: 0.6rem 0.85rem;
+}
+
+.sijara-sidebar .nav-link:hover {
+  background: #f0f9f7;
+  color: var(--sijara-text);
+}
+
+.sijara-sidebar .nav-link.active {
+  background: var(--sijara-mint);
+  color: var(--sijara-teal-dark);
+  font-weight: 700;
+}
+
+.btn-sijara {
+  background-color: var(--sijara-teal);
+  border-color: var(--sijara-teal);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.btn-sijara:hover {
+  background-color: var(--sijara-teal-dark);
+  border-color: var(--sijara-teal-dark);
+  color: #ffffff;
+}
+
+.sijara-card {
+  background: var(--sijara-surface);
+  border: 1px solid var(--sijara-border);
+  border-radius: 12px;
+}
+
+.sijara-brand-panel {
+  background: var(--sijara-teal);
+  color: #ffffff;
+  border-radius: 14px;
+}

@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+db.sqlite3
+private_storage/
+archives/
+staticfiles/
+.pytest_cache/
+# Larangan keras commit data pasien / spreadsheet nyata
+*.xlsx
+*.xls
+*.csv
+!tests/fixtures/*.csv

@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Detail {{ batch.batch_code }} | SIJARA{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+  <div>
+    <h1 class="h4 fw-bold mb-0">{{ batch.batch_code }}</h1>
+    <p class="small text-muted mb-0">{{ batch.file_name }} · Status: {{ batch.get_status_display }}</p>
+  </div>
+  <div class="d-flex gap-2">
+    {% if batch.status == 'VALIDATED' %}
+      <form method="post">{% csrf_token %}<input type="hidden" name="action" value="commit"><button class="btn btn-sijara btn-sm">Konfirmasi &amp; Simpan</button></form>
+    {% endif %}
+    {% if batch.status == 'COMMITTED' %}
+      <form method="post">{% csrf_token %}<input type="hidden" name="action" value="rollback"><button class="btn btn-outline-danger btn-sm">Rollback Batch</button></form>
+    {% endif %}
+    <a href="{% url 'imports:error_csv' batch.id %}" class="btn btn-outline-secondary btn-sm">Unduh Baris Gagal (CSV)</a>
+  </div>
+</div>
+
+<div class="sijara-card p-3">
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Baris</th><th>Nama</th><th>Sekolah / Kelas</th><th>Status</th><th>Keterangan</th><th>Rekonsiliasi</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td>{{ r.row_number }}</td>
+          <td class="fw-semibold small">{{ r.normalized_data.full_name|default:"-" }}</td>
+          <td class="small">{{ r.normalized_data.school_name|default:"-" }} · Kelas {{ r.normalized_data.grade|default:"-" }}</td>
+          <td><span class="badge text-bg-light border">{{ r.get_state_display }}</span></td>
+          <td class="small">{{ r.message }}{% if r.warning %}<div class="text-warning">{{ r.warning }}</div>{% endif %}</td>
+          <td>
+            {% if r.state == 'NEEDS_REVIEW' %}
+              <form method="post" class="d-flex gap-1 flex-wrap">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="resolve_row">
+                <input type="hidden" name="row_id" value="{{ r.id }}">
+                <button name="decision" value="MERGE_EXISTING" class="btn btn-outline-primary btn-sm">Gabung</button>
+                <button name="decision" value="CREATE_NEW" class="btn btn-outline-success btn-sm">Baru</button>
+                <button name="decision" value="SKIP" class="btn btn-outline-secondary btn-sm">Lewati</button>
+              </form>
+            {% else %}
+              <span class="small text-muted">{{ r.get_review_decision_display }}</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

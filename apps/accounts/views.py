@@ -1,0 +1,300 @@
+"""Views for P01 Stage S1: 7 auth pages, login throttling, Admin Approval Center, and role-scoped dashboards."""
+from django.contrib import messages
+from django.contrib.auth import login, logout
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db.models import Q
+from django.shortcuts import get_object_or_404, redirect, render
+from apps.accounts.forms import LoginForm, PublicRegistrationForm
+from apps.accounts.models import User
+from apps.accounts.permissions import require_roles
+from apps.accounts.services import (
+    approve_user,
+    clear_failed_login,
+    deactivate_user,
+    is_login_throttled,
+    record_failed_login,
+    register_public_user,
+    reject_user,
+)
+from apps.audit.services import AuditLog, record_audit
+from apps.participants.models import Enrollment, Participant, TargetSet
+from apps.schools.models import School
+from apps.schools.selectors import authorized_school_ids, visible_schools
+
+
+def _client_ip(request) -> str:
+    xff = request.META.get("HTTP_X_FORWARDED_FOR")
+    return xff.split(",")[0].strip() if xff else request.META.get("REMOTE_ADDR", "127.0.0.1")
+
+
+def login_view(request):
+    if request.user.is_authenticated and request.user.is_approved:
+        return redirect("accounts:post_login_redirect")
+
+    ip = _client_ip(request)
+    email_post = (request.POST.get("email") or "").lower().strip()
+
+    if request.method == "POST" and is_login_throttled(ip, email_post):
+        messages.error(request, "Terlalu banyak percobaan login gagal. Coba lagi dalam beberapa menit.")
+        return render(request, "accounts/login.html", {"form": LoginForm(request=request)}, status=429)
+
+    form = LoginForm(request=request, data=request.POST or None)
+    if request.method == "POST":
+        if form.is_valid():
+            user = form.get_user()
+            clear_failed_login(ip, user.email)
+            login(request, user)
+            record_audit(
+                actor=user,
+                action="auth.login",
+                object_type="User",
+                object_id=user.id,
+                summary=f"Login berhasil ({user.get_role_display()})",
+            )
+            return redirect("accounts:post_login_redirect")
+        if form.is_pending_user:
+            return redirect("accounts:pending_approval")
+        record_failed_login(ip, email_post)
+
+    return render(request, "accounts/login.html", {"form": form})
+
+
+def register_view(request):
+    if request.user.is_authenticated and request.user.is_approved:
+        return redirect("accounts:post_login_redirect")
+
+    form = PublicRegistrationForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        cd = form.cleaned_data
+        register_public_user(
+            email=cd["email"],
+            full_name=cd["full_name"],
+            password=cd["password1"],
+            role=cd["role"],
+            phone=cd["phone"],
+            institution=cd.get("institution") or "",
+            assigned_school=cd.get("assigned_school"),
+        )
+        return redirect("accounts:pending_approval")
+
+    return render(request, "accounts/register.html", {"form": form})
+
+
+def pending_approval_view(request):
+    return render(request, "accounts/pending.html")
+
+
+def access_denied_view(request, exception=None):
+    return render(request, "errors/403.html", status=403)
+
+
+@login_required
+def profile_view(request):
+    if not request.user.is_approved:
+        raise PermissionDenied("Akun belum disetujui.")
+    schools = visible_schools(request.user) if request.user.is_guru_role else None
+    return render(
+        request,
+        "accounts/profile.html",
+        {"assigned_schools": schools, "active_nav": "profile"},
+    )
+
+
+@login_required
+def logout_view(request):
+    if request.method == "POST":
+        record_audit(
+            actor=request.user,
+            action="auth.logout",
+            object_type="User",
+            object_id=request.user.id,
+            summary="Logout dari sistem",
+        )
+        logout(request)
+    return redirect("accounts:login")
+
+
+@login_required
+def post_login_redirect(request):
+    if not request.user.is_approved:
+        logout(request)
+        return redirect("accounts:pending_approval")
+    if request.user.is_guru_role:
+        return redirect("accounts:guru_dashboard")
+    return redirect("accounts:puskesmas_dashboard")
+
+
+@require_roles(User.Role.ADMIN, User.Role.PJ_KESWA, User.Role.NAKES)
+def puskesmas_dashboard(request):
+    schools_count = visible_schools(request.user).count()
+    participants_count = Participant.objects.count()
+    total_targets = sum(t.effective_target_count for t in TargetSet.objects.all())
+    pending_count = User.objects.filter(approval_status=User.ApprovalStatus.PENDING).count()
+    recent_audits = AuditLog.objects.select_related("actor")[:10]
+    return render(
+        request,
+        "portal_puskesmas/dashboard.html",
+        {
+            "schools_count": schools_count,
+            "participants_count": participants_count,
+            "total_targets": total_targets,
+            "pending_count": pending_count,
+            "recent_audits": recent_audits,
+            "active_nav": "dashboard",
+        },
+    )
+
+
+@require_roles(User.Role.ADMIN)
+def admin_approvals(request):
+    if request.method == "POST":
+        target_id = request.POST.get("user_id")
+        decision = request.POST.get("decision")
+        school_id = request.POST.get("school_id") or None
+        target_user = get_object_or_404(User, id=target_id)
+        try:
+            if decision == "approve":
+                school = get_object_or_404(School, id=school_id) if school_id else target_user.assigned_school
+                approve_user(admin_user=request.user, target_user=target_user, school=school)
+                messages.success(request, f"Akun {target_user.full_name} disetujui.")
+            elif decision == "reject":
+                reject_user(admin_user=request.user, target_user=target_user)
+                messages.info(request, f"Pendaftaran {target_user.full_name} ditolak.")
+            elif decision == "deactivate":
+                deactivate_user(admin_user=request.user, target_user=target_user)
+                messages.warning(request, f"Akun {target_user.full_name} dinonaktifkan.")
+        except (PermissionDenied, ValidationError) as exc:
+            msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+            messages.error(request, msg)
+        return redirect("accounts:admin_approvals")
+
+    q = (request.GET.get("q") or "").strip()
+    role_filter = (request.GET.get("role") or "").strip()
+    status_filter = (request.GET.get("status") or "").strip()
+
+    users_qs = User.objects.select_related("verified_by", "assigned_school").prefetch_related("school_memberships__school")
+    if q:
+        users_qs = users_qs.filter(
+            Q(full_name__icontains=q) | Q(email__icontains=q) | Q(institution__icontains=q)
+        )
+    if role_filter:
+        users_qs = users_qs.filter(role=role_filter)
+    if status_filter:
+        users_qs = users_qs.filter(approval_status=status_filter)
+
+    pending_users = users_qs.filter(approval_status=User.ApprovalStatus.PENDING)
+    schools = School.objects.filter(active=True)
+
+    return render(
+        request,
+        "portal_puskesmas/admin_approvals.html",
+        {
+            "pending_users": pending_users,
+            "all_users": users_qs[:50],
+            "schools": schools,
+            "q": q,
+            "role_filter": role_filter,
+            "status_filter": status_filter,
+            "role_choices": User.Role.choices,
+            "status_choices": User.ApprovalStatus.choices,
+            "active_nav": "approvals",
+        },
+    )
+
+
+@require_roles(User.Role.ADMIN, User.Role.PJ_KESWA, User.Role.NAKES)
+def audit_log_view(request):
+    logs = AuditLog.objects.select_related("actor")[:60]
+    return render(
+        request,
+        "portal_puskesmas/audit.html",
+        {"logs": logs, "active_nav": "audit"},
+    )
+
+
+# =====================================================================
+# PORTAL GURU: 4 MENU READ-ONLY KHUSUS SEKOLAH YANG DITUGASKAN
+# =====================================================================
+def _guru_school_metrics(user):
+    school_ids = authorized_school_ids(user)
+    schools = visible_schools(user)
+    student_count = (
+        Enrollment.objects.filter(school_id__in=school_ids, is_current=True)
+        .values("participant_id")
+        .distinct()
+        .count()
+    )
+    target_total = sum(
+        t.effective_target_count for t in TargetSet.objects.filter(school_id__in=school_ids)
+    )
+    return schools, student_count, target_total
+
+
+@require_roles(User.Role.GURU, read_only=True)
+def guru_dashboard(request):
+    schools, student_count, target_total = _guru_school_metrics(request.user)
+    return render(
+        request,
+        "portal_guru/module.html",
+        {
+            "schools": schools,
+            "student_count": student_count,
+            "target_total": target_total,
+            "module_title": "Dashboard Sekolah",
+            "module_note": "Menampilkan metrik khusus sekolah Anda. Data skrining dan cakupan aktif pada tahap S3–S5.",
+            "active_nav": "guru_dashboard",
+            "is_dashboard": True,
+        },
+    )
+
+
+@require_roles(User.Role.GURU, read_only=True)
+def guru_hasil_skrining(request):
+    schools, student_count, target_total = _guru_school_metrics(request.user)
+    return render(
+        request,
+        "portal_guru/module.html",
+        {
+            "schools": schools,
+            "student_count": student_count,
+            "target_total": target_total,
+            "module_title": "Hasil Skrining",
+            "module_note": "Hasil skrining khusus sekolah Anda tanpa NIK dan alamat lengkap (tersedia pada Tahap S3).",
+            "active_nav": "guru_hasil",
+        },
+    )
+
+
+@require_roles(User.Role.GURU, read_only=True)
+def guru_indikator_risiko(request):
+    schools, student_count, target_total = _guru_school_metrics(request.user)
+    return render(
+        request,
+        "portal_guru/module.html",
+        {
+            "schools": schools,
+            "student_count": student_count,
+            "target_total": target_total,
+            "module_title": "Indikator Risiko",
+            "module_note": "Ringkasan indikator risiko khusus sekolah Anda tanpa catatan klinis rahasia (tersedia pada Tahap S3–S4).",
+            "active_nav": "guru_risiko",
+        },
+    )
+
+
+@require_roles(User.Role.GURU, read_only=True)
+def guru_dokumentasi(request):
+    schools, student_count, target_total = _guru_school_metrics(request.user)
+    return render(
+        request,
+        "portal_guru/module.html",
+        {
+            "schools": schools,
+            "student_count": student_count,
+            "target_total": target_total,
+            "module_title": "Dokumentasi Tindak Lanjut",
+            "module_note": "Hanya menampilkan arahan yang diotorisasi Puskesmas untuk sekolah Anda (tersedia pada Tahap S4).",
+            "active_nav": "guru_dokumentasi",
+        },
+    )

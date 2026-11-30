@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Peserta | SIJARA{% endblock %}
+{% block content %}
+<h1 class="h3 fw-bold mb-3">Peserta</h1>
+
+<div class="row g-4">
+  <div class="col-lg-8">
+    <div class="sijara-card p-3 mb-3">
+      <form method="get" class="row g-2 align-items-end">
+        <div class="col-md-5">
+          <label class="form-label small fw-semibold mb-1">Cari Nama / ID SIJARA / NIK / NISN</label>
+          <input type="search" name="q" value="{{ q }}" class="form-control form-control-sm" placeholder="Contoh: Aditya atau SIJARA-00001">
+        </div>
+        <div class="col-md-3">
+          <label class="form-label small fw-semibold mb-1">Sekolah</label>
+          <select name="school" class="form-select form-select-sm">
+            <option value="">Semua sekolah</option>
+            {% for s in schools %}
+              <option value="{{ s.id }}" {% if selected_school == s.id|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-semibold mb-1">Kelas</label>
+          <select name="grade" class="form-select form-select-sm">
+            <option value="">Semua</option>
+            {% for val, lbl in grade_choices %}
+              <option value="{{ val }}" {% if selected_grade == val|stringformat:"s" %}selected{% endif %}>{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <button type="submit" class="btn btn-sijara btn-sm w-100">Filter</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="sijara-card p-3">
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead><tr><th>ID SIJARA</th><th>Nama</th><th>Sekolah &amp; Kelas</th><th>Status NIK</th><th>Domisili</th></tr></thead>
+          <tbody>
+            {% for p in page_obj %}
+              {% with enr=p.current_enrollment %}
+              <tr>
+                <td class="fw-semibold small text-nowrap">{{ p.sijara_id }}</td>
+                <td><strong>{{ p.full_name }}</strong></td>
+                <td class="small">{% if enr %}{{ enr.school.name }} · Kelas {{ enr.grade|default:"-" }}{% else %}-{% endif %}</td>
+                <td><span class="badge text-bg-light border">{{ p.get_nik_status_display }}</span></td>
+                <td class="small text-muted">{{ p.address_text|default:"-"|truncatechars:45 }}</td>
+              </tr>
+              {% endwith %}
+            {% empty %}
+              <tr><td colspan="5" class="text-center text-muted py-3">Tidak ada peserta yang cocok.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="sijara-card p-3">
+      <h2 class="h6 fw-bold mb-3">Tambah Peserta Manual</h2>
+      <form method="post">
+        {% csrf_token %}
+        {% for field in form %}
+          <div class="mb-2">
+            <label for="{{ field.id_for_label }}" class="form-label small fw-semibold mb-1">{{ field.label }}</label>
+            {{ field }}
+            {% if field.errors %}<div class="text-danger small">{{ field.errors }}</div>{% endif %}
+          </div>
+        {% endfor %}
+        <button type="submit" class="btn btn-sijara btn-sm w-100 mt-2">Simpan Peserta</button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

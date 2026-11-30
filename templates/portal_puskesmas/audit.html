@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Log Audit | SIJARA{% endblock %}
+{% block content %}
+<h1 class="h3 fw-bold mb-3">Log Audit</h1>
+<div class="sijara-card p-3">
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Waktu</th><th>Pengguna</th><th>Aksi</th><th>Ringkasan</th></tr></thead>
+      <tbody>
+        {% for ev in logs %}
+        <tr>
+          <td class="text-nowrap small">{{ ev.created_at|date:"Y-m-d H:i:s" }}</td>
+          <td class="small fw-semibold">{% if ev.actor %}{{ ev.actor.full_name }}{% else %}Sistem{% endif %}</td>
+          <td><span class="badge text-bg-light border">{{ ev.action }}</span></td>
+          <td class="small">{{ ev.summary }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="text-center text-muted py-3">Belum ada catatan audit.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

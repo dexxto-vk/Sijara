@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{{ module_title }} | Portal Sekolah SIJARA{% endblock %}
+{% block content %}
+<div class="alert alert-info small">
+  <strong>Akses baca saja:</strong> Hanya menampilkan data sekolah Anda tanpa NIK, alamat lengkap, catatan klinis rahasia, atau fitur ubah/export.
+</div>
+<h1 class="h3 fw-bold mb-2">{{ module_title }}</h1>
+<p class="text-muted small mb-4">{{ module_note }}</p>
+
+{% if is_dashboard %}
+<div class="row g-3 mb-4">
+  <div class="col-md-3 col-sm-6">
+    <div class="sijara-card p-3 h-100">
+      <div class="small text-muted fw-semibold">Sekolah Penugasan</div>
+      <div class="fw-bold mt-1">{% for s in schools %}{{ s.name }}{% if not forloop.last %}, {% endif %}{% empty %}-{% endfor %}</div>
+    </div>
+  </div>
+  <div class="col-md-3 col-sm-6">
+    <div class="sijara-card p-3 h-100">
+      <div class="small text-muted fw-semibold">Sasaran Sekolah</div>
+      <div class="fs-2 fw-bold" style="color: var(--sijara-teal);">{{ target_total }}</div>
+      <div class="small text-muted">{{ student_count }} siswa terdaftar</div>
+    </div>
+  </div>
+  <div class="col-md-3 col-sm-6">
+    <div class="sijara-card p-3 h-100">
+      <div class="small text-muted fw-semibold">Skrining &amp; Cakupan</div>
+      <div class="fs-6 fw-semibold text-muted mt-2">Belum tersedia</div>
+      <div class="small text-muted">Aktif pada Tahap S3–S5</div>
+    </div>
+  </div>
+  <div class="col-md-3 col-sm-6">
+    <div class="sijara-card p-3 h-100">
+      <div class="small text-muted fw-semibold">Risiko &amp; Dokumentasi</div>
+      <div class="fs-6 fw-semibold text-muted mt-2">Belum tersedia</div>
+      <div class="small text-muted">Aktif pada Tahap S3–S4</div>
+    </div>
+  </div>
+</div>
+{% else %}
+<div class="sijara-card p-3">
+  <h2 class="h6 fw-bold mb-2">Sekolah Penugasan</h2>
+  {% for s in schools %}
+    <div class="fw-semibold">{{ s.name }} ({{ s.get_level_display }})</div>
+    <div class="small text-muted">Kelurahan: {{ s.kelurahan|default:"-" }}</div>
+  {% empty %}
+    <div class="text-muted small">Belum ada sekolah yang ditugaskan oleh Administrator.</div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

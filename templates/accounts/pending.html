@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Menunggu Persetujuan | SIJARA{% endblock %}
+{% block content %}
+<div class="container" style="max-width: 560px;">
+  <div class="sijara-card p-4 text-center">
+    <h1 class="h4 fw-bold mb-2">Menunggu Persetujuan Admin</h1>
+    <p class="text-muted small mb-4">
+      Pendaftaran akun Anda telah diterima dan sedang menunggu verifikasi peran serta institusi oleh Administrator Puskesmas Kecamatan Cilandak. Anda dapat masuk setelah akun disetujui.
+    </p>
+    <a href="{% url 'accounts:login' %}" class="btn btn-sijara">Kembali ke Halaman Masuk</a>
+  </div>
+</div>
+{% endblock %}

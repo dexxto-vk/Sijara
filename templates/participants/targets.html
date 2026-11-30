@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Target Sasaran | SIJARA{% endblock %}
+{% block content %}
+<h1 class="h3 fw-bold mb-3">Target Sasaran</h1>
+<div class="row g-4">
+  <div class="col-lg-7">
+    <div class="sijara-card p-3">
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead><tr><th>Sekolah</th><th>Periode</th><th>Instrumen</th><th>Mode</th><th>Sasaran</th></tr></thead>
+          <tbody>
+            {% for t in targets %}
+            <tr>
+              <td class="fw-semibold">{{ t.school.name }}</td>
+              <td class="small">{{ t.period.label }}</td>
+              <td class="small">{{ t.instrument_code }}</td>
+              <td><span class="badge text-bg-light border">{{ t.get_mode_display }}</span></td>
+              <td class="fw-bold">{{ t.effective_target_count }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="5" class="text-center text-muted py-3">Belum ada target sasaran.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-5">
+    <div class="sijara-card p-3">
+      <h2 class="h6 fw-bold mb-3">Tambah Target Sasaran</h2>
+      <form method="post">
+        {% csrf_token %}
+        {% for field in form %}
+          <div class="mb-2">
+            <label for="{{ field.id_for_label }}" class="form-label small fw-semibold mb-1">{{ field.label }}</label>
+            {{ field }}
+            {% if field.errors %}<div class="text-danger small">{{ field.errors }}</div>{% endif %}
+          </div>
+        {% endfor %}
+        <button type="submit" class="btn btn-sijara btn-sm mt-2">Simpan Target</button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

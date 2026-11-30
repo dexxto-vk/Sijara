@@ -1,0 +1,15 @@
+"""Root URL configuration for SIJARA."""
+from django.contrib import admin
+from django.urls import include, path
+from django.views.generic import RedirectView
+
+handler403 = "apps.accounts.views.access_denied_view"
+
+urlpatterns = [
+    path("django-admin/", admin.site.urls),
+    path("", RedirectView.as_view(pattern_name="accounts:post_login_redirect", permanent=False)),
+    path("", include("apps.accounts.urls")),
+    path("sekolah/", include("apps.schools.urls")),
+    path("peserta/", include("apps.participants.urls")),
+    path("import/", include("apps.imports.urls")),
+]

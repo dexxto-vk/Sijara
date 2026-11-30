@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Dashboard | SIJARA{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+  <div>
+    <h1 class="h3 fw-bold mb-0">Dashboard</h1>
+    <p class="small text-muted mb-0">{{ current_reporting_period }} · Puskesmas Kecamatan Cilandak</p>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{% url 'schools:list' %}" class="btn btn-sijara btn-sm">Kelola Sekolah</a>
+    {% if request.user.is_admin_role %}
+      <a href="{% url 'accounts:admin_approvals' %}" class="btn btn-outline-secondary btn-sm">Persetujuan Akun ({{ pending_count }})</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-md-3 col-sm-6">
+    <div class="sijara-card p-3 h-100">
+      <div class="small text-muted fw-semibold">Jumlah Sekolah</div>
+      <div class="fs-2 fw-bold" style="color: var(--sijara-teal);">{{ schools_count }}</div>
+      <div class="small text-muted">Data aktual database</div>
+    </div>
+  </div>
+  <div class="col-md-3 col-sm-6">
+    <div class="sijara-card p-3 h-100">
+      <div class="small text-muted fw-semibold">Jumlah Sasaran</div>
+      <div class="fs-2 fw-bold" style="color: var(--sijara-teal);">{{ total_targets }}</div>
+      <div class="small text-muted">{{ participants_count }} peserta terdaftar</div>
+    </div>
+  </div>
+  <div class="col-md-3 col-sm-6">
+    <div class="sijara-card p-3 h-100">
+      <div class="small text-muted fw-semibold">Diskrining &amp; Cakupan</div>
+      <div class="fs-5 fw-semibold text-muted mt-2">Belum tersedia</div>
+      <div class="small text-muted">Aktif pada Tahap S3–S5</div>
+    </div>
+  </div>
+  <div class="col-md-3 col-sm-6">
+    <div class="sijara-card p-3 h-100">
+      <div class="small text-muted fw-semibold">Risiko &amp; Tindak Lanjut</div>
+      <div class="fs-5 fw-semibold text-muted mt-2">Belum tersedia</div>
+      <div class="small text-muted">Aktif pada Tahap S3–S4</div>
+    </div>
+  </div>
+</div>
+
+<div class="sijara-card p-3">
+  <h2 class="h6 fw-bold mb-3">Aktivitas Audit Terbaru</h2>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Waktu</th><th>Pengguna</th><th>Aksi</th><th>Ringkasan</th></tr></thead>
+      <tbody>
+        {% for ev in recent_audits %}
+        <tr>
+          <td class="text-nowrap small">{{ ev.created_at|date:"Y-m-d H:i" }}</td>
+          <td class="small fw-semibold">{% if ev.actor %}{{ ev.actor.full_name }}{% else %}Sistem{% endif %}</td>
+          <td><span class="badge text-bg-light border">{{ ev.action }}</span></td>
+          <td class="small">{{ ev.summary }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="text-center text-muted py-3">Belum ada catatan audit.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

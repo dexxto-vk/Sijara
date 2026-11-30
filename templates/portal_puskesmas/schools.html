@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Sekolah & Alias | SIJARA{% endblock %}
+{% block content %}
+<h1 class="h3 fw-bold mb-3">Sekolah &amp; Alias</h1>
+<div class="row g-4">
+  <div class="col-lg-7">
+    <div class="sijara-card p-3">
+      <h2 class="h6 fw-bold mb-3">Daftar Sekolah ({{ schools.count }})</h2>
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead><tr><th>Sekolah</th><th>Jenjang</th><th>Rentang Usia BNBA</th><th>Alias Terdaftar</th></tr></thead>
+          <tbody>
+            {% for s in schools %}
+            <tr>
+              <td><strong>{{ s.name }}</strong><div class="small text-muted">{{ s.kelurahan|default:"-" }}</div></td>
+              <td>{{ s.level }}</td>
+              <td><span class="badge text-bg-light border">{{ s.default_bnba_age_range }} th</span></td>
+              <td class="small">{% for a in s.aliases.all %}<span class="badge rounded-pill text-bg-secondary me-1">{{ a.alias_name }}</span>{% empty %}-{% endfor %}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="4" class="text-center text-muted py-3">Belum ada sekolah terdaftar.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-5 d-flex flex-column gap-3">
+    <div class="sijara-card p-3">
+      <h2 class="h6 fw-bold mb-3">Tambah Sekolah</h2>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="form_action" value="add_school">
+        {% for field in school_form %}
+          <div class="mb-2">
+            <label class="form-label small fw-semibold mb-1">{{ field.label }}</label>
+            {{ field }}
+          </div>
+        {% endfor %}
+        <button type="submit" class="btn btn-sijara btn-sm mt-2">Simpan Sekolah</button>
+      </form>
+    </div>
+    <div class="sijara-card p-3">
+      <h2 class="h6 fw-bold mb-3">Tambah Alias Nama Sekolah</h2>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="form_action" value="add_alias">
+        {% for field in alias_form %}
+          <div class="mb-2">
+            <label class="form-label small fw-semibold mb-1">{{ field.label }}</label>
+            {{ field }}
+          </div>
+        {% endfor %}
+        <button type="submit" class="btn btn-outline-secondary btn-sm mt-2">Simpan Alias</button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

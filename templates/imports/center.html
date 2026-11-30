@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Import Data | SIJARA{% endblock %}
+{% block content %}
+<h1 class="h3 fw-bold mb-3">Import Data</h1>
+
+<div class="sijara-card p-3 mb-4">
+  <h2 class="h6 fw-bold mb-3">Unggah Excel (.xlsx) atau CSV</h2>
+  <form method="post" enctype="multipart/form-data" class="row g-3 align-items-end">
+    {% csrf_token %}
+    <div class="col-md-4">
+      <label class="form-label small fw-semibold mb-1">Berkas (.xlsx / .csv)</label>
+      <input type="file" name="import_file" accept=".xlsx,.csv" class="form-control form-control-sm" required>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Baris Header</label>
+      <select name="has_header" class="form-select form-select-sm">
+        <option value="yes">Ada baris header</option>
+        <option value="no">Tanpa header (kolom A, B, C...)</option>
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">No. Baris Header</label>
+      <input type="number" name="header_row" value="1" min="1" class="form-control form-control-sm">
+    </div>
+    <div class="col-md-3">
+      <button type="submit" class="btn btn-sijara btn-sm w-100">Validasi &amp; Staging</button>
+    </div>
+  </form>
+</div>
+
+<div class="sijara-card p-3">
+  <h2 class="h6 fw-bold mb-3">Riwayat Batch Import</h2>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Batch</th><th>Berkas</th><th>Total</th><th>Valid / Review / Error</th><th>Status</th><th>Aksi</th></tr></thead>
+      <tbody>
+        {% for b in batches %}
+        <tr>
+          <td class="fw-semibold small">{{ b.batch_code }}</td>
+          <td class="small">{{ b.file_name }}</td>
+          <td>{{ b.total_rows }}</td>
+          <td class="small">{{ b.valid_rows }} / {{ b.review_rows }} / {{ b.error_rows }}</td>
+          <td><span class="badge text-bg-light border">{{ b.get_status_display }}</span></td>
+          <td><a href="{% url 'imports:detail' b.id %}" class="btn btn-outline-secondary btn-sm">Detail</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="text-center text-muted py-3">Belum ada riwayat import.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
