@@ -42,6 +42,11 @@
       <div class="d-flex align-items-center gap-2 flex-wrap">
         {% if request.user.is_authenticated and request.user.is_approved %}
           <span class="badge text-bg-light border small">{{ current_reporting_period }}</span>
+          {% if request.user.is_puskesmas_staff %}
+            <a href="{% url 'notifications:center' %}" class="badge {% if nav_unread_notifications %}text-bg-danger{% else %}text-bg-light border{% endif %} text-decoration-none">
+              Notifikasi{% if nav_unread_notifications %} ({{ nav_unread_notifications }}){% endif %}
+            </a>
+          {% endif %}
           {% if request.user.is_admin_role and nav_pending_approvals %}
             <a href="{% url 'accounts:admin_approvals' %}" class="badge text-bg-warning text-decoration-none">
               {{ nav_pending_approvals }} menunggu
@@ -82,10 +87,21 @@
             <li class="nav-item"><a class="nav-link {% if active_nav == 'screenings' %}active{% endif %}" href="{% url 'participants:screenings' %}">Catatan Skrining</a></li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'scoring_results' %}active{% endif %}" href="{% url 'screening:results' %}">Hasil Skoring MMYS</a></li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'imports' %}active{% endif %}" href="{% url 'imports:center' %}">Import Data</a></li>
+
+            <li class="nav-item mt-2 px-2 text-uppercase small fw-bold text-muted">Manajemen Kasus</li>
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'cases_dashboard' %}active{% endif %}" href="{% url 'cases:dashboard' %}">Dashboard Kasus</a></li>
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'cases_list' %}active{% endif %}" href="{% url 'cases:list' %}">Daftar Kasus</a></li>
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'cases_assignments' %}active{% endif %}" href="{% url 'cases:assignments' %}">Penugasan Kasus</a></li>
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'cases_referrals' %}active{% endif %}" href="{% url 'cases:referrals' %}">Pelacakan Rujukan</a></li>
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'documents' %}active{% endif %}" href="{% url 'documentation:list' %}">Dokumen Privat</a></li>
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'cases_search' %}active{% endif %}" href="{% url 'cases:search' %}">Pencarian Kasus</a></li>
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'cases_export' %}active{% endif %}" href="{% url 'cases:export' %}">Export Kasus</a></li>
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'notifications' %}active{% endif %}" href="{% url 'notifications:center' %}">Notifikasi</a></li>
+
+            <li class="nav-item mt-2 px-2 text-uppercase small fw-bold text-muted">Tata Kelola</li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'audit' %}active{% endif %}" href="{% url 'accounts:audit_log' %}">Log Audit</a></li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'profile' %}active{% endif %}" href="{% url 'accounts:profile' %}">Profil Pengguna</a></li>
             {% if request.user.is_admin_role or request.user.role == 'PJ_KESWA' %}
-            <li class="nav-item mt-2 px-2 text-uppercase small fw-bold text-muted">Tata Kelola</li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'algorithms' %}active{% endif %}" href="{% url 'screening:algorithms' %}">Manajemen Algoritma</a></li>
             {% endif %}
             {% if request.user.is_admin_role %}

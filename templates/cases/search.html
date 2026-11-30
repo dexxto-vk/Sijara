@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Pencarian Kasus Lanjutan | SIJARA{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+  <div>
+    <h1 class="h3 fw-bold mb-0">Pencarian Kasus Lanjutan</h1>
+    <p class="small text-muted mb-0">Filter gabungan berdasarkan nama, ID SIJARA, ID Kasus, sekolah, periode, tahun ajaran, status, prioritas, staf, dan rentang tanggal</p>
+  </div>
+  <a href="{% url 'cases:export' %}" class="btn btn-outline-secondary btn-sm">Export Kasus</a>
+</div>
+
+<form method="get" class="sijara-card p-3 mb-4">
+  <div class="row g-2">
+    <div class="col-md-3"><label class="form-label small fw-semibold mb-1">Kata Kunci</label><input type="search" name="q" value="{{ params.q }}" class="form-control form-control-sm" placeholder="Nama / ID SIJARA / ID Kasus"></div>
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Sekolah</label>
+      <select name="school" class="form-select form-select-sm">
+        <option value="">Semua Sekolah</option>
+        {% for s in schools %}<option value="{{ s.id }}" {% if params.school == s.id|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Periode</label>
+      <select name="period" class="form-select form-select-sm">
+        <option value="">Semua</option>
+        {% for p in periods %}<option value="{{ p.id }}" {% if params.period == p.id|stringformat:"s" %}selected{% endif %}>{{ p.label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2"><label class="form-label small fw-semibold mb-1">Tahun Ajaran</label><input type="text" name="school_year" value="{{ params.school_year }}" class="form-control form-control-sm" placeholder="2026/2027"></div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Status Kasus</label>
+      <select name="status" class="form-select form-select-sm">
+        <option value="">Semua</option>
+        {% for code, label in status_choices %}<option value="{{ code }}" {% if params.status == code %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Prioritas</label>
+      <select name="priority" class="form-select form-select-sm">
+        <option value="">Semua</option>
+        {% for code, label in priority_choices %}<option value="{{ code }}" {% if params.priority == code %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Staf</label>
+      <select name="staff" class="form-select form-select-sm">
+        <option value="">Semua</option>
+        {% for u in staff_list %}<option value="{{ u.id }}" {% if params.staff == u.id|stringformat:"s" %}selected{% endif %}>{{ u.full_name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Status Rujukan</label>
+      <select name="referral_status" class="form-select form-select-sm">
+        <option value="">Semua</option>
+        {% for code, label in referral_choices %}<option value="{{ code }}" {% if params.referral_status == code %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2"><label class="form-label small fw-semibold mb-1">Dari (dd/mm/yyyy)</label><input type="text" name="date_from" value="{{ params.date_from }}" class="form-control form-control-sm" placeholder="01/11/2026"></div>
+    <div class="col-md-2"><label class="form-label small fw-semibold mb-1">Sampai (dd/mm/yyyy)</label><input type="text" name="date_to" value="{{ params.date_to }}" class="form-control form-control-sm" placeholder="30/11/2026"></div>
+    <div class="col-md-2 d-flex align-items-end"><button type="submit" class="btn btn-sijara btn-sm w-100">Cari Kasus</button></div>
+  </div>
+</form>
+
+<div class="sijara-card p-3">
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>ID Kasus</th><th>Peserta</th><th>Sekolah</th><th>Status</th><th>Prioritas</th><th>Staf</th><th>Tanggal</th><th>Aksi</th></tr></thead>
+      <tbody>
+        {% for c in page_obj %}
+        <tr>
+          <td class="small fw-semibold">{{ c.case_code }}</td>
+          <td class="small">{{ c.participant.full_name }} ({{ c.participant.sijara_id }})</td>
+          <td class="small">{{ c.school.name }}</td>
+          <td class="small"><span class="badge text-bg-light border">{{ c.get_status_display }}</span></td>
+          <td class="small">{{ c.get_priority_display }}</td>
+          <td class="small">{% if c.assigned_staff %}{{ c.assigned_staff.full_name }}{% else %}-{% endif %}</td>
+          <td class="small text-nowrap">{{ c.case_created_date|date:"d/m/Y" }}</td>
+          <td><a href="{% url 'cases:detail' c.id %}" class="btn btn-outline-secondary btn-sm">Detail</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="8" class="text-center text-muted small py-4">Tidak ditemukan kasus yang cocok dengan filter.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

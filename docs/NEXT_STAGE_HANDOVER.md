@@ -1,13 +1,12 @@
-# Dokumen Serah Terima ke Tahap Berikutnya (Handover S3 → S4)
+# Dokumen Serah Terima ke Tahap Berikutnya (Handover S4 → S5)
 
-- **Versi Saat Ini:** `0.4.0` (Tahap S3 — Clinical Scoring Engine MMYS 10–18 tahun selesai & teruji 51/51 `pytest`).
-- **Status:** **Berhenti menunggu penerimaan eksplisit pemilik proyek** sebelum memulai Tahap S4.
+- **Versi Saat Ini:** `0.5.0` (Tahap S4 — Case Tracking & Documentation Management selesai & teruji 55/55 `pytest`).
+- **Status:** **Berhenti menunggu penerimaan eksplisit pemilik proyek** sebelum memulai Tahap S5.
 
-## Ringkasan Kesiapan untuk Tahap S4 (Case Management & Follow-Up Workflow)
-1. **Pemicu Kasus Tersedia di Database:**
-   - `ScreeningResult` (`anxiety_category` / `depression_category` `RINGAN` atau `BERAT`, `completion_status` `INCOMPLETE`/`INVALID`) dan `RiskIndicator` (`q7`–`q11` dengan `priority_status` `IMMEDIATE_SAFETY_REVIEW` / `CLINICAL_REVIEW_REQUIRED`) sudah terindeks dan terhubung langsung ke `ScreeningRecord` dan `Participant`.
-2. **Batas Privasi Portal Guru Sudah Terpasang:**
-   - Seluruh tampilan Portal Guru melalui `visible_teacher_results_sanitized` tidak pernah menyingkap detail `Q7`–`Q11`, NIK, maupun catatan klinis. Pada Tahap S4, menu *Dokumentasi Tindak Lanjut* Guru cukup menampilkan catatan/arahan yang secara eksplisit ditandai `authorized_for_school=True` oleh staf Puskesmas.
-3. **Prasyarat Sebelum Memulai S4:**
-   - Penerimaan resmi Tahap S3 oleh pemilik proyek (termasuk pengujian lokal di Windows PowerShell dan *push* ke GitHub).
-   - Klarifikasi alur status tindak lanjut kasus Puskesmas Kecamatan Cilandak (mis. *Belum Ditindaklanjuti*, *Konseling Awal*, *Rujuk FKTL*, *Pemantauan Selesai*) serta kolom yang boleh dibagikan ke sekolah.
+## Kesiapan untuk Tahap S5 (Reporting, BNBA Export & Analytics)
+1. **Seluruh Entitas Terpadu Siap Diagregasi:**
+   - `School`, `Participant` (dengan `get_nik()` terenkripsi AES-256-GCM), `Enrollment`, `TargetSet`, `ScreeningRecord` (`bnba_age_range`), `ScreeningResult` (kategori `Normal`/`Ringan`/`Berat`), `RiskIndicator` (`q7`–`q11`), `FollowUpCase`, `FollowUpRecord`, dan `ReferralRecord` sudah saling terhubung dalam satu database relasional terpusat.
+2. **Audit & Kontrol Export Sudah Terbukti:**
+   - Pola export terkontrol pada `apps/cases/exports.py` (RBAC, justifikasi sensitif, penyimpanan privat sementara, proteksi formula injection, dan `AuditLog`) siap digunakan ulang sebagai fondasi generator workbook BNBA 13 sheet resmi pada Tahap S5.
+3. **Prasyarat Sebelum Memulai S5:**
+   - Penerimaan resmi Tahap S4 (`v0.5.0`) oleh pemilik proyek setelah uji lokal di Windows PowerShell dan *push* ke GitHub.

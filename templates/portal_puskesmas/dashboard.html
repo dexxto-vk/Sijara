@@ -7,8 +7,8 @@
     <p class="small text-muted mb-0">{{ current_reporting_period }} · Puskesmas Kecamatan Cilandak</p>
   </div>
   <div class="d-flex gap-2 flex-wrap">
-    <a href="{% url 'screening:results' %}" class="btn btn-sijara btn-sm">Hasil Skoring MMYS</a>
-    <a href="{% url 'schools:list' %}" class="btn btn-outline-secondary btn-sm">Kelola Sekolah</a>
+    <a href="{% url 'cases:dashboard' %}" class="btn btn-sijara btn-sm">Dashboard Kasus</a>
+    <a href="{% url 'screening:results' %}" class="btn btn-outline-secondary btn-sm">Hasil Skoring MMYS</a>
     {% if request.user.is_admin_role %}
       <a href="{% url 'accounts:admin_approvals' %}" class="btn btn-outline-secondary btn-sm">Persetujuan Akun ({{ pending_count }})</a>
     {% endif %}
@@ -39,9 +39,9 @@
   </div>
   <div class="col-md-3 col-sm-6">
     <div class="sijara-card p-3 h-100">
-      <div class="small text-muted fw-semibold">Indikator Risiko Q7–Q11</div>
-      <div class="fs-2 fw-bold text-danger">{{ scoring_stats.risk_count }}</div>
-      <div class="small text-muted">{{ scoring_stats.review_count }} catatan perlu peninjauan</div>
+      <div class="small text-muted fw-semibold">Kasus Aktif &amp; Tindak Lanjut</div>
+      <div class="fs-2 fw-bold text-danger">{{ case_stats.active_cases }}</div>
+      <div class="small text-muted">Mendesak: {{ case_stats.urgent_attention }} · Belum ditugaskan: {{ case_stats.unassigned }} · Selesai: {{ case_stats.completed }}</div>
     </div>
   </div>
 </div>
@@ -82,26 +82,6 @@
     </div>
   </div>
 </div>
-
-{% if scoring_stats.by_school %}
-<div class="sijara-card p-3 mb-4">
-  <h2 class="h6 fw-bold mb-3">Ringkasan Skrining per Sekolah (Anti Double-Counting)</h2>
-  <div class="table-responsive">
-    <table class="table table-sm align-middle mb-0">
-      <thead><tr><th>Sekolah</th><th>Peserta Unik</th><th>Total Catatan Skrining</th></tr></thead>
-      <tbody>
-        {% for row in scoring_stats.by_school %}
-        <tr>
-          <td class="small fw-semibold">{{ row.school__name }}</td>
-          <td class="small">{{ row.unique_students }}</td>
-          <td class="small">{{ row.total_records }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</div>
-{% endif %}
 
 <div class="sijara-card p-3">
   <h2 class="h6 fw-bold mb-3">Aktivitas Audit Terbaru</h2>

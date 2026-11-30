@@ -1,4 +1,4 @@
-"""Views for SIJARA auth, Admin Approval Center, and role-scoped dashboards with real S3 scoring stats."""
+"""Views for SIJARA auth, Admin Approval Center, and role-scoped dashboards with S3 scoring + S4 case management stats."""
 from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
@@ -18,6 +18,7 @@ from apps.accounts.services import (
     reject_user,
 )
 from apps.audit.services import AuditLog, record_audit
+from apps.cases.selectors import get_case_dashboard_stats, visible_teacher_coordination_summary
 from apps.participants.models import Enrollment, Participant, TargetSet
 from apps.schools.models import School
 from apps.schools.selectors import authorized_school_ids, visible_schools
@@ -134,6 +135,7 @@ def puskesmas_dashboard(request):
     pending_count = User.objects.filter(approval_status=User.ApprovalStatus.PENDING).count()
     recent_audits = AuditLog.objects.select_related("actor")[:10]
     scoring_stats = get_dashboard_scoring_stats(user=request.user)
+    case_stats = get_case_dashboard_stats(user=request.user)
     coverage_pct = round((scoring_stats["unique_participants"] / total_targets) * 100, 1) if total_targets > 0 else 0.0
     return render(
         request,
@@ -144,6 +146,7 @@ def puskesmas_dashboard(request):
             "total_targets": total_targets,
             "coverage_pct": coverage_pct,
             "scoring_stats": scoring_stats,
+            "case_stats": case_stats,
             "pending_count": pending_count,
             "recent_audits": recent_audits,
             "active_nav": "dashboard",
@@ -234,13 +237,14 @@ def _guru_school_metrics(user):
         t.effective_target_count for t in TargetSet.objects.filter(school_id__in=school_ids)
     )
     scoring_stats = get_dashboard_scoring_stats(user=user)
+    coordination = visible_teacher_coordination_summary(user=user)
     coverage_pct = round((scoring_stats["unique_participants"] / target_total) * 100, 1) if target_total > 0 else 0.0
-    return schools, student_count, target_total, scoring_stats, coverage_pct
+    return schools, student_count, target_total, scoring_stats, coordination, coverage_pct
 
 
 @require_roles(User.Role.GURU, read_only=True)
 def guru_dashboard(request):
-    schools, student_count, target_total, scoring_stats, coverage_pct = _guru_school_metrics(request.user)
+    schools, student_count, target_total, scoring_stats, coordination, coverage_pct = _guru_school_metrics(request.user)
     return render(
         request,
         "portal_guru/module.html",
@@ -249,6 +253,7 @@ def guru_dashboard(request):
             "student_count": student_count,
             "target_total": target_total,
             "scoring_stats": scoring_stats,
+            "coordination": coordination,
             "coverage_pct": coverage_pct,
             "module_title": "Dashboard Sekolah",
             "module_note": "Menampilkan metrik khusus sekolah Anda secara baca-saja tanpa detail klinis rahasia.",
@@ -260,7 +265,7 @@ def guru_dashboard(request):
 
 @require_roles(User.Role.GURU, read_only=True)
 def guru_hasil_skrining(request):
-    schools, student_count, target_total, scoring_stats, coverage_pct = _guru_school_metrics(request.user)
+    schools, student_count, target_total, scoring_stats, coordination, coverage_pct = _guru_school_metrics(request.user)
     q = (request.GET.get("q") or "").strip()
     safe_rows = visible_teacher_results_sanitized(request.user, query=q)
     return render(
@@ -271,6 +276,7 @@ def guru_hasil_skrining(request):
             "student_count": student_count,
             "target_total": target_total,
             "scoring_stats": scoring_stats,
+            "coordination": coordination,
             "coverage_pct": coverage_pct,
             "safe_rows": safe_rows,
             "q": q,
@@ -284,7 +290,7 @@ def guru_hasil_skrining(request):
 
 @require_roles(User.Role.GURU, read_only=True)
 def guru_indikator_risiko(request):
-    schools, student_count, target_total, scoring_stats, coverage_pct = _guru_school_metrics(request.user)
+    schools, student_count, target_total, scoring_stats, coordination, coverage_pct = _guru_school_metrics(request.user)
     all_rows = visible_teacher_results_sanitized(request.user)
     attention_rows = [r for r in all_rows if r["needs_attention"]]
     return render(
@@ -295,6 +301,7 @@ def guru_indikator_risiko(request):
             "student_count": student_count,
             "target_total": target_total,
             "scoring_stats": scoring_stats,
+            "coordination": coordination,
             "coverage_pct": coverage_pct,
             "attention_rows": attention_rows,
             "module_title": "Indikator Risiko",
@@ -307,7 +314,7 @@ def guru_indikator_risiko(request):
 
 @require_roles(User.Role.GURU, read_only=True)
 def guru_dokumentasi(request):
-    schools, student_count, target_total, scoring_stats, coverage_pct = _guru_school_metrics(request.user)
+    schools, student_count, target_total, scoring_stats, coordination, coverage_pct = _guru_school_metrics(request.user)
     return render(
         request,
         "portal_guru/module.html",
@@ -316,9 +323,10 @@ def guru_dokumentasi(request):
             "student_count": student_count,
             "target_total": target_total,
             "scoring_stats": scoring_stats,
+            "coordination": coordination,
             "coverage_pct": coverage_pct,
             "module_title": "Dokumentasi Tindak Lanjut",
-            "module_note": "Hanya menampilkan arahan yang diotorisasi Puskesmas untuk sekolah Anda (tersedia pada Tahap S4).",
+            "module_note": "Hanya menampilkan salinan dokumen tersanitasi yang secara resmi diotorisasi Puskesmas untuk sekolah Anda.",
             "active_nav": "guru_dokumentasi",
             "view_mode": "dokumentasi",
         },

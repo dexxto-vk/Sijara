@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Dokumentasi Tindak Lanjut {{ case.case_code }} | SIJARA{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+  <div>
+    <h1 class="h3 fw-bold mb-0">Dokumentasi Tindak Lanjut — {{ case.case_code }}</h1>
+    <p class="small text-muted mb-0">{{ case.participant.full_name }} · {{ case.school.name }}</p>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{% url 'cases:detail' case.id %}" class="btn btn-outline-secondary btn-sm">Detail Kasus</a>
+    <a href="{% url 'documentation:list' %}?case={{ case.id }}" class="btn btn-outline-secondary btn-sm">Lampiran Dokumen</a>
+  </div>
+</div>
+
+<div class="sijara-card p-3 mb-4">
+  <h2 class="h6 fw-bold mb-3">Catat Kegiatan Tindak Lanjut Baru</h2>
+  <form method="post" class="row g-2">
+    {% csrf_token %}
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Jenis Kegiatan</label>
+      <select name="activity_type" class="form-select form-select-sm" required>
+        {% for code, label in activity_choices %}<option value="{{ code }}">{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2"><label class="form-label small fw-semibold mb-1">Tanggal (dd/mm/yyyy)</label><input type="text" name="activity_date" class="form-control form-control-sm" placeholder="30/11/2026"></div>
+    <div class="col-md-2"><label class="form-label small fw-semibold mb-1">Jadwal Berikutnya</label><input type="text" name="next_follow_up_date" class="form-control form-control-sm" placeholder="dd/mm/yyyy"></div>
+    <div class="col-md-5"><label class="form-label small fw-semibold mb-1">Rencana Aksi Berikutnya</label><input type="text" name="next_action" class="form-control form-control-sm" placeholder="Langkah operasional berikutnya..."></div>
+    <div class="col-md-6"><label class="form-label small fw-semibold mb-1">Deskripsi Kegiatan (Khusus Tenaga Kesehatan)</label><textarea name="description" rows="2" class="form-control form-control-sm" required></textarea></div>
+    <div class="col-md-6"><label class="form-label small fw-semibold mb-1">Hasil / Outcome</label><textarea name="outcome" rows="2" class="form-control form-control-sm"></textarea></div>
+    <div class="col-12"><button type="submit" class="btn btn-sijara btn-sm">Simpan Dokumentasi Tindak Lanjut</button></div>
+  </form>
+</div>
+
+<div class="sijara-card p-3">
+  <h2 class="h6 fw-bold mb-3">Riwayat Tindak Lanjut ({{ follow_ups.count }})</h2>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Kode</th><th>Tanggal</th><th>Kegiatan</th><th>Deskripsi &amp; Hasil</th><th>Staf</th></tr></thead>
+      <tbody>
+        {% for fu in follow_ups %}
+        <tr>
+          <td class="small fw-semibold">{{ fu.follow_up_code }}</td>
+          <td class="small text-nowrap">{{ fu.activity_date|date:"d/m/Y" }}</td>
+          <td class="small"><span class="badge text-bg-light border">{{ fu.get_activity_type_display }}</span></td>
+          <td class="small">
+            <div>{{ fu.description }}</div>
+            {% if fu.outcome %}<div class="text-muted">Hasil: {{ fu.outcome }}</div>{% endif %}
+            {% if fu.next_action %}<div class="text-muted">Rencana: {{ fu.next_action }}</div>{% endif %}
+          </td>
+          <td class="small">{% if fu.responsible_staff %}{{ fu.responsible_staff.full_name }}{% else %}-{% endif %}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5" class="text-center text-muted small py-4">Belum ada catatan tindak lanjut.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

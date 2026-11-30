@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Manajemen Dokumen Privat | SIJARA{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+  <div>
+    <h1 class="h3 fw-bold mb-0">Manajemen Dokumen Privat</h1>
+    <p class="small text-muted mb-0">Penyimpanan privat terotorisasi (JPG/PNG/WEBP maks 5 MB, PDF maks 10 MB). Dokumen asli selalu Khusus Tenaga Kesehatan.</p>
+  </div>
+  <a href="{% url 'cases:list' %}" class="btn btn-outline-secondary btn-sm">Daftar Kasus</a>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-lg-6">
+    <div class="sijara-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-3">Unggah Lampiran Klinis Privat (Default: Khusus Tenaga Kesehatan)</h2>
+      <form method="post" enctype="multipart/form-data" class="vstack gap-2">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="upload_document">
+        <select name="case_id" class="form-select form-select-sm" required>
+          <option value="">Pilih kasus...</option>
+          {% for c in cases %}<option value="{{ c.id }}" {% if selected_case == c.id|stringformat:"s" %}selected{% endif %}>{{ c.case_code }} — {{ c.participant.full_name }}</option>{% endfor %}
+        </select>
+        <input type="file" name="attachment" class="form-control form-control-sm" accept=".jpg,.jpeg,.png,.webp,.pdf" required>
+        <input type="text" name="description" class="form-control form-control-sm" placeholder="Deskripsi dokumen klinis / foto / surat rujukan...">
+        <button type="submit" class="btn btn-sijara btn-sm">Unggah ke Penyimpanan Privat</button>
+      </form>
+    </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="sijara-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-3">Terbitkan Salinan Tersanitasi untuk Sekolah (Terpisah dari Dokumen Asli)</h2>
+      <form method="post" enctype="multipart/form-data" class="vstack gap-2">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="authorize_school_copy">
+        <select name="case_id" class="form-select form-select-sm" required>
+          <option value="">Pilih kasus...</option>
+          {% for c in cases %}<option value="{{ c.id }}" {% if selected_case == c.id|stringformat:"s" %}selected{% endif %}>{{ c.case_code }} — {{ c.participant.full_name }} ({{ c.school.name }})</option>{% endfor %}
+        </select>
+        <textarea name="summary_text" rows="2" class="form-control form-control-sm" placeholder="Arahan koordinasi sekolah tersanitasi (tanpa detail Q7-Q11, NIK, atau catatan klinis)..." required></textarea>
+        <input type="text" name="reason" class="form-control form-control-sm" placeholder="Alasan wajib otorisasi visibilitas sekolah..." required>
+        <input type="file" name="sanitized_file" class="form-control form-control-sm" accept=".jpg,.jpeg,.png,.webp,.pdf">
+        <div class="small text-muted">Kosongkan unggahan berkas jika ingin sistem menerbitkan PDF salinan tersanitasi otomatis.</div>
+        <button type="submit" class="btn btn-outline-secondary btn-sm">Terbitkan Salinan Tersanitasi Sekolah</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="sijara-card p-3">
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Kode</th><th>Kasus</th><th>Nama Berkas</th><th>Visibilitas</th><th>Diunggah</th><th>Aksi</th></tr></thead>
+      <tbody>
+        {% for d in page_obj %}
+        <tr>
+          <td class="small fw-semibold">{{ d.document_code }}{% if not d.is_current %} <span class="badge text-bg-secondary">Arsip</span>{% endif %}</td>
+          <td class="small"><a href="{% url 'cases:detail' d.case_id %}">{{ d.case.case_code }}</a> ({{ d.case.school.name }})</td>
+          <td class="small">{{ d.original_filename }} <div class="text-muted">{{ d.file_size|filesizeformat }} · {{ d.description|default:"-" }}</div></td>
+          <td class="small">
+            {% if d.visibility == 'AUTHORIZED_SCHOOL_VIEW' %}
+              <span class="badge text-bg-success">Disetujui Sekolah (Salinan)</span>
+            {% else %}
+              <span class="badge text-bg-danger">Khusus Tenaga Kesehatan</span>
+            {% endif %}
+          </td>
+          <td class="small text-nowrap">{{ d.created_at|date:"d/m/Y H:i" }}</td>
+          <td><a href="{% url 'documentation:download' d.id %}" class="btn btn-outline-secondary btn-sm">Unduh</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="text-center text-muted small py-4">Belum ada dokumen privat yang diunggah.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

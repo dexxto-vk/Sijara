@@ -13,4 +13,7 @@ urlpatterns = [
     path("peserta/", include("apps.participants.urls")),
     path("import/", include("apps.imports.urls")),
     path("skrining/", include("apps.screening.urls")),
+    path("kasus/", include("apps.cases.urls")),
+    path("dokumen/", include("apps.documentation.urls")),
+    path("notifikasi/", include("apps.notifications.urls")),
 ]

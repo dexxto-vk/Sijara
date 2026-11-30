@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% block title %}Detail Kasus {{ case.case_code }} | SIJARA{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+  <div>
+    <h1 class="h3 fw-bold mb-0">{{ case.case_code }} — {{ case.participant.full_name }}</h1>
+    <p class="small text-muted mb-0">{{ case.participant.sijara_id }} · {{ case.school.name }} · {{ case.reporting_period.label }} · Episode #{{ case.episode_number }}</p>
+  </div>
+  <div class="d-flex gap-2 flex-wrap">
+    <a href="{% url 'cases:timeline' case.id %}" class="btn btn-outline-secondary btn-sm">Timeline Kasus</a>
+    <a href="{% url 'documentation:case_followups' case.id %}" class="btn btn-sijara btn-sm">Dokumentasi Tindak Lanjut ({{ case.follow_ups.count }})</a>
+    <a href="{% url 'documentation:list' %}?case={{ case.id }}" class="btn btn-outline-secondary btn-sm">Dokumen Privat ({{ case.documents.count }})</a>
+  </div>
+</div>
+
+{% if case.safety_assessment_flag %}
+<div class="alert alert-danger small">
+  <strong>Penanda Internal Asesmen Keselamatan (Q8–Q10):</strong> Kasus ini memiliki indikator risiko keselamatan pada skrining sumber dan memerlukan penilaian staf kesehatan sesuai SOP Puskesmas. Penanda ini bukan diagnosis klinis otomatis.
+</div>
+{% endif %}
+
+<div class="row g-3 mb-4">
+  <div class="col-lg-7">
+    <div class="sijara-card p-3 mb-3">
+      <h2 class="h6 fw-bold mb-3">Ringkasan Sumber Skrining &amp; Interpretasi Historis</h2>
+      <div class="row g-2 small">
+        <div class="col-sm-6"><strong>Status Operasional:</strong> <span class="badge text-bg-light border">{{ case.get_status_display }}</span></div>
+        <div class="col-sm-6"><strong>Prioritas:</strong> <span class="badge text-bg-warning">{{ case.get_priority_display }}</span></div>
+        <div class="col-sm-6"><strong>Staf Penanggung Jawab:</strong> {% if case.assigned_staff %}{{ case.assigned_staff.full_name }}{% else %}Belum ditugaskan{% endif %}</div>
+        <div class="col-sm-6"><strong>Tanggal Kasus:</strong> {{ case.case_created_date|date:"d/m/Y" }}</div>
+        {% if case.source_screening %}
+        <div class="col-sm-6"><strong>Skrining Sumber:</strong> {{ case.source_screening.screening_code }} ({{ case.source_screening.screening_date|date:"d/m/Y" }})</div>
+        <div class="col-sm-6"><strong>Versi Algoritma Saat Pembukaan:</strong> {{ case.source_algorithm_version_label|default:"-" }}</div>
+        <div class="col-sm-6"><strong>Ansietas (Historis):</strong> {{ case.source_anxiety_category|default:"-" }}</div>
+        <div class="col-sm-6"><strong>Depresi (Historis):</strong> {{ case.source_depression_category|default:"-" }}</div>
+        {% endif %}
+        <div class="col-sm-6"><strong>Tindak Lanjut Terakhir:</strong> {% if case.last_follow_up_date %}{{ case.last_follow_up_date|date:"d/m/Y" }}{% else %}-{% endif %}</div>
+        <div class="col-sm-6"><strong>Jadwal Berikutnya:</strong> {% if case.next_follow_up_date %}{{ case.next_follow_up_date|date:"d/m/Y" }}{% else %}-{% endif %}</div>
+      </div>
+
+      {% if case.source_q7_q11_snapshot %}
+      <hr>
+      <h3 class="small fw-bold mb-2">Snapshot Indikator Risiko Q7–Q11 (Terpisah &amp; Terjaga Historis)</h3>
+      <div class="d-flex flex-wrap gap-2">
+        {% for qcode, info in case.source_q7_q11_snapshot.items %}
+          <span class="badge {% if info.state == 'POSITIVE' %}text-bg-danger{% elif info.state == 'NEGATIVE' %}text-bg-light border{% else %}text-bg-warning{% endif %}">
+            {{ qcode|upper }}: {{ info.state }}
+          </span>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="sijara-card p-3">
+      <h2 class="h6 fw-bold mb-3">Rujukan Terkait ({{ case.referrals.count }})</h2>
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead><tr><th>Kode</th><th>Tujuan</th><th>Tanggal</th><th>Status</th></tr></thead>
+          <tbody>
+            {% for r in case.referrals.all %}
+            <tr>
+              <td class="small fw-semibold">{{ r.referral_code }}</td>
+              <td class="small">{{ r.destination_facility }}</td>
+              <td class="small">{{ r.referral_date|date:"d/m/Y" }}</td>
+              <td class="small"><span class="badge text-bg-light border">{{ r.get_status_display }}</span></td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="4" class="text-center text-muted small py-2">Belum ada rujukan untuk kasus ini.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="mt-2"><a href="{% url 'cases:referrals' %}" class="btn btn-outline-secondary btn-sm">Kelola Rujukan</a></div>
+    </div>
+  </div>
+
+  <div class="col-lg-5">
+    <div class="sijara-card p-3 mb-3">
+      <h2 class="h6 fw-bold mb-2">Penilaian Prioritas Operasional oleh Staf</h2>
+      <form method="post" class="vstack gap-2">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="assign_priority">
+        <select name="priority" class="form-select form-select-sm" required>
+          {% for code, label in priority_options %}
+            <option value="{{ code }}" {% if case.priority == code %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        <input type="text" name="priority_reason" value="{{ case.priority_reason }}" class="form-control form-control-sm" placeholder="Alasan penetapan prioritas sesuai SOP..." required>
+        <button type="submit" class="btn btn-sijara btn-sm">Simpan Prioritas</button>
+      </form>
+    </div>
+
+    <div class="sijara-card p-3 mb-3">
+      <h2 class="h6 fw-bold mb-2">Penugasan Staf Puskesmas</h2>
+      <form method="post" class="vstack gap-2">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="assign_staff">
+        <select name="staff_id" class="form-select form-select-sm">
+          <option value="">Belum ditugaskan</option>
+          {% for u in staff_list %}
+            <option value="{{ u.id }}" {% if case.assigned_staff_id == u.id %}selected{% endif %}>{{ u.full_name }} ({{ u.get_role_display }})</option>
+          {% endfor %}
+        </select>
+        <input type="text" name="assignment_notes" class="form-control form-control-sm" placeholder="Catatan penugasan / pengalihan...">
+        <button type="submit" class="btn btn-outline-secondary btn-sm">Perbarui Penugasan</button>
+      </form>
+    </div>
+
+    {% if allowed_next_statuses %}
+    <div class="sijara-card p-3 mb-3">
+      <h2 class="h6 fw-bold mb-2">Ubah Status Operasional</h2>
+      <form method="post" class="vstack gap-2">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="transition_status">
+        <select name="new_status" class="form-select form-select-sm" required>
+          {% for code, label in allowed_next_statuses %}
+            <option value="{{ code }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+        <textarea name="status_reason" rows="2" class="form-control form-control-sm" placeholder="Alasan perubahan status / alasan penutupan wajib diisi..." required></textarea>
+        <button type="submit" class="btn btn-sijara btn-sm">Simpan Perubahan Status</button>
+      </form>
+    </div>
+    {% endif %}
+
+    {% if case.status == 'COMPLETED' or case.status == 'CLOSED' %}
+    <div class="sijara-card p-3 border-warning">
+      <h2 class="h6 fw-bold mb-2">Buka Kembali Kasus Tertutup</h2>
+      <form method="post" class="vstack gap-2">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="reopen_case">
+        <textarea name="reopen_reason" rows="2" class="form-control form-control-sm" placeholder="Alasan wajib pembukaan kembali kasus..." required></textarea>
+        <button type="submit" class="btn btn-warning btn-sm">Buka Kembali Kasus</button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

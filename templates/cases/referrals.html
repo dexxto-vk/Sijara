@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}Pelacakan Rujukan | SIJARA{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+  <div>
+    <h1 class="h3 fw-bold mb-0">Pelacakan Rujukan Kasus</h1>
+    <p class="small text-muted mb-0">Pencatatan inisiasi rujukan, kontak keluarga, penerimaan fasilitas tujuan, dan hasil tindak lanjut</p>
+  </div>
+  <a href="{% url 'cases:dashboard' %}" class="btn btn-outline-secondary btn-sm">Dashboard Kasus</a>
+</div>
+
+<div class="sijara-card p-3 mb-4">
+  <h2 class="h6 fw-bold mb-3">Catat Rujukan Baru</h2>
+  <form method="post" class="row g-2">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="create_referral">
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Kasus</label>
+      <select name="case_id" class="form-select form-select-sm" required>
+        <option value="">Pilih kasus...</option>
+        {% for c in cases %}<option value="{{ c.id }}">{{ c.case_code }} — {{ c.participant.full_name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Fasilitas Tujuan</label>
+      <input type="text" name="destination_facility" class="form-control form-control-sm" placeholder="Contoh: Poli Jiwa RSUD / FKTL" required>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Tanggal (dd/mm/yyyy)</label>
+      <input type="text" name="referral_date" class="form-control form-control-sm" placeholder="30/11/2026">
+    </div>
+    <div class="col-md-4">
+      <label class="form-label small fw-semibold mb-1">Alasan Rujukan</label>
+      <div class="input-group input-group-sm">
+        <input type="text" name="referral_reason" class="form-control" placeholder="Alasan klinis/operasional rujukan" required>
+        <button type="submit" class="btn btn-sijara">Simpan</button>
+      </div>
+    </div>
+  </form>
+</div>
+
+<div class="sijara-card p-3">
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Kode</th><th>Kasus &amp; Tujuan</th><th>Tanggal</th><th>Status &amp; Progres</th><th>Perbarui Progres</th></tr></thead>
+      <tbody>
+        {% for r in page_obj %}
+        <tr>
+          <td class="small fw-semibold">{{ r.referral_code }}</td>
+          <td class="small">
+            <a href="{% url 'cases:detail' r.case_id %}" class="fw-semibold">{{ r.case.case_code }}</a> — {{ r.case.participant.full_name }}
+            <div class="text-muted">Tujuan: {{ r.destination_facility }}</div>
+            {% if r.follow_up_result %}<div class="text-success">Hasil: {{ r.follow_up_result }}</div>{% endif %}
+          </td>
+          <td class="small text-nowrap">{{ r.referral_date|date:"d/m/Y" }}</td>
+          <td class="small">
+            <span class="badge text-bg-light border">{{ r.get_status_display }}</span>
+            <div class="text-muted">
+              Keluarga dihubungi: {% if r.family_contacted_at %}Ya{% else %}Belum{% endif %} ·
+              Diterima fasilitas: {% if r.facility_received_at %}Ya{% else %}Belum{% endif %}
+            </div>
+          </td>
+          <td>
+            <form method="post" class="row g-1">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="update_referral">
+              <input type="hidden" name="referral_id" value="{{ r.id }}">
+              <div class="col-md-5">
+                <select name="new_status" class="form-select form-select-sm">
+                  {% for code, label in status_choices %}<option value="{{ code }}" {% if r.status == code %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+              </div>
+              <div class="col-md-5">
+                <input type="text" name="follow_up_result" value="{{ r.follow_up_result }}" class="form-control form-control-sm" placeholder="Hasil rujukan...">
+              </div>
+              <div class="col-md-2"><button type="submit" class="btn btn-outline-secondary btn-sm w-100">Simpan</button></div>
+              <div class="col-12 small">
+                <label class="me-2"><input type="checkbox" name="mark_family_contacted" value="yes"> Keluarga dihubungi</label>
+                <label><input type="checkbox" name="mark_facility_received" value="yes"> Diterima fasilitas</label>
+              </div>
+            </form>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5" class="text-center text-muted small py-4">Belum ada catatan rujukan.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

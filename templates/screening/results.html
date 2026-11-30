@@ -46,7 +46,7 @@
 
   <div class="table-responsive">
     <table class="table table-sm align-middle mb-0">
-      <thead><tr><th>Peserta</th><th>Sekolah &amp; Tanggal</th><th>Ansietas</th><th>Depresi</th><th>Indikator Risiko (Q7–Q11)</th><th>Status &amp; Versi</th></tr></thead>
+      <thead><tr><th>Peserta</th><th>Sekolah &amp; Tanggal</th><th>Ansietas</th><th>Depresi</th><th>Indikator Risiko (Q7–Q11)</th><th>Status &amp; Versi</th><th>Tindak Lanjut</th></tr></thead>
       <tbody>
         {% for r in page_obj %}
         <tr>
@@ -73,9 +73,15 @@
             {{ r.get_completion_status_display }} · {{ r.algorithm_version.version_number }}
             {% if r.explanation %}<div class="text-muted">{{ r.explanation }}</div>{% endif %}
           </td>
+          <td class="text-nowrap">
+            <form method="post" action="{% url 'cases:create_from_screening' r.screening_id %}">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-outline-secondary btn-sm">Buka Kasus Tindak Lanjut</button>
+            </form>
+          </td>
         </tr>
         {% empty %}
-        <tr><td colspan="6" class="text-center text-muted py-3">Belum ada hasil skoring.</td></tr>
+        <tr><td colspan="7" class="text-center text-muted py-3">Belum ada hasil skoring.</td></tr>
         {% endfor %}
       </tbody>
     </table>

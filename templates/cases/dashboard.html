@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block title %}Dashboard Manajemen Kasus | SIJARA{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+  <div>
+    <h1 class="h3 fw-bold mb-0">Dashboard Manajemen Kasus</h1>
+    <p class="small text-muted mb-0">Pemantauan tindak lanjut, prioritas operasional, dan rujukan berbasis data aktual</p>
+  </div>
+  <div class="d-flex gap-2 flex-wrap">
+    <a href="{% url 'cases:list' %}" class="btn btn-sijara btn-sm">Daftar Kasus</a>
+    <a href="{% url 'cases:assignments' %}" class="btn btn-outline-secondary btn-sm">Penugasan ({{ stats.unassigned }} belum ditugaskan)</a>
+    <a href="{% url 'cases:export' %}" class="btn btn-outline-secondary btn-sm">Export Kasus</a>
+  </div>
+</div>
+
+<form method="get" class="sijara-card p-3 mb-4">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Periode Pelaporan</label>
+      <select name="period" class="form-select form-select-sm">
+        <option value="">Semua Periode</option>
+        {% for p in periods %}
+          <option value="{{ p.id }}" {% if selected_period == p.id|stringformat:"s" %}selected{% endif %}>{{ p.label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Sekolah</label>
+      <select name="school" class="form-select form-select-sm">
+        <option value="">Semua Sekolah</option>
+        {% for s in schools %}
+          <option value="{{ s.id }}" {% if selected_school == s.id|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Status</label>
+      <select name="status" class="form-select form-select-sm">
+        <option value="">Semua Status</option>
+        {% for code, label in status_choices %}
+          <option value="{{ code }}" {% if selected_status == code %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Staf Penanggung Jawab</label>
+      <select name="staff" class="form-select form-select-sm">
+        <option value="">Semua Staf</option>
+        {% for u in staff_list %}
+          <option value="{{ u.id }}" {% if selected_staff == u.id|stringformat:"s" %}selected{% endif %}>{{ u.full_name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <button type="submit" class="btn btn-sijara btn-sm w-100">Terapkan Filter</button>
+    </div>
+  </div>
+</form>
+
+<div class="row g-3 mb-4">
+  <div class="col-lg-3 col-sm-6">
+    <div class="sijara-card p-3 h-100">
+      <div class="small text-muted fw-semibold">Kasus Aktif</div>
+      <div class="fs-2 fw-bold" style="color: var(--sijara-teal);">{{ stats.active_cases }}</div>
+      <div class="small text-muted">{{ stats.total_cases }} total kasus · {{ stats.unique_participants_in_cases }} peserta unik</div>
+    </div>
+  </div>
+  <div class="col-lg-3 col-sm-6">
+    <div class="sijara-card p-3 h-100">
+      <div class="small text-muted fw-semibold">Perlu Perhatian Mendesak / Keselamatan</div>
+      <div class="fs-2 fw-bold text-danger">{{ stats.urgent_attention }}</div>
+      <div class="small text-muted">Menunggu peninjauan: {{ stats.pending_review }}</div>
+    </div>
+  </div>
+  <div class="col-lg-3 col-sm-6">
+    <div class="sijara-card p-3 h-100">
+      <div class="small text-muted fw-semibold">Dalam Tindak Lanjut &amp; Rujukan</div>
+      <div class="fs-2 fw-bold" style="color: var(--sijara-teal);">{{ stats.follow_up_in_progress }}</div>
+      <div class="small text-muted">Dirujuk: {{ stats.referred }} · Menunggu hasil: {{ stats.waiting_for_referral_result }}</div>
+    </div>
+  </div>
+  <div class="col-lg-3 col-sm-6">
+    <div class="sijara-card p-3 h-100">
+      <div class="small text-muted fw-semibold">Selesai / Ditutup</div>
+      <div class="fs-2 fw-bold text-success">{{ stats.completed }}</div>
+      <div class="small text-muted">{{ stats.total_follow_ups }} aktivitas tindak lanjut tercatat</div>
+    </div>
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-md-6">
+    <div class="sijara-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-3">Distribusi Status Operasional Kasus</h2>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Baru</span><strong>{{ stats.new_cases }}</strong></div>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Menunggu Peninjauan</span><strong>{{ stats.pending_review }}</strong></div>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Dalam Asesmen</span><strong>{{ stats.under_assessment }}</strong></div>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Tindak Lanjut Berjalan</span><strong>{{ stats.follow_up_in_progress }}</strong></div>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Menunggu Respons Keluarga</span><strong>{{ stats.waiting_for_family }}</strong></div>
+      <div class="d-flex justify-content-between small py-1 border-bottom"><span>Dirujuk / Menunggu Hasil Rujukan</span><strong>{{ stats.referred }} / {{ stats.waiting_for_referral_result }}</strong></div>
+      <div class="d-flex justify-content-between small py-1"><span>Belum Ditugaskan</span><strong class="text-warning">{{ stats.unassigned }}</strong></div>
+    </div>
+  </div>
+  <div class="col-md-6">
+    <div class="sijara-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-3">Kasus dengan Penanda Asesmen Keselamatan (Q8–Q10)</h2>
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead><tr><th>ID Kasus</th><th>Peserta</th><th>Status</th><th>Aksi</th></tr></thead>
+          <tbody>
+            {% for c in urgent_cases %}
+            <tr>
+              <td class="small fw-semibold">{{ c.case_code }}</td>
+              <td class="small">{{ c.participant.full_name }}<div class="text-muted">{{ c.school.name }}</div></td>
+              <td class="small"><span class="badge text-bg-danger">{{ c.get_status_display }}</span></td>
+              <td><a href="{% url 'cases:detail' c.id %}" class="btn btn-outline-secondary btn-sm">Buka</a></td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="4" class="text-center text-muted small py-3">Tidak ada kasus aktif dengan penanda asesmen keselamatan.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

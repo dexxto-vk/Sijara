@@ -8,6 +8,7 @@ def shell_context(request):
     ctx = {
         "current_reporting_period": f"Tahun {timezone.localdate().year}",
         "nav_pending_approvals": 0,
+        "nav_unread_notifications": 0,
         "simulation_warning": "",
     }
     user = getattr(request, "user", None)
@@ -16,6 +17,15 @@ def shell_context(request):
             ctx["nav_pending_approvals"] = User.objects.filter(
                 approval_status=User.ApprovalStatus.PENDING
             ).count()
+        if getattr(user, "is_puskesmas_staff", False):
+            try:
+                from apps.notifications.models import Notification
+
+                ctx["nav_unread_notifications"] = Notification.objects.filter(
+                    recipient=user, is_read=False
+                ).count()
+            except (OperationalError, ProgrammingError):
+                pass
         try:
             from apps.screening.selectors import SIMULATION_WARNING_TEXT, has_simulation_active_algorithm
 

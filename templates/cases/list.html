@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% block title %}Daftar Kasus Tindak Lanjut | SIJARA{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+  <div>
+    <h1 class="h3 fw-bold mb-0">Daftar Kasus Tindak Lanjut</h1>
+    <p class="small text-muted mb-0">Registri terpusat seluruh episode tindak lanjut peserta (bukan diagnosis klinis)</p>
+  </div>
+  <div class="d-flex gap-2 flex-wrap">
+    <a href="{% url 'cases:search' %}" class="btn btn-outline-secondary btn-sm">Pencarian Lanjutan</a>
+    <a href="{% url 'cases:export' %}" class="btn btn-outline-secondary btn-sm">Export CSV/XLSX</a>
+  </div>
+</div>
+
+<div class="sijara-card p-3 mb-4">
+  <h2 class="h6 fw-bold mb-3">Buka Kasus Manual Baru</h2>
+  <form method="post" class="row g-2">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="create_manual">
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Peserta</label>
+      <select name="participant_id" class="form-select form-select-sm" required>
+        <option value="">Pilih peserta...</option>
+        {% for p in participants %}
+          <option value="{{ p.id }}">{{ p.sijara_id }} — {{ p.full_name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Periode</label>
+      <select name="period_id" class="form-select form-select-sm" required>
+        {% for pr in periods %}
+          <option value="{{ pr.id }}">{{ pr.label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Kategori</label>
+      <select name="case_category" class="form-select form-select-sm">
+        {% for code, label in category_choices %}
+          <option value="{{ code }}">{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Staf (Opsional)</label>
+      <select name="assigned_staff_id" class="form-select form-select-sm">
+        <option value="">Belum ditugaskan</option>
+        {% for u in staff_list %}
+          <option value="{{ u.id }}">{{ u.full_name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Catatan Awal</label>
+      <div class="input-group input-group-sm">
+        <input type="text" name="initial_notes" class="form-control" placeholder="Ringkasan pembukaan kasus">
+        <button type="submit" class="btn btn-sijara">Simpan</button>
+      </div>
+    </div>
+  </form>
+</div>
+
+<form method="get" class="sijara-card p-3 mb-3">
+  <div class="row g-2">
+    <div class="col-md-3"><input type="search" name="q" value="{{ q }}" class="form-control form-control-sm" placeholder="ID Kasus / ID SIJARA / Nama..."></div>
+    <div class="col-md-2">
+      <select name="school" class="form-select form-select-sm">
+        <option value="">Semua Sekolah</option>
+        {% for s in schools %}<option value="{{ s.id }}" {% if selected_school == s.id|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <select name="status" class="form-select form-select-sm">
+        <option value="">Semua Status</option>
+        {% for code, label in status_choices %}<option value="{{ code }}" {% if selected_status == code %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <select name="priority" class="form-select form-select-sm">
+        <option value="">Semua Prioritas</option>
+        {% for code, label in priority_choices %}<option value="{{ code }}" {% if selected_priority == code %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <select name="staff" class="form-select form-select-sm">
+        <option value="">Semua Staf</option>
+        {% for u in staff_list %}<option value="{{ u.id }}" {% if selected_staff == u.id|stringformat:"s" %}selected{% endif %}>{{ u.full_name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-1"><button type="submit" class="btn btn-sijara btn-sm w-100">Cari</button></div>
+  </div>
+</form>
+
+<div class="sijara-card p-3">
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead>
+        <tr>
+          <th>ID Kasus</th>
+          <th>Peserta &amp; Sekolah</th>
+          <th>Status</th>
+          <th>Prioritas</th>
+          <th>Penanggung Jawab</th>
+          <th>Tanggal Kasus</th>
+          <th>Aksi</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in page_obj %}
+        <tr>
+          <td class="small fw-semibold">
+            {{ c.case_code }}
+            {% if c.safety_assessment_flag %}<div class="badge text-bg-danger mt-1">Asesmen Keselamatan</div>{% endif %}
+          </td>
+          <td class="small">
+            <strong>{{ c.participant.full_name }}</strong> ({{ c.participant.sijara_id }})
+            <div class="text-muted">{{ c.school.name }} · {{ c.reporting_period.label }}</div>
+          </td>
+          <td class="small"><span class="badge text-bg-light border">{{ c.get_status_display }}</span></td>
+          <td class="small">
+            {% if c.priority == 'URGENT' %}<span class="badge text-bg-danger">{{ c.get_priority_display }}</span>
+            {% elif c.priority == 'PRIORITY' %}<span class="badge text-bg-warning">{{ c.get_priority_display }}</span>
+            {% elif c.priority == 'UNASSIGNED_REVIEW' %}<span class="badge text-bg-secondary">{{ c.get_priority_display }}</span>
+            {% else %}<span class="badge text-bg-light border">{{ c.get_priority_display }}</span>{% endif %}
+          </td>
+          <td class="small">{% if c.assigned_staff %}{{ c.assigned_staff.full_name }}{% else %}<span class="text-muted">Belum ditugaskan</span>{% endif %}</td>
+          <td class="small text-nowrap">{{ c.case_created_date|date:"d/m/Y" }}</td>
+          <td class="text-nowrap">
+            <a href="{% url 'cases:detail' c.id %}" class="btn btn-sijara btn-sm">Detail</a>
+            <a href="{% url 'cases:timeline' c.id %}" class="btn btn-outline-secondary btn-sm">Timeline</a>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-center text-muted py-4">Belum ada kasus tindak lanjut yang tercatat.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

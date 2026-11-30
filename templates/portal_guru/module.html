@@ -31,9 +31,9 @@
   </div>
   <div class="col-md-3 col-sm-6">
     <div class="sijara-card p-3 h-100">
-      <div class="small text-muted fw-semibold">Perlu Evaluasi Puskesmas</div>
-      <div class="fs-2 fw-bold text-warning">{{ scoring_stats.risk_count }}</div>
-      <div class="small text-muted">Status umum tanpa detail klinis</div>
+      <div class="small text-muted fw-semibold">Koordinasi &amp; Dokumen Sekolah</div>
+      <div class="fs-2 fw-bold text-warning">{{ coordination.active_coordination_count }}</div>
+      <div class="small text-muted">{{ coordination.approved_documents_count }} dokumen arahan terotorisasi</div>
     </div>
   </div>
 </div>
@@ -112,15 +112,47 @@
   </div>
 </div>
 
-{% else %}
+{% elif view_mode == 'dokumentasi' %}
+<div class="sijara-card p-3 mb-4">
+  <h2 class="h6 fw-bold mb-3">Dokumen Arahan Sekolah yang Diotorisasi Puskesmas</h2>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Kode</th><th>Nama Siswa</th><th>Ringkasan Arahan</th><th>Diterbitkan</th><th>Aksi</th></tr></thead>
+      <tbody>
+        {% for doc in coordination.approved_documents %}
+        <tr>
+          <td class="small fw-semibold">{{ doc.document_code }}</td>
+          <td class="small">{{ doc.case.participant.full_name }} ({{ doc.case.school.name }})</td>
+          <td class="small">{{ doc.description|default:"Arahan koordinasi sekolah" }}</td>
+          <td class="small text-nowrap">{{ doc.visibility_authorized_at|date:"d/m/Y" }}</td>
+          <td><a href="{% url 'documentation:download' doc.id %}" class="btn btn-sijara btn-sm">Unduh Salinan</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5" class="text-center text-muted small py-3">Belum ada dokumen arahan sekolah yang diotorisasi untuk sekolah Anda.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
 <div class="sijara-card p-3">
-  <h2 class="h6 fw-bold mb-2">Sekolah Penugasan</h2>
-  {% for s in schools %}
-    <div class="fw-semibold">{{ s.name }} ({{ s.get_level_display }})</div>
-    <div class="small text-muted">Kelurahan: {{ s.kelurahan|default:"-" }}</div>
-  {% empty %}
-    <div class="text-muted small">Belum ada sekolah yang ditugaskan oleh Administrator.</div>
-  {% endfor %}
+  <h2 class="h6 fw-bold mb-3">Status Umum Koordinasi Tindak Lanjut Sekolah</h2>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Nama Siswa</th><th>Sekolah</th><th>Status Koordinasi</th></tr></thead>
+      <tbody>
+        {% for item in coordination.safe_cases %}
+        <tr>
+          <td class="small fw-semibold">{{ item.participant_name }}</td>
+          <td class="small">{{ item.school_name }}</td>
+          <td class="small"><span class="badge text-bg-warning">{{ item.generalized_status }}</span></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="3" class="text-center text-muted small py-3">Tidak ada kasus koordinasi aktif pada sekolah Anda.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
 {% endif %}
 {% endblock %}

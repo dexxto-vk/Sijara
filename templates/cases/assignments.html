@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Penugasan Kasus | SIJARA{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+  <div>
+    <h1 class="h3 fw-bold mb-0">Manajemen Penugasan Kasus</h1>
+    <p class="small text-muted mb-0">Antrean kasus belum ditugaskan, penugasan staf, dan pengalihan penanggung jawab</p>
+  </div>
+  <a href="{% url 'cases:list' %}" class="btn btn-outline-secondary btn-sm">Kembali ke Daftar Kasus</a>
+</div>
+
+<div class="sijara-card p-3 mb-4">
+  <h2 class="h6 fw-bold mb-3">Kasus Belum Ditugaskan ({{ unassigned_cases.count }})</h2>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>ID Kasus</th><th>Peserta &amp; Sekolah</th><th>Prioritas</th><th>Tugaskan Staf</th></tr></thead>
+      <tbody>
+        {% for c in unassigned_cases %}
+        <tr>
+          <td class="small fw-semibold"><a href="{% url 'cases:detail' c.id %}">{{ c.case_code }}</a></td>
+          <td class="small">{{ c.participant.full_name }} <div class="text-muted">{{ c.school.name }}</div></td>
+          <td class="small"><span class="badge text-bg-secondary">{{ c.get_priority_display }}</span></td>
+          <td>
+            <form method="post" class="d-flex gap-1">
+              {% csrf_token %}
+              <input type="hidden" name="case_id" value="{{ c.id }}">
+              <select name="staff_id" class="form-select form-select-sm" required>
+                <option value="">Pilih staf...</option>
+                {% for u in staff_list %}<option value="{{ u.id }}">{{ u.full_name }}</option>{% endfor %}
+              </select>
+              <input type="text" name="notes" class="form-control form-control-sm" placeholder="Catatan">
+              <button type="submit" class="btn btn-sijara btn-sm">Tugaskan</button>
+            </form>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="text-center text-muted small py-3">Seluruh kasus aktif sudah memiliki penanggung jawab.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="sijara-card p-3">
+  <h2 class="h6 fw-bold mb-3">Kasus yang Ditugaskan kepada Anda ({{ my_cases.count }})</h2>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>ID Kasus</th><th>Peserta</th><th>Status</th><th>Prioritas</th><th>Aksi</th></tr></thead>
+      <tbody>
+        {% for c in my_cases %}
+        <tr>
+          <td class="small fw-semibold">{{ c.case_code }}</td>
+          <td class="small">{{ c.participant.full_name }} ({{ c.school.name }})</td>
+          <td class="small"><span class="badge text-bg-light border">{{ c.get_status_display }}</span></td>
+          <td class="small">{{ c.get_priority_display }}</td>
+          <td><a href="{% url 'cases:detail' c.id %}" class="btn btn-sijara btn-sm">Buka</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5" class="text-center text-muted small py-3">Belum ada kasus yang ditugaskan kepada Anda.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
