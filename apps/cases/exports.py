@@ -1,12 +1,13 @@
 """Controlled Case Export engine (CSV & XLSX) with RBAC, sensitive justification, temp private storage, formula injection protection, and audit logging."""
 import csv
-import io
 import os
 import uuid
 from pathlib import Path
+
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from openpyxl import Workbook
+
 from apps.accounts.models import User
 from apps.audit.services import record_audit
 from apps.imports.services import sanitize_csv_cell

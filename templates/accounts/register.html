@@ -58,7 +58,7 @@
     </div>
   </div>
 </div>
-<script>
+<script nonce="{{ request.csp_nonce }}">
   (function () {
     const roleSel = document.getElementById('id_role_select');
     const wrapInst = document.getElementById('wrapInstitution');

@@ -1,5 +1,6 @@
 """Append-only audit event model for SIJARA."""
 import uuid
+
 from django.conf import settings
 from django.db import models
 

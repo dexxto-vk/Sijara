@@ -1,5 +1,6 @@
 """Audit logging helper service."""
 from typing import Any
+
 from apps.lifecycle.models import AuditEvent
 
 

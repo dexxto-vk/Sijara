@@ -1,6 +1,8 @@
 """In-app internal notification model (strictly non-clinical previews)."""
 import uuid
+
 from django.db import models
+
 from apps.accounts.models import User
 
 

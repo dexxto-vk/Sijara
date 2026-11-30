@@ -1,12 +1,12 @@
 """Forms for manual participant entry/edit, school transfer, targets, periods, and screening encounters (dd/mm/yyyy)."""
 from django import forms
 from django.utils import timezone
+
 from apps.participants.models import (
     GRADE_CHOICES,
     Participant,
     ReportingPeriod,
     ScreeningRecord,
-    TargetMember,
     TargetSet,
 )
 from apps.participants.normalizers import normalize_nik

@@ -1,8 +1,10 @@
 """Follow-up documentation and private attachment models with strict visibility separation."""
 import uuid
+
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
+
 from apps.accounts.models import User
 from apps.cases.models import FollowUpCase, ReferralRecord
 from apps.core.models import IdSequence

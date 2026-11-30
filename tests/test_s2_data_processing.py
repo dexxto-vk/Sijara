@@ -1,10 +1,12 @@
 """Automated test suite for SIJARA S2 — Database and Data Processing."""
 import datetime
 import io
+
 import openpyxl
 import pytest
 from django.core.exceptions import ValidationError
 from django.urls import reverse
+
 from apps.accounts.models import User
 from apps.imports.models import ImportBatch, ImportRow
 from apps.imports.services import (
@@ -14,7 +16,7 @@ from apps.imports.services import (
     rollback_import_batch,
     stage_import_batch,
 )
-from apps.participants.models import Enrollment, Participant, ReportingPeriod, TargetSet
+from apps.participants.models import Participant
 from apps.participants.normalizers import compute_age_and_bnba_range, normalize_grade, normalize_nik
 from apps.participants.services import create_participant_with_enrollment, search_participants
 from apps.schools.models import School, SchoolAlias

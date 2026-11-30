@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Verifikasi MFA — SIJARA{% endblock %}
+{% block content %}
+<div class="container py-4" style="max-width: 520px;">
+  <div class="card shadow-sm">
+    <div class="card-body p-4">
+      <h1 class="h4 mb-2">Verifikasi Dua Faktor (MFA)</h1>
+      <p class="text-muted small mb-3">
+        Masukkan kode 6 digit dari aplikasi autentikator Anda, atau salah satu kode pemulihan sekali pakai (format <code>XXXX-XXXX-XXXX</code>).
+      </p>
+      <form method="post" novalidate>
+        {% csrf_token %}
+        <div class="mb-3">
+          <label for="id_token" class="form-label">Kode OTP / Kode Pemulihan</label>
+          <input type="text" id="id_token" name="token" class="form-control" autocomplete="one-time-code" maxlength="32" required autofocus placeholder="123456 atau XXXX-XXXX-XXXX">
+        </div>
+        <div class="d-flex justify-content-between align-items-center">
+          <button type="submit" class="btn btn-primary">Verifikasi</button>
+          <a href="{% url 'accounts:login' %}" class="small text-muted">Kembali ke Halaman Masuk</a>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

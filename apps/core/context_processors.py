@@ -1,6 +1,7 @@
 """Shared context processors for authenticated shell (reporting period, notifications, & simulation banner)."""
 from django.db.utils import OperationalError, ProgrammingError
 from django.utils import timezone
+
 from apps.accounts.models import User
 
 

@@ -1,9 +1,11 @@
 """Clinical Scoring Engine services: normalization, declarative MMYS scoring, Q7-Q11 risk flags, algorithm lifecycle governance, and controlled recalculation."""
 import hashlib
 import json
+
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
+
 from apps.accounts.models import User
 from apps.audit.services import record_audit
 from apps.participants.models import ScreeningRecord
@@ -13,7 +15,7 @@ from apps.screening.mmys_reference import (
     MMYS_INTERPRETATION_CATEGORIES,
     MMYS_VALIDATION_VECTORS,
 )
-from apps.screening.models import AlgorithmVersion, Instrument, RiskIndicator, ScreeningResult, ScoringExecution
+from apps.screening.models import AlgorithmVersion, Instrument, RiskIndicator, ScoringExecution, ScreeningResult
 
 YES_SYNONYMS = {"ya", "y", "yes", "1", "true", "benar"}
 NO_SYNONYMS = {"tidak", "t", "no", "0", "false", "salah"}

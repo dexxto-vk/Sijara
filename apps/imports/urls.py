@@ -1,5 +1,6 @@
 """URL patterns for Smart Import Engine."""
 from django.urls import path
+
 from apps.imports import views
 
 app_name = "imports"

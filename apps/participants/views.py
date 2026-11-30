@@ -2,6 +2,7 @@
 from django.contrib import messages
 from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404, redirect, render
+
 from apps.accounts.models import User
 from apps.accounts.permissions import require_roles
 from apps.participants.forms import (

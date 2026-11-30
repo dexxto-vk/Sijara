@@ -1,6 +1,7 @@
 """Comprehensive automated test suite for SIJARA P04 — Stage S4: Case Tracking & Documentation Management (v0.5.0)."""
 import datetime
 import io
+
 import pytest
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.urls import reverse
@@ -8,6 +9,7 @@ from openpyxl import load_workbook
 from PIL import Image
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
+
 from apps.accounts.models import User
 from apps.audit.services import AuditLog
 from apps.cases.exports import export_cases_dataset
@@ -23,7 +25,7 @@ from apps.cases.services import (
     transition_case_status,
     update_referral_status,
 )
-from apps.documentation.models import CaseDocument, FollowUpRecord, Visibility
+from apps.documentation.models import FollowUpRecord, Visibility
 from apps.documentation.services import (
     create_authorized_school_copy,
     create_follow_up_record,
@@ -233,7 +235,7 @@ def test_p04_private_attachments_validation_sanitized_school_copy_and_teacher_is
     """Validate Pillow/pypdf attachments, block direct clinical sharing, enforce separate sanitized school copies & IDOR protection."""
     settings.PRIVATE_STORAGE_ROOT = tmp_path / "private_storage"
 
-    admin = _make_user("admin.doc@sijara.local", User.Role.ADMIN)
+    _make_user("admin.doc@sijara.local", User.Role.ADMIN)
     nakes = _make_user("nakes.doc@sijara.local", User.Role.NAKES)
     nakes_other = _make_user("nakes2.doc@sijara.local", User.Role.NAKES)
     school_a = School.objects.create(name="SMPN 86 Jakarta", level=School.Level.SMP, kelurahan="Cilandak Barat")

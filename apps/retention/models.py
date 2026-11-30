@@ -1,7 +1,9 @@
 """Models for Data Retention Policy, Legal Holds, Retention Batches, Verified Exports, Encrypted Archives, Append-Only Lifecycle Events, and Deletion Manifests."""
 import uuid
+
 from django.core.exceptions import ValidationError
 from django.db import models
+
 from apps.accounts.models import User
 from apps.core.models import IdSequence
 from apps.schools.models import School

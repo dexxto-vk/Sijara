@@ -160,7 +160,7 @@
 </div>
 
 <script src="{% static 'vendor/chartjs/chart.umd.min.js' %}"></script>
-<script>
+<script nonce="{{ request.csp_nonce }}">
 (function() {
   const payload = {{ chart_payload_json|safe }};
   const elDist = document.getElementById("chartScreeningDist");

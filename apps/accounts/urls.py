@@ -1,6 +1,7 @@
-"""URL patterns for P01 Stage S1: 7 auth pages, Puskesmas portal, Admin approvals, and 4 Guru read-only modules."""
+"""URL patterns for SIJARA auth, privileged MFA, Puskesmas portal, Admin approvals, and 4 Guru read-only modules."""
 from django.contrib.auth import views as auth_views
 from django.urls import path, reverse_lazy
+
 from apps.accounts import views
 
 app_name = "accounts"
@@ -12,6 +13,10 @@ urlpatterns = [
     path("menunggu-persetujuan/", views.pending_approval_view, name="pending_approval"),
     path("profil/", views.profile_view, name="profile"),
     path("akses-ditolak/", views.access_denied_view, name="access_denied"),
+    # Privileged MFA (ADMIN & PJ_KESWA)
+    path("mfa/daftar/", views.mfa_enroll_view, name="mfa_enroll"),
+    path("mfa/verifikasi/", views.mfa_verify_view, name="mfa_verify"),
+    path("mfa/reset/<uuid:user_id>/", views.mfa_admin_reset_view, name="mfa_admin_reset"),
     path(
         "lupa-kata-sandi/",
         auth_views.PasswordResetView.as_view(

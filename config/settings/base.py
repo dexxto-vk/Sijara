@@ -1,9 +1,12 @@
-"""Base settings for SIJARA modular monolith."""
+"""Base settings for SIJARA modular monolith (v0.8.0)."""
 import os
 from pathlib import Path
+
 import dj_database_url
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
+
+SIJARA_ENVIRONMENT = os.environ.get("SIJARA_ENVIRONMENT", "LOCAL")
 
 SECRET_KEY = os.environ.get(
     "SECRET_KEY",
@@ -14,6 +17,11 @@ ALLOWED_HOSTS = [
     h.strip()
     for h in os.environ.get("ALLOWED_HOSTS", "127.0.0.1,localhost").split(",")
     if h.strip()
+]
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get("CSRF_TRUSTED_ORIGINS", "").split(",")
+    if origin.strip()
 ]
 
 INSTALLED_APPS = [
@@ -41,12 +49,15 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "apps.core.middleware.PrivilegedMFAEnforcementMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "apps.core.middleware.SecurityHeadersAndCSPMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -94,9 +105,18 @@ TIME_ZONE = os.environ.get("TIME_ZONE", "Asia/Jakarta")
 USE_I18N = True
 USE_TZ = True
 
+# WhiteNoise serves ONLY static assets; PRIVATE_STORAGE_ROOT is never exposed via static/media URLs
 STATIC_URL = "/static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
+    },
+}
 
 PRIVATE_STORAGE_ROOT = Path(os.environ.get("PRIVATE_STORAGE_ROOT", BASE_DIR / "private_storage"))
 ARCHIVE_ROOT = Path(os.environ.get("ARCHIVE_ROOT", BASE_DIR / "archives"))
@@ -107,11 +127,17 @@ LOGIN_URL = "accounts:login"
 LOGIN_REDIRECT_URL = "accounts:post_login_redirect"
 LOGOUT_REDIRECT_URL = "accounts:login"
 
+# Session & cookie hardening
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_AGE = int(os.environ.get("SESSION_COOKIE_AGE", "28800"))  # 8 hours
+SESSION_EXPIRE_AT_BROWSER_CLOSE = True
+SESSION_SAVE_EVERY_REQUEST = True
+CSRF_COOKIE_HTTPONLY = True
 CSRF_COOKIE_SAMESITE = "Lax"
 X_FRAME_OPTIONS = "DENY"
 SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
 
 CACHES = {
     "default": {
@@ -132,6 +158,7 @@ LOGGING = {
     "root": {"handlers": ["console"], "level": "INFO"},
 }
 
+# Cryptographic key separation (overridden with mandatory env vars in staging/production)
 NIK_ENCRYPTION_KEY = os.environ.get("NIK_ENCRYPTION_KEY", SECRET_KEY)
 NIK_ENCRYPTION_KEY_ID = os.environ.get("NIK_ENCRYPTION_KEY_ID", "k1")
 NIK_ENCRYPTION_KEY_PREVIOUS = os.environ.get("NIK_ENCRYPTION_KEY_PREVIOUS", "")
@@ -140,3 +167,10 @@ NIK_HASH_PEPPER = os.environ.get("NIK_HASH_PEPPER", SECRET_KEY)
 ARCHIVE_ENCRYPTION_KEY = os.environ.get("ARCHIVE_ENCRYPTION_KEY", f"{SECRET_KEY}:archive-dev-separate")
 ARCHIVE_ENCRYPTION_KEY_ID = os.environ.get("ARCHIVE_ENCRYPTION_KEY_ID", "ak1")
 ARCHIVE_ENCRYPTION_KEY_PREVIOUS = os.environ.get("ARCHIVE_ENCRYPTION_KEY_PREVIOUS", "")
+
+# Privileged MFA (ADMIN & PJ_KESWA)
+REQUIRE_PRIVILEGED_MFA = os.environ.get("REQUIRE_PRIVILEGED_MFA", "False").lower() == "true"
+MFA_ENCRYPTION_KEY = os.environ.get("MFA_ENCRYPTION_KEY", f"{SECRET_KEY}:mfa-dev-separate")
+MFA_ENCRYPTION_KEY_ID = os.environ.get("MFA_ENCRYPTION_KEY_ID", "mk1")
+MFA_ENCRYPTION_KEY_PREVIOUS = os.environ.get("MFA_ENCRYPTION_KEY_PREVIOUS", "")
+MFA_ISSUER_NAME = os.environ.get("MFA_ISSUER_NAME", "SIJARA Puskesmas Cilandak")

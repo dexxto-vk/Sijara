@@ -1,32 +1,27 @@
-# Changelog — SIJARA
+# Changelog — SIJARA (Sistem Informasi Kesehatan Jiwa)
 
-Seluruh perubahan bermakna pada repositori SIJARA dicatat secara kronologis pada dokumen ini.
-
----
-
-## [0.7.0] — Tahap S6 (Data Retention, Archive & Governance Engine — P06) — 2026-11-30
-
+## [0.8.0] — 2026-11-30 (P07 / Stage S7: Security, QA & Deployment)
 ### Added
-- **Modul `apps/retention` (Retensi 2 Tahun Kalender, Arsip Terenkripsi AES-256-GCM & Tata Kelola):**
-  - **Enkripsi Arsip Terpisah (`apps/retention/crypto.py`):** AES-256-GCM menggunakan variabel lingkungan khusus **`ARCHIVE_ENCRYPTION_KEY`** (terpisah dari `NIK_ENCRYPTION_KEY`), amplop berversi (`SIJARA_ARC_V1`), dukungan rotasi kunci (`ARCHIVE_ENCRYPTION_KEY_ID`, `ARCHIVE_ENCRYPTION_KEY_PREVIOUS`), serta verifikasi integritas ganda (SHA-256 terenkripsi + tag autentikasi AES-GCM + SHA-256 paket *plaintext*).
-  - **Model Tata Kelola (`apps/retention/models.py`):** `RetentionPolicy` (`production_purge_approved=False` default), `LegalHold` (`HOLD-00001`), `RetentionBatch` (`RET-00001`), `RetentionExport` (`EXP-00001`), `ArchiveRecord` (`ARC-00001` dengan `non_sensitive_manifest` tanpa NIK/narasi klinis), `LifecycleEvent` (append-only immutable), dan `DeletionManifest` (`DEL-00001`).
-  - **Engine Eligibilitas Berbasis Dependensi (`policies.py`):** Jendela 2 tahun kalender (tahun berjalan + 1 tahun sebelumnya), tanggal kosong/tidak valid masuk `REVIEW_REQUIRED` (tidak pernah kedaluwarsa diam-diam), serta melindungi peserta multi-tahun agar tidak ikut terhapus bila masih memiliki skrining aktif.
-  - **Pengarsipan Otomatis Kasus Belum Selesai (`archive_services.py`):** Kasus *unresolved* kedaluwarsa diarsipkan utuh ke `PRIVATE_STORAGE_ROOT/archives/` dalam status *read-only* (`FollowUpCase.is_archived=True`, tidak menutup kasus, tidak muncul di hitungan kasus aktif biasa). Restorasi dibatasi khusus **`ADMIN` & `PJ_KESWA`** dengan alasan wajib, menjaga `Case ID` & `Screening ID` asli, dan mencegah duplikasi; `NAKES` bersifat *read-only* dan `GURU` diblokir (`HTTP 403`).
-  - **Purge 2-Lapis & Dry-Run (`purge_services.py`):** Membutuhkan `Purge Preview` + *fingerprint* SHA-256 kandidat, otorisasi eksplisit **`ADMIN`** + justifikasi tertulis, export `EXPORT_COMPLETED` terverifikasi SHA-256, nol kasus *unresolved* belum diarsipkan, dan nol *LegalHold*; catatan yang berubah setelah preview otomatis dikecualikan; `production_purge_approved=False` mengunci purge produksi secara default.
-  - **Retensi Berkas `ReportRun` P05 & Rekonsiliasi Backup:** Berkas fisik laporan sensitif dihapus otomatis setelah **7 hari** dan non-sensitif setelah **90 hari** (dihitung dari `created_at`, tidak direset oleh unduhan) sambil menjaga metadata `ReportRun` immutable & mencatat `LifecycleEvent` + `DeletionManifest` untuk rekonsiliasi restorasi backup (`reconcile_backup_restoration`).
-  - **UI Bahasa Indonesia:** `/retensi/dashboard/`, `/retensi/arsip/`, `/retensi/arsip/<id>/unduh/`, dan `/retensi/kebijakan/` + 3 *screenshot* PNG (`docs/screenshots_s6/`).
-  - **Suite Uji & Dokumentasi Tata Kelola:** `tests/test_p06_s6_retention.py` (total **65/65 `pytest` lulus**), benchmark rollover sintetis, dokumentasi Backup/Restore, Kebijakan Tata Kelola Data, dan Checklist Kesiapan Produksi.
+- **Privileged TOTP MFA (RFC 6238)** untuk peran `ADMIN` dan `PJ_KESWA` (`apps/accounts/mfa.py`, model `MFADevice` & `MFARecoveryCode`, migrasi `accounts.0003`) dengan `pyotp==2.9.0`, enkripsi rahasia AES-256-GCM memakai `MFA_ENCRYPTION_KEY` terpisah + rotasi kunci, 8 kode pemulihan *single-use* ter-hash, proteksi *anti-replay*, rate-limit HTTP 429, reset administratif berjustifikasi, dan `PrivilegedMFAEnforcementMiddleware` tanpa celah bypass endpoint.
+- **Pemisahan Konfigurasi Lingkungan Penuh:** `config/settings/{base,local,simulation,staging,production,test}.py` dengan `REQUIRE_PRIVILEGED_MFA` (`False` di local/simulation, `True` di staging/production), validasi pemisahan 3 kunci kriptografi, dan `DatabaseCache` bersama untuk multi-worker rate limiting.
+- **Security Hardening & Zero External CDN:** `SecurityHeadersAndCSPMiddleware` (CSP ketat dengan cryptographic nonce per-request), aset lokal penuh (Bootstrap 5.3.3, HTMX 2.0.4, Chart.js 4.4.7), `apps/core/security.py` (validasi *open redirect*, *path traversal*, *magic-bytes* impor), dan endpoint `/healthz/`.
+- **Deployment & CI/CD:** `deploy/Dockerfile` non-root Gunicorn + WhiteNoise (khusus static), `deploy/docker-compose.yml` (PostgreSQL 16 + volume persisten `sijara_private_storage`), `deploy/entrypoint.sh`, `deploy/scripts/{backup.sh,restore.sh}` ber-checksum SHA-256, dan `.github/workflows/ci.yml` (PostgreSQL 16, Ruff, Bandit, pip-audit, `check --deploy`, pytest).
+- **QA & Benchmark:** Suite uji S7 (`tests/test_p07_s7_security_mfa_e2e.py`, total 68/68 lulus pada SQLite & PostgreSQL 15.20), skrip benchmark deterministik `scripts/benchmark_s7.py` (teruji hingga 50.000 peserta / 100.000 skrining), 6 tangkapan layar responsif (`docs/screenshots_s7/`), dan paket dokumentasi operasional lengkap.
 
-### Database
-- Migrasi baru: `retention.0001_initial`, `cases.0002_followupcase_archived_at_followupcase_is_archived`.
+## [0.7.0] — 2026-11-30 (P06 / Stage S6: Data Retention, Archive & Governance Engine)
+- Menambahkan modul `apps/retention`: enkripsi arsip AES-256-GCM terpisah (`ARCHIVE_ENCRYPTION_KEY`), retensi 2 tahun kalender, `LegalHold`, ekspor SHA-256, purge 2 lapis (`production_purge_approved=False`), restorasi terkendali, retensi file `ReportRun` (7d/90d), dan `DeletionManifest`.
 
----
+## [0.6.0] — 2026-11-30 (P05 / Stage S5: Analytics, Dashboard & Reporting Engine)
+- Menambahkan `apps/analytics`, Chart.js 4.4.7 lokal, proteksi `n < 5` + *complementary suppression* backend, 3 mode denominator cakupan, Custom Report Builder, dan `ReportRun` *immutable*.
 
-## [0.6.0] — Tahap S5 (Analytics, Dashboard & Reporting Engine — P05) — 2026-11-30
-- Modul `apps/analytics`, 3 opsi denominator cakupan, supresi `n < 5` + complementary suppression di backend Portal Guru, Report Builder lintas instrumen, `ReportRun` immutable (`RPT-00001`), dan Chart.js 4.4.7 lokal (**60/60 `pytest` lulus**).
+## [0.5.0] — 2026-11-30 (P04 / Stage S4: Case Tracking & Documentation Management)
+- Menambahkan `apps/cases`, `apps/documentation`, dan `apps/notifications` dengan lampiran privat, salinan sekolah tersanitasi, rujukan, dan ekspor kasus terkendali.
 
-## [0.5.0] — Tahap S4 (Case Tracking & Documentation Management — P04) — 2026-11-30
-- Modul `apps/cases`, `apps/documentation`, `apps/notifications`, 11 halaman UI, lampiran privat Pillow+`pypdf`, salinan sekolah tersanitasi terpisah, dan export kasus terkontrol (**55/55 `pytest` lulus**).
+## [0.4.0] — 2026-11-30 (P03 / Stage S3: Clinical Scoring Engine — MMYS 10–18)
+- Menambahkan `apps/screening` dengan 5-stage governance lifecycle, validasi 8 pola ansietas + 8 pola depresi + Q7–Q11, dan isolasi Portal Guru.
 
-## [0.4.0] — Tahap S3 (Clinical Scoring Engine MMYS 10–18 Tahun — P03) — 2026-11-30
-- Modul `apps/screening`, 8+8 pola MMYS, indikator risiko `Q7–Q11`, lifecycle algoritma 5 tahap + immutability (**51/51 `pytest` lulus**).
+## [0.3.1] — 2026-11-30 (P02 / P02.1: Master Data, Smart Import & Hardening)
+- Menambahkan `apps/participants` & `apps/imports` dengan enkripsi NIK AES-256-GCM, duplikasi 4-tier, dan rollback berbasis efek DB.
+
+## [0.2.0] — 2026-11-30 (P01 / Stage S1: Foundation, Auth & RBAC)
+- Fondasi Django 5.2 LTS, 4 peran RBAC, persetujuan Admin, master sekolah, dan `AuditLog`.

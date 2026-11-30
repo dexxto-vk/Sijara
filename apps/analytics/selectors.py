@@ -1,8 +1,8 @@
 """Selectors for Teacher School-Level Analytics (with backend n<5 + complementary suppression) and Simulation Mode detection."""
 from apps.analytics.aggregations import (
     apply_teacher_cell_suppression,
-    compute_screening_coverage,
     compute_screening_analytics,
+    compute_screening_coverage,
 )
 from apps.analytics.models import DenominatorSource
 from apps.cases.selectors import visible_teacher_coordination_summary

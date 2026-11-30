@@ -1,5 +1,6 @@
 """URL configuration for Case Management & Referral Tracking."""
 from django.urls import path
+
 from apps.cases import views
 
 app_name = "cases"

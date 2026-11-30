@@ -2,27 +2,27 @@
 import datetime
 import io
 import zipfile
-from concurrent.futures import ThreadPoolExecutor
+
 import openpyxl
 import pytest
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.test import override_settings
+
 from apps.accounts.models import User
 from apps.audit.services import AuditLog
-from apps.imports.models import ImportBatch, ImportBatchEffect, ImportRow
+from apps.imports.models import ImportBatch
 from apps.imports.services import (
     cancel_import_batch,
     commit_import_batch,
-    resolve_review_row,
     rollback_import_batch,
     stage_import_batch,
     update_batch_mapping,
 )
-from apps.participants.models import Enrollment, Participant, ReportingPeriod, ScreeningRecord, TargetMember, TargetSet
+from apps.participants.models import Participant, ReportingPeriod, ScreeningRecord, TargetMember, TargetSet
 from apps.participants.security import decrypt_nik, encrypt_nik, hash_nik
 from apps.participants.services import create_participant_with_enrollment, record_screening_encounter
-from apps.schools.models import School, SchoolAlias
+from apps.schools.models import School
 
 
 @pytest.fixture
@@ -87,7 +87,7 @@ def test_p02_1_no_plaintext_nik_in_import_staging_or_audit(staff_user):
     csv_bytes = (
         "Nama Siswa,NIK,Sekolah,Kelas\n"
         f"Siswa Rahasia,{nik},SMP A (Fiktif),8\n"
-    ).encode("utf-8")
+    ).encode()
     batch = stage_import_batch(
         actor=staff_user,
         file_bytes=csv_bytes,
@@ -109,9 +109,9 @@ def test_p02_1_no_plaintext_nik_in_import_staging_or_audit(staff_user):
 def test_p02_1_school_import_individual_targets_and_rollback(staff_user):
     # 1. School import + rollback
     sch_csv = (
-        "Nama Sekolah,NPSN,Jenjang,Kelurahan,Alamat\n"
-        "SMP Baru (Fiktif),20109999,SMP,Cipete Selatan,Jl. Baru 1\n"
-    ).encode("utf-8")
+        b"Nama Sekolah,NPSN,Jenjang,Kelurahan,Alamat\n"
+        b"SMP Baru (Fiktif),20109999,SMP,Cipete Selatan,Jl. Baru 1\n"
+    )
     b_sch = stage_import_batch(
         actor=staff_user, file_bytes=sch_csv, file_name="sekolah.csv", dataset_type=ImportBatch.DatasetType.SCHOOLS
     )
@@ -131,9 +131,9 @@ def test_p02_1_school_import_individual_targets_and_rollback(staff_user):
 
     # 2. Individual target import for EXISTING participant (must NOT skip or duplicate!)
     ind_csv = (
-        "Nama Siswa,NIK,Sekolah,Kelas\n"
-        "Peserta Lama,3174061111222233,SMP Target (Fiktif),8\n"
-    ).encode("utf-8")
+        b"Nama Siswa,NIK,Sekolah,Kelas\n"
+        b"Peserta Lama,3174061111222233,SMP Target (Fiktif),8\n"
+    )
     b_ind = stage_import_batch(
         actor=staff_user, file_bytes=ind_csv, file_name="ind_target.csv",
         dataset_type=ImportBatch.DatasetType.INDIVIDUAL_TARGETS, period=period,
@@ -157,7 +157,7 @@ def test_p02_1_aggregate_target_update_and_enrichment_rollback(staff_user):
     )
     ts = TargetSet.objects.create(school=sch, period=period, instrument_code="MMYS_10_18", target_count=100, source_info="Awal")
 
-    agg_csv = "Sekolah,Jumlah Sasaran\nSMP Enrich,250\n".encode("utf-8")
+    agg_csv = b"Sekolah,Jumlah Sasaran\nSMP Enrich,250\n"
     b_agg = stage_import_batch(
         actor=staff_user, file_bytes=agg_csv, file_name="agg.csv",
         dataset_type=ImportBatch.DatasetType.AGGREGATE_TARGETS, period=period,
@@ -173,15 +173,15 @@ def test_p02_1_aggregate_target_update_and_enrichment_rollback(staff_user):
 
 @pytest.mark.django_db
 def test_p02_1_idempotency_q1_q11_and_consent_unknown(staff_user):
-    sch = School.objects.create(name="SMP Q11", level=School.Level.SMP)
+    School.objects.create(name="SMP Q11", level=School.Level.SMP)
     period = ReportingPeriod.objects.create(
         code="2026-Q11", year=2026, label="2026", start_date=datetime.date(2026, 1, 1), end_date=datetime.date(2026, 12, 31)
     )
     # Note: NO consent column -> must remain UNKNOWN (never OBTAINED)! Preserves Q1..Q11!
     csv_bytes = (
-        "Nama Siswa,NIK,Sekolah,Kelas,Tanggal Skrining,Q1,Q7,Q8,Q11\n"
-        "Anak Q11,3174060000111122,SMP Q11,8,30/11/2026,Ya,Tidak,Ya,Tidak\n"
-    ).encode("utf-8")
+        b"Nama Siswa,NIK,Sekolah,Kelas,Tanggal Skrining,Q1,Q7,Q8,Q11\n"
+        b"Anak Q11,3174060000111122,SMP Q11,8,30/11/2026,Ya,Tidak,Ya,Tidak\n"
+    )
     b1 = stage_import_batch(
         actor=staff_user, file_bytes=csv_bytes, file_name="q11.csv",
         dataset_type=ImportBatch.DatasetType.SCREENING_RESULTS, period=period,
@@ -215,7 +215,7 @@ def test_p02_1_rollback_blocks_participant_with_subsequent_screening(staff_user)
     period = ReportingPeriod.objects.create(
         code="2026-DEP", year=2026, label="2026", start_date=datetime.date(2026, 1, 1), end_date=datetime.date(2026, 12, 31)
     )
-    csv_bytes = "Nama Siswa,Sekolah,Kelas\nPeserta Dep,SMP Dep,8\n".encode("utf-8")
+    csv_bytes = b"Nama Siswa,Sekolah,Kelas\nPeserta Dep,SMP Dep,8\n"
     b = stage_import_batch(actor=staff_user, file_bytes=csv_bytes, file_name="dep.csv")
     commit_import_batch(actor=staff_user, batch=b)
     p = Participant.objects.get(full_name="Peserta Dep")
@@ -251,7 +251,7 @@ def test_p02_1_state_machine_and_file_validation_limits(staff_user):
 
     # Cancelled batch cannot commit or remap
     School.objects.create(name="SMP State", level=School.Level.SMP)
-    b = stage_import_batch(actor=staff_user, file_bytes="Nama,Sekolah\nX,SMP State\n".encode("utf-8"), file_name="s.csv")
+    b = stage_import_batch(actor=staff_user, file_bytes=b"Nama,Sekolah\nX,SMP State\n", file_name="s.csv")
     cancel_import_batch(actor=staff_user, batch=b)
     with pytest.raises(ValidationError):
         commit_import_batch(actor=staff_user, batch=b)

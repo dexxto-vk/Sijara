@@ -1,5 +1,6 @@
 """Role-scoped query selectors for screening results, dashboard aggregation (no double counting), and strictly sanitized Teacher Portal views."""
 from django.db.models import Count, Q
+
 from apps.participants.models import ScreeningRecord
 from apps.schools.selectors import authorized_school_ids
 from apps.screening.models import AlgorithmVersion, RiskIndicator, ScreeningResult

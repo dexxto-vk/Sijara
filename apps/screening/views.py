@@ -1,10 +1,12 @@
 """Views for Algorithm Version Management (Admin + PJ Keswa sign-off) and Clinical Scoring Results (Healthcare staff)."""
 import json
+
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+
 from apps.accounts.models import User
 from apps.accounts.permissions import require_roles
 from apps.participants.models import Participant, ReportingPeriod, ScreeningRecord

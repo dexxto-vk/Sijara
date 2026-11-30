@@ -9,10 +9,12 @@ import re
 import tempfile
 import time
 import zipfile
+
 import openpyxl
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
+
 from apps.audit.services import record_audit
 from apps.imports.models import ImportBatch, ImportBatchEffect, ImportMappingTemplate, ImportRow
 from apps.participants.models import (
@@ -424,9 +426,9 @@ def _populate_batch_rows(
     for row_num, raw in rows:
         safe_raw = _sanitize_raw_row_for_staging(raw, nik_col)
 
-        def pick(field):
+        def pick(field, _raw=raw):
             col = effective_map.get(field)
-            return raw.get(col, "").strip() if col else ""
+            return _raw.get(col, "").strip() if col else ""
 
         errors = []
         warnings = []

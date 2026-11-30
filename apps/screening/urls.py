@@ -1,5 +1,6 @@
 """URL patterns for Clinical Scoring Engine."""
 from django.urls import path
+
 from apps.screening import views
 
 app_name = "screening"

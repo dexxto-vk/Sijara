@@ -1,0 +1,280 @@
+"""RFC 6238 TOTP MFA service for privileged accounts (ADMIN & PJ_KESWA) with AES-256-GCM secret encryption, single-use hashed recovery codes, replay prevention, and rate limiting."""
+import base64
+import hashlib
+import os
+import secrets
+import time
+
+import pyotp
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from django.conf import settings
+from django.contrib.auth.hashers import check_password, make_password
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
+from django.utils import timezone
+
+from apps.accounts.models import MFADevice, MFARecoveryCode, User
+from apps.audit.services import record_audit
+from apps.core.security import is_rate_limited, record_rate_limit_hit, reset_rate_limit
+
+MFA_ENVELOPE_PREFIX = "SIJARA_MFA_V1"
+MFA_MAX_ATTEMPTS = 5
+MFA_LOCKOUT_SECONDS = 600
+RECOVERY_CODE_COUNT = 8
+
+
+def _derive_aes_key(raw_key: str) -> bytes:
+    return hashlib.sha256(raw_key.encode("utf-8")).digest()
+
+
+def _encrypt_totp_secret(plain_secret: str) -> tuple[str, str]:
+    key_id = getattr(settings, "MFA_ENCRYPTION_KEY_ID", "mk1")
+    key = _derive_aes_key(settings.MFA_ENCRYPTION_KEY)
+    nonce = os.urandom(12)
+    aesgcm = AESGCM(key)
+    ct = aesgcm.encrypt(nonce, plain_secret.encode("utf-8"), key_id.encode("utf-8"))
+    b64 = base64.b64encode(nonce + ct).decode("ascii")
+    return f"{MFA_ENVELOPE_PREFIX}:{key_id}:{b64}", key_id
+
+
+def _decrypt_totp_secret(envelope: str) -> str:
+    parts = (envelope or "").split(":", 2)
+    if len(parts) != 3 or parts[0] != MFA_ENVELOPE_PREFIX:
+        raise ValidationError("Format amplop enkripsi MFA tidak valid.")
+    _, key_id, b64 = parts
+    raw = base64.b64decode(b64.encode("ascii"))
+    nonce, ct = raw[:12], raw[12:]
+
+    candidate_keys = [settings.MFA_ENCRYPTION_KEY]
+    prev = getattr(settings, "MFA_ENCRYPTION_KEY_PREVIOUS", "")
+    if prev:
+        candidate_keys.append(prev)
+
+    for candidate in candidate_keys:
+        try:
+            aesgcm = AESGCM(_derive_aes_key(candidate))
+            pt = aesgcm.decrypt(nonce, ct, key_id.encode("utf-8"))
+            return pt.decode("utf-8")
+        except Exception:
+            continue
+    raise ValidationError("Gagal mendekripsi rahasia MFA (kunci tidak cocok atau data rusak).")
+
+
+def is_privileged_user(user: User) -> bool:
+    return bool(user and user.is_authenticated and user.is_approved and user.role in {User.Role.ADMIN, User.Role.PJ_KESWA})
+
+
+def is_mfa_throttled(user: User, ip_addr: str) -> bool:
+    return is_rate_limited("mfa_verify", f"{user.id}:{ip_addr}", max_attempts=MFA_MAX_ATTEMPTS)
+
+
+@transaction.atomic
+def begin_mfa_enrollment(*, user: User) -> dict:
+    """Create or rotate an unconfirmed TOTP device for a privileged user and return provisioning URI (never logged)."""
+    if not is_privileged_user(user):
+        raise PermissionDenied("Pendaftaran MFA hanya berlaku untuk akun ADMIN dan PJ Keswa.")
+
+    plain_secret = pyotp.random_base32()
+    enc_secret, key_id = _encrypt_totp_secret(plain_secret)
+    device, _ = MFADevice.objects.update_or_create(
+        user=user,
+        defaults={
+            "secret_encrypted": enc_secret,
+            "key_id": key_id,
+            "is_confirmed": False,
+            "enrolled_at": None,
+            "last_verified_at": None,
+            "last_used_timestep": 0,
+        },
+    )
+    issuer = getattr(settings, "MFA_ISSUER_NAME", "SIJARA Puskesmas Cilandak")
+    totp = pyotp.TOTP(plain_secret)
+    provisioning_uri = totp.provisioning_uri(name=user.email, issuer_name=issuer)
+
+    record_audit(
+        actor=user,
+        action="mfa.enrollment_started",
+        object_type="MFADevice",
+        object_id=device.id,
+        summary=f"Memulai pendaftaran MFA TOTP untuk {user.full_name}",
+    )
+    return {
+        "device": device,
+        "secret_display": plain_secret,
+        "provisioning_uri": provisioning_uri,
+    }
+
+
+def _generate_recovery_codes_for_user(user: User) -> list[str]:
+    """Replace existing recovery codes with 8 fresh single-use hashed codes; returns plaintext once."""
+    MFARecoveryCode.objects.filter(user=user).delete()
+    plain_codes = []
+    objs = []
+    for _ in range(RECOVERY_CODE_COUNT):
+        code = f"{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}"
+        plain_codes.append(code)
+        objs.append(MFARecoveryCode(user=user, code_hash=make_password(code)))
+    MFARecoveryCode.objects.bulk_create(objs)
+    return plain_codes
+
+
+@transaction.atomic
+def confirm_mfa_enrollment(*, user: User, otp_code: str, ip_addr: str = "127.0.0.1") -> list[str]:
+    """Verify initial TOTP code, mark device confirmed, prevent replay, and issue single-use recovery codes."""
+    if not is_privileged_user(user):
+        raise PermissionDenied("Hanya ADMIN dan PJ Keswa yang dapat mengonfirmasi MFA.")
+    if is_mfa_throttled(user, ip_addr):
+        raise ValidationError("Terlalu banyak percobaan MFA gagal. Coba lagi beberapa menit lagi.")
+
+    device = MFADevice.objects.filter(user=user).first()
+    if not device:
+        raise ValidationError("Perangkat MFA belum diinisialisasi.")
+
+    cleaned = (otp_code or "").strip().replace(" ", "")
+    plain_secret = _decrypt_totp_secret(device.secret_encrypted)
+    totp = pyotp.TOTP(plain_secret)
+    now_ts = int(time.time())
+    timestep = now_ts // totp.interval
+
+    if not totp.verify(cleaned, valid_window=1):
+        attempts = record_rate_limit_hit("mfa_verify", f"{user.id}:{ip_addr}", window_seconds=MFA_LOCKOUT_SECONDS)
+        record_audit(
+            actor=user,
+            action="mfa.verification_failed",
+            object_type="MFADevice",
+            object_id=device.id,
+            summary="Konfirmasi pendaftaran MFA gagal",
+            metadata={"attempts": attempts, "stage": "enrollment"},
+        )
+        raise ValidationError("Kode OTP tidak valid.")
+
+    reset_rate_limit("mfa_verify", f"{user.id}:{ip_addr}")
+    device.is_confirmed = True
+    device.enrolled_at = timezone.now()
+    device.last_verified_at = timezone.now()
+    device.last_used_timestep = timestep
+    device.save(update_fields=["is_confirmed", "enrolled_at", "last_verified_at", "last_used_timestep", "updated_at"])
+
+    recovery_codes = _generate_recovery_codes_for_user(user)
+    record_audit(
+        actor=user,
+        action="mfa.enrolled",
+        object_type="MFADevice",
+        object_id=device.id,
+        summary=f"MFA TOTP berhasil diaktifkan untuk {user.full_name}",
+        metadata={"key_id": device.key_id, "recovery_codes_issued": len(recovery_codes)},
+    )
+    return recovery_codes
+
+
+@transaction.atomic
+def verify_mfa_token(*, user: User, token: str, ip_addr: str = "127.0.0.1") -> str:
+    """
+    Verify either a live RFC 6238 TOTP code (with strict replay protection) or a single-use recovery code.
+    Returns 'totp' or 'recovery_code'. Never logs OTP or recovery code values.
+    """
+    if is_mfa_throttled(user, ip_addr):
+        raise ValidationError("Terlalu banyak percobaan MFA gagal. Coba lagi beberapa menit lagi.")
+
+    device = MFADevice.objects.filter(user=user, is_confirmed=True).first()
+    if not device:
+        raise ValidationError("Perangkat MFA aktif tidak ditemukan.")
+
+    cleaned = (token or "").strip().replace(" ", "").upper()
+    if not cleaned:
+        raise ValidationError("Kode verifikasi wajib diisi.")
+
+    # 1. Try 6-digit TOTP with replay prevention
+    if cleaned.isdigit() and len(cleaned) == 6:
+        plain_secret = _decrypt_totp_secret(device.secret_encrypted)
+        totp = pyotp.TOTP(plain_secret)
+        now_ts = int(time.time())
+        current_step = now_ts // totp.interval
+
+        matched_step = None
+        for offset in (-1, 0, 1):
+            candidate_step = current_step + offset
+            if totp.at(candidate_step * totp.interval) == cleaned:
+                matched_step = candidate_step
+                break
+
+        if matched_step is not None:
+            if matched_step <= device.last_used_timestep:
+                attempts = record_rate_limit_hit("mfa_verify", f"{user.id}:{ip_addr}", window_seconds=MFA_LOCKOUT_SECONDS)
+                record_audit(
+                    actor=user,
+                    action="mfa.verification_failed",
+                    object_type="MFADevice",
+                    object_id=device.id,
+                    summary="Percobaan replay kode TOTP ditolak",
+                    metadata={"attempts": attempts, "reason": "replay"},
+                )
+                raise ValidationError("Kode OTP sudah pernah digunakan. Tunggu kode 30 detik berikutnya.")
+
+            reset_rate_limit("mfa_verify", f"{user.id}:{ip_addr}")
+            device.last_used_timestep = matched_step
+            device.last_verified_at = timezone.now()
+            device.save(update_fields=["last_used_timestep", "last_verified_at", "updated_at"])
+            record_audit(
+                actor=user,
+                action="mfa.verified",
+                object_type="MFADevice",
+                object_id=device.id,
+                summary=f"Verifikasi MFA TOTP berhasil untuk {user.full_name}",
+                metadata={"method": "totp"},
+            )
+            return "totp"
+
+    # 2. Try single-use recovery code
+    unused_codes = list(MFARecoveryCode.objects.filter(user=user, used_at__isnull=True))
+    for rc in unused_codes:
+        if check_password(cleaned, rc.code_hash):
+            reset_rate_limit("mfa_verify", f"{user.id}:{ip_addr}")
+            rc.used_at = timezone.now()
+            rc.save(update_fields=["used_at"])
+            device.last_verified_at = timezone.now()
+            device.save(update_fields=["last_verified_at", "updated_at"])
+            remaining = MFARecoveryCode.objects.filter(user=user, used_at__isnull=True).count()
+            record_audit(
+                actor=user,
+                action="mfa.recovery_code_used",
+                object_type="MFADevice",
+                object_id=device.id,
+                summary=f"Kode pemulihan MFA sekali pakai digunakan oleh {user.full_name}",
+                metadata={"remaining_recovery_codes": remaining},
+            )
+            return "recovery_code"
+
+    attempts = record_rate_limit_hit("mfa_verify", f"{user.id}:{ip_addr}", window_seconds=MFA_LOCKOUT_SECONDS)
+    record_audit(
+        actor=user,
+        action="mfa.verification_failed",
+        object_type="MFADevice",
+        object_id=device.id,
+        summary="Verifikasi MFA gagal (kode tidak valid)",
+        metadata={"attempts": attempts},
+    )
+    raise ValidationError("Kode OTP atau kode pemulihan tidak valid.")
+
+
+@transaction.atomic
+def admin_reset_user_mfa(*, admin_user: User, target_user: User, justification: str) -> None:
+    """Controlled administrative MFA recovery: requires ADMIN role, non-self target, and written justification."""
+    if not admin_user.is_admin_role:
+        raise PermissionDenied("Hanya Administrator yang dapat mereset MFA pengguna.")
+    if admin_user.id == target_user.id:
+        raise PermissionDenied("Administrator tidak dapat mereset MFA akunnya sendiri melalui prosedur ini.")
+    if not (justification or "").strip() or len(justification.strip()) < 10:
+        raise ValidationError("Justifikasi tertulis minimal 10 karakter wajib diisi untuk reset MFA.")
+
+    MFADevice.objects.filter(user=target_user).delete()
+    MFARecoveryCode.objects.filter(user=target_user).delete()
+
+    record_audit(
+        actor=admin_user,
+        action="mfa.admin_reset",
+        object_type="User",
+        object_id=target_user.id,
+        summary=f"Reset administratif MFA untuk {target_user.full_name}",
+        metadata={"justification": justification.strip()},
+    )

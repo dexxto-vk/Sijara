@@ -2,6 +2,7 @@
 from django import forms
 from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
+
 from apps.accounts.models import User
 from apps.schools.models import School
 

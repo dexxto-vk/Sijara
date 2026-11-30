@@ -4,6 +4,7 @@ import hashlib
 import io
 import uuid
 from pathlib import Path
+
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
@@ -12,6 +13,7 @@ from PIL import Image, UnidentifiedImageError
 from pypdf import PdfReader
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
+
 from apps.accounts.models import User
 from apps.audit.services import record_audit
 from apps.cases.models import FollowUpCase, ReferralRecord

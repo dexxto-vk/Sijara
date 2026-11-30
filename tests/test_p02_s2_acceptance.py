@@ -1,12 +1,14 @@
 """P02 Stage S2 Acceptance Test Suite: multi-sheet import, fuzzy mapping, repeat screening, transfer, search, and security."""
 import datetime
 import io
+
 import openpyxl
 import pytest
 from django.core.exceptions import ValidationError
 from django.urls import reverse
+
 from apps.accounts.models import User
-from apps.imports.models import ImportBatch, ImportMappingTemplate, ImportRow
+from apps.imports.models import ImportBatch, ImportMappingTemplate
 from apps.imports.services import (
     cancel_import_batch,
     commit_import_batch,
@@ -68,7 +70,7 @@ def test_p02_multisheet_screening_import_repeat_screening_and_rollback():
         email="nakes2@sijara.local", full_name="Nakes 2", password="Pass2026!",
         role=User.Role.NAKES, approval_status=User.ApprovalStatus.APPROVED,
     )
-    smp = School.objects.create(name="SMP A (Fiktif)", level=School.Level.SMP)
+    School.objects.create(name="SMP A (Fiktif)", level=School.Level.SMP)
     period = ReportingPeriod.objects.create(
         code="2026-11", period_type=ReportingPeriod.PeriodType.MONTH, year=2026, month=11,
         label="November 2026", start_date=datetime.date(2026, 11, 1), end_date=datetime.date(2026, 11, 30),

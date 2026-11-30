@@ -1,7 +1,9 @@
 """Centralized Case Management, Status Workflow, Assignment History, and Referral Tracking models."""
 import uuid
+
 from django.db import models
 from django.utils import timezone
+
 from apps.accounts.models import User
 from apps.core.models import IdSequence
 from apps.participants.models import Participant, ReportingPeriod, ScreeningRecord

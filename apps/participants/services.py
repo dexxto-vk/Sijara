@@ -1,8 +1,10 @@
 """Services for participant identity, 4-tier duplicate matching, profile change tracking, school transfers, screening encounters, and PostgreSQL pg_trgm search."""
 import datetime
+
 from django.db import connection, transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
+
 from apps.audit.services import record_audit
 from apps.participants.models import (
     Enrollment,

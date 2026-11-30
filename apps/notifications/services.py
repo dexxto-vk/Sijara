@@ -1,6 +1,8 @@
 """Services for creating and managing non-clinical in-app notifications."""
 import datetime
+
 from django.utils import timezone
+
 from apps.accounts.models import User
 from apps.notifications.models import Notification
 

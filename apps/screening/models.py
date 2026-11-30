@@ -1,8 +1,10 @@
 """Database models for configurable instruments, versioned immutable algorithms, screening results, risk indicators, and scoring executions."""
 import uuid
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+
 from apps.participants.models import ScreeningRecord
 
 

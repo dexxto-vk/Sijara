@@ -1,5 +1,6 @@
 """URL configuration for Follow-up Documentation & Private Documents."""
 from django.urls import path
+
 from apps.documentation import views
 
 app_name = "documentation"

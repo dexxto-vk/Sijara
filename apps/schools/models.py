@@ -1,6 +1,7 @@
 """Master School, SchoolAlias, and SchoolMembership models."""
 import re
 import uuid
+
 from django.conf import settings
 from django.db import models
 from django.utils import timezone

@@ -1,5 +1,6 @@
 """URL configuration for Analytics, Dashboards, Report Builder, and Private Report Downloads."""
 from django.urls import path
+
 from apps.analytics import views
 
 app_name = "analytics"

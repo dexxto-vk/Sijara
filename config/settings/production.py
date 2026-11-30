@@ -1,9 +1,33 @@
-"""Production settings (require real environment variables)."""
+"""Production settings (strict security, mandatory privileged MFA, separate cryptographic keys, shared DB cache)."""
 import os
+
+from django.core.exceptions import ImproperlyConfigured
+
 from .base import *  # noqa: F401, F403
 
+SIJARA_ENVIRONMENT = "PRODUCTION"
 DEBUG = False
+REQUIRE_PRIVILEGED_MFA = True
+
 SECRET_KEY = os.environ["SECRET_KEY"]
+NIK_ENCRYPTION_KEY = os.environ["NIK_ENCRYPTION_KEY"]
+NIK_HASH_PEPPER = os.environ["NIK_HASH_PEPPER"]
+ARCHIVE_ENCRYPTION_KEY = os.environ["ARCHIVE_ENCRYPTION_KEY"]
+MFA_ENCRYPTION_KEY = os.environ["MFA_ENCRYPTION_KEY"]
+
+if len({NIK_ENCRYPTION_KEY, ARCHIVE_ENCRYPTION_KEY, MFA_ENCRYPTION_KEY}) < 3:
+    raise ImproperlyConfigured(
+        "NIK_ENCRYPTION_KEY, ARCHIVE_ENCRYPTION_KEY, dan MFA_ENCRYPTION_KEY harus berbeda satu sama lain."
+    )
+
+# Shared multi-worker cache backed by PostgreSQL (avoids LocMemCache drift across Gunicorn workers)
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+        "LOCATION": "sijara_cache_table",
+    }
+}
+
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 SECURE_SSL_REDIRECT = True
@@ -11,6 +35,3 @@ SECURE_HSTS_SECONDS = 31536000
 SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 SECURE_HSTS_PRELOAD = True
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-
-NIK_ENCRYPTION_KEY = os.environ["NIK_ENCRYPTION_KEY"]
-NIK_HASH_PEPPER = os.environ["NIK_HASH_PEPPER"]

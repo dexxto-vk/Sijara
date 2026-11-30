@@ -1,13 +1,15 @@
-import html
 """Comprehensive automated test suite for SIJARA P05 — Stage S5: Analytics, Dashboard & Reporting Engine (v0.6.0)."""
 import datetime
+import html
 import io
 import time
+
 import pytest
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.urls import reverse
 from openpyxl import load_workbook
 from pypdf import PdfReader
+
 from apps.accounts.models import User
 from apps.analytics.aggregations import (
     NO_DENOMINATOR_MSG,
@@ -118,7 +120,7 @@ def test_p05_coverage_three_denominator_modes_over_100_and_missing():
     admin = _make_user("admin.cov@sijara.local", User.Role.ADMIN)
     s1 = School.objects.create(name="SMPN 86 Jakarta", level=School.Level.SMP, kelurahan="Cilandak Barat")
     s2 = School.objects.create(name="SMPN 68 Jakarta", level=School.Level.SMP, kelurahan="Cipete Selatan")
-    s3 = School.objects.create(name="SMAN 34 Jakarta", level=School.Level.SMA, kelurahan="Pondok Labu")
+    School.objects.create(name="SMAN 34 Jakarta", level=School.Level.SMA, kelurahan="Pondok Labu")
     p1 = _make_period("OKT-2026", "Oktober 2026", 10)
     p2 = _make_period("NOV-2026", "November 2026", 11)
     _activate_sim_mmys(admin)

@@ -3,6 +3,7 @@ import base64
 import hashlib
 import hmac
 import secrets
+
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.conf import settings

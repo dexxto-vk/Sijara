@@ -3,6 +3,7 @@ import csv
 import hashlib
 import io
 from pathlib import Path
+
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
@@ -10,6 +11,7 @@ from django.utils import timezone
 from openpyxl import Workbook
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.pdfgen import canvas
+
 from apps.accounts.models import User
 from apps.analytics.models import DenominatorSource, ReportRun
 from apps.analytics.permissions import can_download_report_run, validate_fields_for_role

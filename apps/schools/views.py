@@ -2,8 +2,9 @@
 from django.contrib import messages
 from django.db import transaction
 from django.shortcuts import redirect, render
-from apps.accounts.permissions import require_roles
+
 from apps.accounts.models import User
+from apps.accounts.permissions import require_roles
 from apps.lifecycle.services import record_audit
 from apps.schools.forms import SchoolAliasForm, SchoolForm
 from apps.schools.selectors import visible_schools

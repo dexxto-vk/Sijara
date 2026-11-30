@@ -1,8 +1,10 @@
 """Models for column mapping templates, import batches, staged rows, and automatic DB effect tracking for safe rollback."""
 import uuid
+
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
+
 from apps.core.models import IdSequence
 from apps.participants.models import Participant, ReportingPeriod, ScreeningRecord
 

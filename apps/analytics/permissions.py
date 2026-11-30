@@ -1,5 +1,6 @@
 """RBAC and sensitive-field authorization guards for Analytics & Reporting."""
 from django.core.exceptions import PermissionDenied
+
 from apps.accounts.models import User
 
 SENSITIVE_FIELD_KEYS = {

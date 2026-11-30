@@ -1,5 +1,6 @@
 """Forms for managing schools and aliases (Puskesmas staff only)."""
 from django import forms
+
 from apps.schools.models import School, SchoolAlias
 
 

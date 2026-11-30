@@ -1,5 +1,6 @@
 """Views for Puskesmas Master Analytics Dashboard, Coverage, Risk & Case Analytics, Data Quality, Custom Report Builder, Export Center, and Private Downloads."""
 import json
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -7,6 +8,7 @@ from django.core.paginator import Paginator
 from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+
 from apps.accounts.models import User
 from apps.accounts.permissions import require_roles
 from apps.analytics.aggregations import (

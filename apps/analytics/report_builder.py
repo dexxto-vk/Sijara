@@ -1,6 +1,7 @@
 """Instrument-agnostic Custom Report Builder supporting 9 datasets, dynamic instrument questions, combined filters, and saved templates."""
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+
 from apps.accounts.models import User
 from apps.analytics.models import DatasetType, DenominatorSource, ReportTemplate
 from apps.analytics.permissions import (
@@ -16,7 +17,7 @@ from apps.imports.services import sanitize_csv_cell
 from apps.participants.models import Participant, ReportingPeriod, ScreeningRecord, TargetSet
 from apps.participants.normalizers import parse_flexible_date
 from apps.schools.models import School
-from apps.screening.models import AlgorithmVersion, Instrument, RiskIndicator, ScreeningResult
+from apps.screening.models import AlgorithmVersion, RiskIndicator, ScreeningResult
 
 DATASET_FIELDS: dict[str, dict[str, str]] = {
     DatasetType.SCHOOLS: {

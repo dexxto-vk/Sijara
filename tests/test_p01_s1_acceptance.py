@@ -5,6 +5,7 @@ from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
 from django.test import override_settings
 from django.urls import reverse
+
 from apps.accounts.models import User
 from apps.accounts.services import approve_user, deactivate_user, register_public_user
 from apps.participants.models import Participant

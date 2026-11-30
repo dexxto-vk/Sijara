@@ -1,8 +1,10 @@
 """Models for flexible participants, grade 1-12 enrollments, reporting periods, targets, screening records, and change logs."""
 import uuid
+
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
+
 from apps.core.models import IdSequence
 from apps.participants.normalizers import normalize_name
 from apps.participants.security import decrypt_nik, encrypt_nik, hash_nik

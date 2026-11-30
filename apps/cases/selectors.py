@@ -1,9 +1,11 @@
 """Selectors for Case Search, Dashboard Aggregations, Unified Case Timeline, and Sanitized Teacher Views."""
 import datetime
+
 from django.core.exceptions import PermissionDenied
 from django.db.models import Count, Q, QuerySet
 from django.db.models.functions import TruncMonth
-from apps.cases.models import FollowUpCase, ReferralRecord
+
+from apps.cases.models import FollowUpCase
 from apps.documentation.models import CaseDocument, FollowUpRecord, Visibility
 from apps.participants.normalizers import normalize_name
 from apps.schools.selectors import authorized_school_ids

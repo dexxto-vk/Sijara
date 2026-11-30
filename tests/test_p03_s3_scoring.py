@@ -1,10 +1,12 @@
-import re
 """Comprehensive automated test suite for SIJARA P03 — Stage S3: Clinical Scoring Engine (MMYS 10-18)."""
 import datetime
+import re
 from pathlib import Path
+
 import pytest
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.urls import reverse
+
 from apps.accounts.models import User
 from apps.imports.models import ImportBatch
 from apps.imports.services import commit_import_batch, stage_import_batch

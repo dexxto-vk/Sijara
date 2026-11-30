@@ -1,5 +1,6 @@
 """URL patterns for participants, school transfers, targets, and screening search."""
 from django.urls import path
+
 from apps.participants import views
 
 app_name = "participants"

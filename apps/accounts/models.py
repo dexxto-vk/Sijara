@@ -1,5 +1,6 @@
 """Custom UUID User model with phone, institution, assigned_school, role, and approval/active status."""
 import uuid
+
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.db import models
 from django.utils import timezone
@@ -110,3 +111,41 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     def __str__(self) -> str:
         return f"{self.full_name} ({self.get_role_display()})"
+
+
+class MFADevice(models.Model):
+    """Encrypted RFC 6238 TOTP device for privileged accounts (ADMIN & PJ_KESWA)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="mfa_device")
+    secret_encrypted = models.TextField()
+    key_id = models.CharField(max_length=32, default="mk1")
+    is_confirmed = models.BooleanField(default=False, db_index=True)
+    enrolled_at = models.DateTimeField(null=True, blank=True)
+    last_verified_at = models.DateTimeField(null=True, blank=True)
+    last_used_timestep = models.BigIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Perangkat MFA"
+        verbose_name_plural = "Perangkat MFA"
+
+    def __str__(self) -> str:
+        status = "Aktif" if self.is_confirmed else "Belum Dikonfirmasi"
+        return f"MFA {self.user.email} ({status})"
+
+
+class MFARecoveryCode(models.Model):
+    """Single-use one-way hashed recovery codes for privileged MFA accounts."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="mfa_recovery_codes")
+    code_hash = models.CharField(max_length=255)
+    used_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "used_at"])]
+        verbose_name = "Kode Pemulihan MFA"
+        verbose_name_plural = "Kode Pemulihan MFA"

@@ -1,17 +1,19 @@
 """Database-level ORM aggregations for Screening Coverage, Instrument-Agnostic Screening, Risk Q7-Q11, Case Management, Data Quality, and Teacher Small-Group Suppression."""
 import datetime
 from collections import defaultdict
+
 from django.core.exceptions import PermissionDenied
 from django.db.models import Count, Q, Sum
 from django.db.models.functions import TruncMonth
+
 from apps.analytics.models import DenominatorSource
 from apps.cases.models import CaseStatusTransition, FollowUpCase, ReferralRecord
 from apps.documentation.models import FollowUpRecord
 from apps.imports.models import ImportRow
-from apps.participants.models import Enrollment, Participant, ReportingPeriod, ScreeningRecord, TargetMember, TargetSet
+from apps.participants.models import Participant, ReportingPeriod, ScreeningRecord, TargetMember, TargetSet
 from apps.schools.models import School
 from apps.schools.selectors import authorized_school_ids
-from apps.screening.models import AlgorithmVersion, Instrument, RiskIndicator, ScreeningResult
+from apps.screening.models import AlgorithmVersion, RiskIndicator, ScreeningResult
 from apps.screening.services import normalize_binary_answer
 
 SUPPRESSED_LABEL = "<5 (disamarkan demi privasi)"

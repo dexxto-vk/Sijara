@@ -1,6 +1,7 @@
 """Query selectors enforcing school-level isolation."""
 from django.db.models import Q, QuerySet
 from django.utils import timezone
+
 from apps.schools.models import School, SchoolMembership
 
 

@@ -1,12 +1,25 @@
 """Views for SIJARA auth, Admin Approval Center, and role-scoped dashboards with S3 scoring + S4 case management stats."""
+import json
+
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+
 from apps.accounts.forms import LoginForm, PublicRegistrationForm
-from apps.accounts.models import User
+from apps.accounts.mfa import (
+    admin_reset_user_mfa,
+    begin_mfa_enrollment,
+    confirm_mfa_enrollment,
+    is_mfa_throttled,
+    is_privileged_user,
+    verify_mfa_token,
+)
+from apps.accounts.models import MFADevice, User
 from apps.accounts.permissions import require_roles
 from apps.accounts.services import (
     approve_user,
@@ -17,10 +30,10 @@ from apps.accounts.services import (
     register_public_user,
     reject_user,
 )
-from apps.audit.services import AuditLog, record_audit
-import json
 from apps.analytics.selectors import get_teacher_school_analytics
+from apps.audit.services import AuditLog, record_audit
 from apps.cases.selectors import get_case_dashboard_stats, visible_teacher_coordination_summary
+from apps.core.security import validate_safe_redirect_url
 from apps.participants.models import Enrollment, Participant, TargetSet
 from apps.schools.models import School
 from apps.schools.selectors import authorized_school_ids, visible_schools
@@ -49,6 +62,7 @@ def login_view(request):
             user = form.get_user()
             clear_failed_login(ip, user.email)
             login(request, user)
+            request.session.pop("mfa_verified_user_id", None)
             record_audit(
                 actor=user,
                 action="auth.login",
@@ -56,7 +70,12 @@ def login_view(request):
                 object_id=user.id,
                 summary=f"Login berhasil ({user.get_role_display()})",
             )
-            return redirect("accounts:post_login_redirect")
+            if getattr(settings, "REQUIRE_PRIVILEGED_MFA", False) and is_privileged_user(user):
+                has_mfa = MFADevice.objects.filter(user=user, is_confirmed=True).exists()
+                return redirect("accounts:mfa_verify" if has_mfa else "accounts:mfa_enroll")
+            next_url = request.POST.get("next") or request.GET.get("next")
+            safe_next = validate_safe_redirect_url(request, next_url, reverse("accounts:post_login_redirect"))
+            return redirect(safe_next)
         if form.is_pending_user:
             return redirect("accounts:pending_approval")
         record_failed_login(ip, email_post)
@@ -348,3 +367,76 @@ def guru_dokumentasi(request):
             "view_mode": "dokumentasi",
         },
     )
+
+
+# =====================================================================
+# PRIVILEGED MFA VIEWS (ADMIN & PJ_KESWA)
+# =====================================================================
+@login_required
+def mfa_enroll_view(request):
+    if not is_privileged_user(request.user):
+        raise PermissionDenied("Pendaftaran MFA hanya berlaku untuk akun ADMIN dan PJ Keswa.")
+
+    ip = _client_ip(request)
+    if request.method == "POST":
+        if is_mfa_throttled(request.user, ip):
+            messages.error(request, "Terlalu banyak percobaan MFA gagal. Coba lagi beberapa menit lagi.")
+            return render(request, "accounts/mfa_enroll.html", {}, status=429)
+        otp_code = request.POST.get("otp_code", "")
+        try:
+            recovery_codes = confirm_mfa_enrollment(user=request.user, otp_code=otp_code, ip_addr=ip)
+            request.session["mfa_verified_user_id"] = str(request.user.id)
+            messages.success(request, "MFA TOTP berhasil diaktifkan.")
+            return render(request, "accounts/mfa_enroll.html", {"recovery_codes": recovery_codes})
+        except ValidationError as exc:
+            msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+            messages.error(request, msg)
+
+    data = begin_mfa_enrollment(user=request.user)
+    return render(
+        request,
+        "accounts/mfa_enroll.html",
+        {
+            "secret_display": data["secret_display"],
+            "provisioning_uri": data["provisioning_uri"],
+        },
+    )
+
+
+@login_required
+def mfa_verify_view(request):
+    if not is_privileged_user(request.user):
+        return redirect("accounts:post_login_redirect")
+    if not MFADevice.objects.filter(user=request.user, is_confirmed=True).exists():
+        return redirect("accounts:mfa_enroll")
+
+    ip = _client_ip(request)
+    if request.method == "POST":
+        if is_mfa_throttled(request.user, ip):
+            messages.error(request, "Terlalu banyak percobaan MFA gagal. Coba lagi beberapa menit lagi.")
+            return render(request, "accounts/mfa_verify.html", {}, status=429)
+        token = request.POST.get("token", "")
+        try:
+            verify_mfa_token(user=request.user, token=token, ip_addr=ip)
+            request.session["mfa_verified_user_id"] = str(request.user.id)
+            return redirect("accounts:post_login_redirect")
+        except ValidationError as exc:
+            msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+            messages.error(request, msg)
+
+    return render(request, "accounts/mfa_verify.html")
+
+
+@require_roles(User.Role.ADMIN)
+def mfa_admin_reset_view(request, user_id):
+    if request.method != "POST":
+        raise PermissionDenied("Hanya metode POST yang diizinkan.")
+    target_user = get_object_or_404(User, id=user_id)
+    justification = request.POST.get("justification", "")
+    try:
+        admin_reset_user_mfa(admin_user=request.user, target_user=target_user, justification=justification)
+        messages.success(request, f"MFA untuk {target_user.full_name} berhasil direset.")
+    except (PermissionDenied, ValidationError) as exc:
+        msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+        messages.error(request, msg)
+    return redirect("accounts:admin_approvals")

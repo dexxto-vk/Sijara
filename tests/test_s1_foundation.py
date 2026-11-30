@@ -2,6 +2,7 @@
 import pytest
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.urls import reverse
+
 from apps.accounts.models import User
 from apps.accounts.services import approve_user, register_public_user, reject_user
 from apps.lifecycle.models import AuditEvent

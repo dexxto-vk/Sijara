@@ -1,10 +1,12 @@
 """Comprehensive automated test suite for SIJARA P06 — Stage S6: Data Retention, Encrypted Archive & Governance (v0.7.0)."""
 import datetime
 from pathlib import Path
+
 import pytest
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.urls import reverse
 from django.utils import timezone
+
 from apps.accounts.models import User
 from apps.analytics.export_services import generate_report_run
 from apps.analytics.models import DatasetType, ReportRun
@@ -12,7 +14,7 @@ from apps.cases.models import FollowUpCase
 from apps.cases.selectors import get_case_dashboard_stats
 from apps.cases.services import create_case_from_screening, create_referral
 from apps.documentation.models import FollowUpRecord
-from apps.documentation.services import create_follow_up_record, upload_case_document
+from apps.documentation.services import create_follow_up_record
 from apps.participants.models import Participant, ReportingPeriod, ScreeningRecord
 from apps.participants.services import create_participant_with_enrollment, record_screening_encounter
 from apps.retention.archive_services import (
@@ -24,7 +26,6 @@ from apps.retention.archive_services import (
 from apps.retention.crypto import decrypt_archive_bytes, encrypt_archive_bytes, rotate_archive_envelope
 from apps.retention.export_services import create_retention_export, verify_retention_export
 from apps.retention.models import (
-    ArchiveRecord,
     DeletionManifest,
     LegalHold,
     LifecycleEvent,
@@ -33,7 +34,6 @@ from apps.retention.models import (
 )
 from apps.retention.policies import (
     classify_record_date,
-    evaluate_retention_eligibility,
     get_active_retention_policy,
     place_legal_hold,
     update_retention_policy,

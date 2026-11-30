@@ -3,9 +3,12 @@ from django.contrib import admin
 from django.urls import include, path
 from django.views.generic import RedirectView
 
+from apps.core.views import healthz_view
+
 handler403 = "apps.accounts.views.access_denied_view"
 
 urlpatterns = [
+    path("healthz/", healthz_view, name="healthz"),
     path("django-admin/", admin.site.urls),
     path("", RedirectView.as_view(pattern_name="accounts:post_login_redirect", permanent=False)),
     path("", include("apps.accounts.urls")),

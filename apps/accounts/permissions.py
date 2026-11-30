@@ -1,5 +1,6 @@
 """Backend RBAC decorators enforced before any query or view logic executes."""
 from functools import wraps
+
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.http import HttpResponseNotAllowed
