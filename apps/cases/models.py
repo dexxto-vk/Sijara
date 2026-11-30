@@ -78,6 +78,8 @@ class FollowUpCase(models.Model):
     closure_reason = models.TextField(blank=True, default="")
     initial_notes = models.TextField(blank=True, default="")
 
+    is_archived = models.BooleanField(default=False, db_index=True)
+    archived_at = models.DateTimeField(null=True, blank=True)
     episode_number = models.PositiveSmallIntegerField(default=1)
     additional_episode_reason = models.CharField(max_length=255, blank=True, default="")
 

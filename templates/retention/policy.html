@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Kebijakan Retensi &amp; Legal Hold | SIJARA{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+  <div>
+    <h1 class="h3 fw-bold mb-0">Konfigurasi Kebijakan Retensi &amp; Legal Hold (Khusus Admin)</h1>
+    <p class="small text-muted mb-0">Penghapusan produksi terkunci secara default hingga persetujuan formal kebijakan retensi</p>
+  </div>
+  <a href="{% url 'retention:dashboard' %}" class="btn btn-outline-secondary btn-sm">Dashboard Retensi</a>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-lg-6">
+    <div class="sijara-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-3">Kebijakan Retensi Aktif</h2>
+      <form method="post" class="vstack gap-2">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="update_policy">
+        <label class="form-label small fw-semibold mb-0">Jendela Tahun Kalender Operasional (Default 2)</label>
+        <input type="number" name="operational_years_retained" value="{{ policy.operational_years_retained }}" min="2" max="10" class="form-control form-control-sm">
+        <label class="form-label small fw-semibold mb-0">Masa Simpan File Laporan Sensitif (Hari, Default 7)</label>
+        <input type="number" name="sensitive_report_retention_days" value="{{ policy.sensitive_report_retention_days }}" min="1" max="30" class="form-control form-control-sm">
+        <label class="form-label small fw-semibold mb-0">Masa Simpan File Laporan Non-Sensitif (Hari, Default 90)</label>
+        <input type="number" name="nonsensitive_report_retention_days" value="{{ policy.nonsensitive_report_retention_days }}" min="7" max="365" class="form-control form-control-sm">
+        <label class="form-label small fw-semibold mb-0">Masa Simpan Backup (Hari)</label>
+        <input type="number" name="backup_retention_days" value="{{ policy.backup_retention_days }}" min="7" max="365" class="form-control form-control-sm">
+        <div class="form-check mt-2">
+          <input type="checkbox" name="production_purge_approved" value="yes" id="chkProdPurge" class="form-check-input" {% if policy.production_purge_approved %}checked{% endif %}>
+          <label for="chkProdPurge" class="form-check-label small fw-semibold text-danger">Setujui Penghapusan Produksi (memerlukan catatan persetujuan formal)</label>
+        </div>
+        <input type="text" name="approval_note" value="{{ policy.production_purge_approval_note }}" class="form-control form-control-sm" placeholder="Nomor dokumen / catatan persetujuan formal...">
+        <button type="submit" class="btn btn-sijara btn-sm mt-2">Simpan Kebijakan Retensi</button>
+      </form>
+    </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="sijara-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-3">Tetapkan Legal / Administrative Hold</h2>
+      <form method="post" class="vstack gap-2 mb-3">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="place_hold">
+        <select name="target_type" class="form-select form-select-sm">{% for code, lbl in target_types %}<option value="{{ code }}">{{ lbl }}</option>{% endfor %}</select>
+        <input type="text" name="target_id" class="form-control form-control-sm" placeholder="UUID Peserta / Kasus / Skrining / Sekolah" required>
+        <input type="text" name="reason" class="form-control form-control-sm" placeholder="Alasan penahanan (audit / hukum / investigasi)..." required>
+        <button type="submit" class="btn btn-outline-danger btn-sm">Aktifkan Hold</button>
+      </form>
+      <h3 class="small fw-bold mb-2">Daftar Hold Aktif</h3>
+      <ul class="list-group list-group-flush small">
+        {% for h in holds %}
+        <li class="list-group-item px-0 py-1"><strong>{{ h.hold_code }}</strong> ({{ h.get_target_type_display }}) — {{ h.reason }}</li>
+        {% empty %}
+        <li class="list-group-item px-0 py-1 text-muted">Tidak ada hold aktif.</li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+</div>
+{% endblock %}

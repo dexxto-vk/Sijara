@@ -1,10 +1,33 @@
-# Daftar Isu & Keterbatasan Diketahui (Known Issues) — SIJARA v0.6.0
+# Known Issues & Batasan Lingkungan — SIJARA v0.7.0
 
-1. **Verifikasi PostgreSQL 16 Nyata Belum Dijalankan di Sandbox:**
-   - Suite uji `pytest` (60/60 lulus) dan benchmark performa dijalankan pada SQLite in-memory. Pengujian pada PostgreSQL 16 nyata (Docker Compose) tetap perlu dilakukan di mesin lokal/staging.
-2. **Mode Simulasi Aktif Hingga Sign-Off Klinis PJ Keswa:**
-   - Seluruh halaman analitik dan laporan `CSV`/`XLSX`/`PDF` menampilkan label `"DATA SIMULASI — BUKAN DATA OPERASIONAL."` selama algoritma MMYS berstatus `ACTIVE_SIMULATION`. Aktivasi produksi tetap diblokir hingga tinjauan Buku Saku Skrining 2026 dan sign-off klinis PJ Keswa.
-3. **Kebijakan Retensi, Pengarsipan & Penghapusan Tahunan (P06):**
-   - Sesuai batasan P05, kebijakan retensi data tahunan, arsip dingin, dan penghapusan terjadwal belum diimplementasikan di tahap ini dan dijadwalkan pada **Tahap S6 (P06)**.
-4. **Template Export BNBA 13 Sheet Spesifik:**
-   - Report Builder S5 sudah menyediakan fondasi lintas instrumen dan export `CSV`/`XLSX`/`PDF` terkontrol; pemetaan workbook BNBA 13 sheet resmi dapat ditambahkan pada modul `apps/reports` bila diminta pada tahap lanjutan.
+Dokumen ini mencatat seluruh keterbatasan yang diketahui secara transparan hingga penyelesaian **Stage S6 (`v0.7.0`)**.
+
+---
+
+## 1. Keterbatasan Lingkungan Sandbox Pengujian
+
+1. **Verifikasi PostgreSQL 16 Langsung Belum Dijalankan di Sandbox:**
+   - Layanan daemon PostgreSQL 16 tidak tersedia di lingkungan kontainer sandbox saat pengembangan S6.
+   - Seluruh 65 suite uji otomatis (`pytest`) dan benchmark rollover tahunan S6 dijalankan menggunakan SQLite in-memory (`config.settings.test`, Python 3.11.2, Django 5.2.19).
+   - **Tindak Lanjut Wajib:** Sebelum produksi, jalankan migrasi (`python .\manage.py migrate`) dan `python -m pytest -vv` langsung pada instance PostgreSQL 16 target (tercatat di `docs/PRODUCTION_READINESS_CHECKLIST.md`).
+2. **Pengambilan Screenshot Menggunakan WeasyPrint + pdftoppm:**
+   - Chromium headless mengalami *timeout* pada kontainer sandbox ini, sehingga tangkapan layar verifikasi UI S6 (`docs/screenshots_s6/*.png`) dirender dari respons HTML autentik Django test client melalui WeasyPrint + `pdftoppm`.
+
+---
+
+## 2. Kunci Pengaman yang Sengaja Dipertahankan Aktif
+
+1. **Algoritma MMYS 10–18 Masih dalam Mode Simulasi (`ACTIVE_SIMULATION`):**
+   - Aktivasi produksi (`ACTIVE_PRODUCTION`) tetap diblokir hingga PJ Keswa memberikan *sign-off* klinis terdokumentasi dan Administrator melakukan aktivasi produksi.
+2. **Permanent Purge Produksi Terkunci (`RetentionPolicy.production_purge_approved = False`):**
+   - Sesuai keputusan arsitektur P06, penghapusan permanen data produksi sengaja dinonaktifkan secara default sampai ada persetujuan formal pimpinan/tata kelola Puskesmas.
+3. **Pengumpulan Sampah File `ReportRun` Berbasis Layanan / Perintah Terjadwal:**
+   - Fungsi `purge_expired_report_files()` telah tersedia dan teruji otomatis (7 hari sensitif, 90 hari non-sensitif dari `created_at`), namun eksekusi periodik otomatis di server produksi (mis. melalui cron/systemd timer/Celery Beat) perlu dihubungkan pada tahap deployment produksi (S7/deployment).
+
+---
+
+## 3. Catatan Perbaikan dari Tahap Sebelumnya yang Telah Terselesaikan
+
+- **Flaky CSRF pada `test_p03_s3_scoring.py`:** Sudah diperbaiki dengan mengabaikan nilai token acak `csrfmiddlewaretoken` saat memeriksa kata terlarang di HTML.
+- **Proteksi `ScoringExecution.screening` (`on_delete=PROTECT`) saat Purge:** Sudah ditangani di `apps/retention/purge_services.py` dengan menghapus dependen `ScoringExecution`, `RiskIndicator`, dan `ScreeningResult` secara atomik di dalam transaksi purge sebelum menghapus `ScreeningRecord`.
+- **Fingerprint Kandidat Purge tanpa `updated_at` pada `ScreeningRecord`:** Sudah ditangani dengan menyusun *fingerprint* SHA-256 berbasis `created_at`, `screening_date`, `verification_status`, dan `consent_status`.

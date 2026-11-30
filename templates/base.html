@@ -107,6 +107,11 @@
             <li class="nav-item"><a class="nav-link {% if active_nav == 'analytics_reports' %}active{% endif %}" href="{% url 'analytics:report_center' %}">Pusat Laporan</a></li>
 
             <li class="nav-item mt-2 px-2 text-uppercase small fw-bold text-muted">Tata Kelola</li>
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'retention_dashboard' %}active{% endif %}" href="{% url 'retention:dashboard' %}">Retensi Data</a></li>
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'retention_archives' %}active{% endif %}" href="{% url 'retention:archives' %}">Manajer Arsip</a></li>
+            {% if request.user.is_admin_role %}
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'retention_policy' %}active{% endif %}" href="{% url 'retention:policy' %}">Kebijakan Retensi</a></li>
+            {% endif %}
             <li class="nav-item"><a class="nav-link {% if active_nav == 'audit' %}active{% endif %}" href="{% url 'accounts:audit_log' %}">Log Audit</a></li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'profile' %}active{% endif %}" href="{% url 'accounts:profile' %}">Profil Pengguna</a></li>
             {% if request.user.is_admin_role or request.user.role == 'PJ_KESWA' %}

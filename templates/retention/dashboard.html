@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}Dashboard Retensi Data | SIJARA{% endblock %}
+{% block content %}
+{% if simulation_report_label %}
+<div class="alert alert-warning border-warning fw-bold small py-2 mb-3">{{ simulation_report_label }}</div>
+{% endif %}
+
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+  <div>
+    <h1 class="h3 fw-bold mb-0">Dashboard Retensi &amp; Tata Kelola Data</h1>
+    <p class="small text-muted mb-0">Jendela Operasional Aktif: <strong>{{ stats.reference_year }} &amp; {{ stats.previous_operational_year }}</strong> · Batas Retensi: <strong>&le; {{ stats.cutoff_year }}</strong> · Purge Produksi: <strong>{% if stats.policy.production_purge_approved %}DISETUJUI{% else %}TERKUNCI (Default Aman){% endif %}</strong></p>
+  </div>
+  <div class="d-flex gap-2 flex-wrap">
+    <a href="{% url 'retention:archives' %}" class="btn btn-outline-secondary btn-sm">Manajer Arsip ({{ stats.archived_cases_total }})</a>
+    {% if request.user.is_admin_role %}
+      <a href="{% url 'retention:policy' %}" class="btn btn-sijara btn-sm">Kebijakan &amp; Legal Hold</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-lg-3 col-sm-6"><div class="sijara-card p-3 h-100"><div class="small text-muted fw-semibold">Skrining Operasional Dipertahankan</div><div class="fs-2 fw-bold" style="color: var(--sijara-teal);">{{ stats.retained_screenings }}</div><div class="small text-muted">Tahun {{ stats.previous_operational_year }}–{{ stats.reference_year }}</div></div></div>
+  <div class="col-lg-3 col-sm-6"><div class="sijara-card p-3 h-100"><div class="small text-muted fw-semibold">Skrining Kedaluwarsa Siap Proses</div><div class="fs-2 fw-bold text-warning">{{ stats.expired_eligible_screenings }}</div><div class="small text-muted">Ditahan Legal Hold/Kasus: {{ stats.held_screenings }} · Review: {{ stats.review_required_screenings }}</div></div></div>
+  <div class="col-lg-3 col-sm-6"><div class="sijara-card p-3 h-100"><div class="small text-muted fw-semibold">Kasus Unresolved &amp; Arsip</div><div class="fs-2 fw-bold text-danger">{{ stats.cases_requiring_archive }}</div><div class="small text-muted">Menunggu arsip · Total diarsipkan: {{ stats.archived_cases_total }}</div></div></div>
+  <div class="col-lg-3 col-sm-6"><div class="sijara-card p-3 h-100"><div class="small text-muted fw-semibold">File ReportRun Kedaluwarsa</div><div class="fs-2 fw-bold text-secondary">{{ stats.expired_sensitive_reports }} / {{ stats.expired_nonsensitive_reports }}</div><div class="small text-muted">Sensitif (&gt;{{ stats.policy.sensitive_report_retention_days }}h) / Non-sensitif (&gt;{{ stats.policy.nonsensitive_report_retention_days }}h)</div></div></div>
+</div>
+
+{% if request.user.is_admin_role %}
+<div class="sijara-card p-3 mb-4">
+  <h2 class="h6 fw-bold mb-3">Inisiasi Batch Retensi &amp; Pembersihan File ReportRun (Khusus Admin)</h2>
+  <div class="d-flex flex-wrap gap-3 align-items-end">
+    <form method="post" class="d-flex gap-2 align-items-end flex-wrap">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="create_batch">
+      <div><label class="form-label small fw-semibold mb-1">Tahun Referensi</label><input type="number" name="reference_year" value="{{ stats.reference_year }}" class="form-control form-control-sm" style="width:110px;"></div>
+      <div class="form-check mb-1"><input type="checkbox" name="is_dry_run" value="yes" id="chkDry" class="form-check-input" checked><label for="chkDry" class="form-check-label small">Mode Dry-Run</label></div>
+      <button type="submit" class="btn btn-sijara btn-sm">Buat Batch Retensi</button>
+    </form>
+    <form method="post" class="m-0">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="purge_expired_reports">
+      <button type="submit" class="btn btn-outline-secondary btn-sm">Bersihkan File ReportRun Kedaluwarsa</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<div class="sijara-card p-3 mb-4">
+  <h2 class="h6 fw-bold mb-3">Daftar Batch Retensi</h2>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Kode Batch</th><th>Batas Tahun</th><th>Status Lifecycle</th><th>Ringkasan &amp; Preview</th><th>Aksi Terkontrol (Admin)</th></tr></thead>
+      <tbody>
+        {% for b in batches %}
+        <tr>
+          <td class="small fw-bold">{{ b.batch_code }}{% if b.is_dry_run %} <span class="badge text-bg-info">Dry-Run</span>{% endif %}</td>
+          <td class="small">&le; {{ b.cutoff_year }} (Ref: {{ b.reference_year }})</td>
+          <td class="small"><span class="badge text-bg-light border">{{ b.get_lifecycle_state_display }}</span></td>
+          <td class="small">
+            Kandidat: {{ b.summary_counts.expired_eligible_screenings|default:0 }} · Unresolved: {{ b.summary_counts.unresolved_cases_to_archive|default:0 }}
+            {% if b.preview_fingerprint %}<div class="text-muted">Fingerprint: {{ b.preview_fingerprint|slice:":12" }}…</div>{% endif %}
+          </td>
+          <td class="small">
+            {% if request.user.is_admin_role and b.lifecycle_state != 'PURGED' %}
+            <div class="d-flex flex-wrap gap-1">
+              <form method="post" class="m-0">{% csrf_token %}<input type="hidden" name="batch_id" value="{{ b.id }}"><button name="action" value="archive_unresolved" class="btn btn-outline-secondary btn-sm">Arsipkan Unresolved</button></form>
+              <form method="post" class="m-0">{% csrf_token %}<input type="hidden" name="batch_id" value="{{ b.id }}"><button name="action" value="run_export" class="btn btn-outline-secondary btn-sm">Export &amp; Verifikasi</button></form>
+              <form method="post" class="m-0">{% csrf_token %}<input type="hidden" name="batch_id" value="{{ b.id }}"><button name="action" value="purge_preview" class="btn btn-outline-secondary btn-sm">Purge Preview</button></form>
+              <form method="post" class="d-flex gap-1 m-0">{% csrf_token %}<input type="hidden" name="batch_id" value="{{ b.id }}"><input type="text" name="justification" class="form-control form-control-sm" style="width:150px;" placeholder="Justifikasi wajib..."><button name="action" value="execute_purge" class="btn btn-danger btn-sm">Eksekusi Purge</button></form>
+            </div>
+            {% else %}<span class="text-muted">-</span>{% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5" class="text-center text-muted small py-3">Belum ada batch retensi.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="sijara-card p-3">
+  <h2 class="h6 fw-bold mb-2">Log Event Lifecycle (Append-Only)</h2>
+  <div class="table-responsive">
+    <table class="table table-sm small mb-0">
+      <thead><tr><th>Waktu</th><th>Event</th><th>Ringkasan</th><th>Pelaksana</th></tr></thead>
+      <tbody>
+        {% for ev in events %}
+        <tr>
+          <td class="text-nowrap">{{ ev.created_at|date:"d/m/Y H:i" }}</td>
+          <td><span class="badge text-bg-light border">{{ ev.event_type }}</span></td>
+          <td>{{ ev.summary }}</td>
+          <td>{% if ev.actor %}{{ ev.actor.full_name }}{% else %}Sistem{% endif %}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="text-center text-muted py-3">Belum ada event lifecycle.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

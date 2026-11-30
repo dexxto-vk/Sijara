@@ -36,6 +36,7 @@ INSTALLED_APPS = [
     "apps.documentation",
     "apps.notifications",
     "apps.analytics",
+    "apps.retention",
 ]
 
 MIDDLEWARE = [
@@ -135,3 +136,7 @@ NIK_ENCRYPTION_KEY = os.environ.get("NIK_ENCRYPTION_KEY", SECRET_KEY)
 NIK_ENCRYPTION_KEY_ID = os.environ.get("NIK_ENCRYPTION_KEY_ID", "k1")
 NIK_ENCRYPTION_KEY_PREVIOUS = os.environ.get("NIK_ENCRYPTION_KEY_PREVIOUS", "")
 NIK_HASH_PEPPER = os.environ.get("NIK_HASH_PEPPER", SECRET_KEY)
+
+ARCHIVE_ENCRYPTION_KEY = os.environ.get("ARCHIVE_ENCRYPTION_KEY", f"{SECRET_KEY}:archive-dev-separate")
+ARCHIVE_ENCRYPTION_KEY_ID = os.environ.get("ARCHIVE_ENCRYPTION_KEY_ID", "ak1")
+ARCHIVE_ENCRYPTION_KEY_PREVIOUS = os.environ.get("ARCHIVE_ENCRYPTION_KEY_PREVIOUS", "")

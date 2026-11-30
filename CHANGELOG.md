@@ -4,29 +4,29 @@ Seluruh perubahan bermakna pada repositori SIJARA dicatat secara kronologis pada
 
 ---
 
-## [0.6.0] — Tahap S5 (Analytics, Dashboard & Reporting Engine — P05) — 2026-11-30
+## [0.7.0] — Tahap S6 (Data Retention, Archive & Governance Engine — P06) — 2026-11-30
 
 ### Added
-- **Modul `apps/analytics` (Analitik Terpadu, Report Builder Lintas Instrumen & Export Privat):**
-  - Model `ReportTemplate` (simpan/duplikat/hapus template beraudit) dan **`ReportRun` immutable** (`RPT-00001` via `IdSequence`) lengkap dengan metadata reproduksibilitas (nama, dataset, filter, kolom, periode, sumber denominator, versi algoritma, jumlah baris, format, SHA-256 checksum, status, pembuat, dan jumlah unduhan).
-  - **Engine Cakupan Skrining (`aggregations.py`):** Mendukung 3 opsi denominator eksplisit (`Prioritas Individual fallback Agregat per sekolah`, `Hanya Sasaran Individual`, `Hanya Sasaran Agregat`) tanpa pernah menjumlahkan sasaran individual + agregat; menampilkan *"Data sasaran belum tersedia."* bila kosong dan angka aktual + *"Perlu rekonsiliasi data sasaran."* (tidak pernah dipotong ke 100%) bila numerator melebihi denominator; serta perbandingan antar periode pelaporan.
-  - **Proteksi Kelompok Kecil (`n < 5`) + Complementary Suppression di Backend:** Diterapkan pada `apply_teacher_cell_suppression` untuk seluruh analitik Portal Guru (0 tampil `0`, `1–4` tampil `"<5 (disamarkan demi privasi)"` dengan `chart_value=null`, dan jika tepat satu sel disamarkan, sel non-nol terkecil lainnya ikut disamarkan sebagai proteksi komplementer terhadap pengurangan/persentase).
-  - **Analitik Skrining Lintas Instrumen:** Memisahkan denominator valid lengkap dari `INCOMPLETE`/`INVALID`, mendeteksi ketidakkompatibelan antar versi algoritma (*comparability warning*), dan mengambil definisi pertanyaan secara dinamis dari `Instrument`/`AlgorithmVersion` (kompatibel untuk MMYS, PHQ-4, SRQ-20, EPDS).
-  - **Analitik Risiko `Q7–Q11` & Kasus/Rujukan & Kualitas Data:** Memisahkan jumlah peserta unik vs catatan skrining pada `Q7–Q11` (diblokir untuk `GURU`), integrasi metrik kasus/tindak lanjut/rujukan, serta Dashboard Kualitas Data dengan penanda eksplisit bahwa NIK bersifat opsional (bukan error).
-  - **Export Center (`CSV`, `XLSX`, `PDF`) & Unduh Privat (`/analitik/laporan/<id>/unduh/`):** Menyimpan arsip snapshot di `PRIVATE_STORAGE_ROOT/reports/`, mencantumkan label wajib `"DATA SIMULASI — BUKAN DATA OPERASIONAL."` selama mode simulasi, menerapkan RBAC P04 + justifikasi sensitif wajib + proteksi injeksi formula.
-  - **Chart.js Lokal Terpin (`static/vendor/chartjs/chart.umd.min.js`, v4.4.7):** Grafik 2D responsif tanpa CDN eksternal, didampingi tabel data paralel pada setiap kartu visual.
-  - **Optimasi Performa & Suite Uji S5:** Optimasi N+1 query pada Report Builder menurunkan export 600 baris dari 624 query (518 ms) menjadi **15–16 SQL query (66–125 ms)**; total **60/60 `pytest` lulus**; 4 *screenshot* halaman S5 (`docs/screenshots_s5/`).
+- **Modul `apps/retention` (Retensi 2 Tahun Kalender, Arsip Terenkripsi AES-256-GCM & Tata Kelola):**
+  - **Enkripsi Arsip Terpisah (`apps/retention/crypto.py`):** AES-256-GCM menggunakan variabel lingkungan khusus **`ARCHIVE_ENCRYPTION_KEY`** (terpisah dari `NIK_ENCRYPTION_KEY`), amplop berversi (`SIJARA_ARC_V1`), dukungan rotasi kunci (`ARCHIVE_ENCRYPTION_KEY_ID`, `ARCHIVE_ENCRYPTION_KEY_PREVIOUS`), serta verifikasi integritas ganda (SHA-256 terenkripsi + tag autentikasi AES-GCM + SHA-256 paket *plaintext*).
+  - **Model Tata Kelola (`apps/retention/models.py`):** `RetentionPolicy` (`production_purge_approved=False` default), `LegalHold` (`HOLD-00001`), `RetentionBatch` (`RET-00001`), `RetentionExport` (`EXP-00001`), `ArchiveRecord` (`ARC-00001` dengan `non_sensitive_manifest` tanpa NIK/narasi klinis), `LifecycleEvent` (append-only immutable), dan `DeletionManifest` (`DEL-00001`).
+  - **Engine Eligibilitas Berbasis Dependensi (`policies.py`):** Jendela 2 tahun kalender (tahun berjalan + 1 tahun sebelumnya), tanggal kosong/tidak valid masuk `REVIEW_REQUIRED` (tidak pernah kedaluwarsa diam-diam), serta melindungi peserta multi-tahun agar tidak ikut terhapus bila masih memiliki skrining aktif.
+  - **Pengarsipan Otomatis Kasus Belum Selesai (`archive_services.py`):** Kasus *unresolved* kedaluwarsa diarsipkan utuh ke `PRIVATE_STORAGE_ROOT/archives/` dalam status *read-only* (`FollowUpCase.is_archived=True`, tidak menutup kasus, tidak muncul di hitungan kasus aktif biasa). Restorasi dibatasi khusus **`ADMIN` & `PJ_KESWA`** dengan alasan wajib, menjaga `Case ID` & `Screening ID` asli, dan mencegah duplikasi; `NAKES` bersifat *read-only* dan `GURU` diblokir (`HTTP 403`).
+  - **Purge 2-Lapis & Dry-Run (`purge_services.py`):** Membutuhkan `Purge Preview` + *fingerprint* SHA-256 kandidat, otorisasi eksplisit **`ADMIN`** + justifikasi tertulis, export `EXPORT_COMPLETED` terverifikasi SHA-256, nol kasus *unresolved* belum diarsipkan, dan nol *LegalHold*; catatan yang berubah setelah preview otomatis dikecualikan; `production_purge_approved=False` mengunci purge produksi secara default.
+  - **Retensi Berkas `ReportRun` P05 & Rekonsiliasi Backup:** Berkas fisik laporan sensitif dihapus otomatis setelah **7 hari** dan non-sensitif setelah **90 hari** (dihitung dari `created_at`, tidak direset oleh unduhan) sambil menjaga metadata `ReportRun` immutable & mencatat `LifecycleEvent` + `DeletionManifest` untuk rekonsiliasi restorasi backup (`reconcile_backup_restoration`).
+  - **UI Bahasa Indonesia:** `/retensi/dashboard/`, `/retensi/arsip/`, `/retensi/arsip/<id>/unduh/`, dan `/retensi/kebijakan/` + 3 *screenshot* PNG (`docs/screenshots_s6/`).
+  - **Suite Uji & Dokumentasi Tata Kelola:** `tests/test_p06_s6_retention.py` (total **65/65 `pytest` lulus**), benchmark rollover sintetis, dokumentasi Backup/Restore, Kebijakan Tata Kelola Data, dan Checklist Kesiapan Produksi.
 
 ### Database
-- Migrasi baru: `analytics.0001_initial`.
+- Migrasi baru: `retention.0001_initial`, `cases.0002_followupcase_archived_at_followupcase_is_archived`.
 
 ---
 
+## [0.6.0] — Tahap S5 (Analytics, Dashboard & Reporting Engine — P05) — 2026-11-30
+- Modul `apps/analytics`, 3 opsi denominator cakupan, supresi `n < 5` + complementary suppression di backend Portal Guru, Report Builder lintas instrumen, `ReportRun` immutable (`RPT-00001`), dan Chart.js 4.4.7 lokal (**60/60 `pytest` lulus**).
+
 ## [0.5.0] — Tahap S4 (Case Tracking & Documentation Management — P04) — 2026-11-30
-- Modul `apps/cases`, `apps/documentation`, dan `apps/notifications`, 11 halaman UI, lampiran privat Pillow+`pypdf`, salinan sekolah tersanitasi terpisah, dan export kasus terkontrol (**55/55 `pytest` lulus**).
+- Modul `apps/cases`, `apps/documentation`, `apps/notifications`, 11 halaman UI, lampiran privat Pillow+`pypdf`, salinan sekolah tersanitasi terpisah, dan export kasus terkontrol (**55/55 `pytest` lulus**).
 
 ## [0.4.0] — Tahap S3 (Clinical Scoring Engine MMYS 10–18 Tahun — P03) — 2026-11-30
-- Modul `apps/screening`, 8+8 pola MMYS, indikator risiko independen `Q7–Q11`, lifecycle algoritma 5 tahap + immutability, banner simulasi, dan isolasi ketat Portal Guru (**51/51 `pytest` lulus**).
-
-## [0.3.1] — Tahap S2.1 (Audit Keamanan, Verifikasi & Hardening P02.1) — 2026-11-30
-- Enkripsi NIK AES-256-GCM berversi + rotasi kunci, `ImportBatchEffect` rollback atomik, `IdSequence`, import `SCHOOLS`/`INDIVIDUAL_TARGETS`, `consent_status` eksplisit, dan `pg_trgm` (**29/29 `pytest` lulus**).
+- Modul `apps/screening`, 8+8 pola MMYS, indikator risiko `Q7–Q11`, lifecycle algoritma 5 tahap + immutability (**51/51 `pytest` lulus**).

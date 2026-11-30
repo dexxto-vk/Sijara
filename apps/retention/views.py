@@ -1,0 +1,192 @@
+"""Views for Retention Dashboard, Archive Manager & Search, Private Archive Download, and Admin Policy/LegalHold Console."""
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.paginator import Paginator
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from apps.accounts.models import User
+from apps.accounts.permissions import require_roles
+from apps.analytics.selectors import SIMULATION_REPORT_LABEL, is_analytics_simulation_mode
+from apps.retention.archive_services import (
+    archive_unresolved_case,
+    restore_archived_case,
+    rotate_archive_record_key,
+    verify_and_read_archive,
+)
+from apps.retention.export_services import create_retention_export
+from apps.retention.models import ArchiveRecord, LegalHold, LifecycleEvent, RetentionBatch, RetentionExport
+from apps.retention.policies import (
+    evaluate_retention_eligibility,
+    get_active_retention_policy,
+    place_legal_hold,
+    update_retention_policy,
+)
+from apps.retention.purge_services import (
+    create_retention_batch,
+    execute_authorized_purge,
+    generate_purge_preview,
+    purge_expired_report_run_files,
+)
+from apps.retention.selectors import get_retention_dashboard_stats, search_archives
+from apps.schools.models import School
+
+STAFF_ROLES = (User.Role.ADMIN, User.Role.PJ_KESWA, User.Role.NAKES)
+
+
+@require_roles(*STAFF_ROLES)
+def retention_dashboard_view(request):
+    if request.method == "POST":
+        action = request.POST.get("action")
+        try:
+            if action == "create_batch":
+                ref_year = int(request.POST.get("reference_year") or 0) or None
+                is_dry = request.POST.get("is_dry_run") == "yes"
+                b = create_retention_batch(admin_user=request.user, reference_year=ref_year, is_dry_run=is_dry)
+                messages.success(request, f"Batch retensi {b.batch_code} dibuat (tahun <= {b.cutoff_year}).")
+            elif action == "archive_unresolved":
+                b = get_object_or_404(RetentionBatch, id=request.POST.get("batch_id"))
+                elig = evaluate_retention_eligibility(reference_year=b.reference_year)
+                cnt = 0
+                for c in elig["unresolved_cases_to_archive"]:
+                    archive_unresolved_case(actor=request.user, case=c, batch=b)
+                    cnt += 1
+                messages.success(request, f"{cnt} kasus belum selesai (unresolved) berhasil diarsipkan terenkripsi.")
+            elif action == "run_export":
+                b = get_object_or_404(RetentionBatch, id=request.POST.get("batch_id"))
+                fmt = request.POST.get("export_format") or RetentionExport.Format.PACKAGE
+                exp = create_retention_export(actor=request.user, batch=b, export_format=fmt)
+                messages.success(request, f"Export {exp.export_code} selesai & terverifikasi SHA-256.")
+            elif action == "purge_preview":
+                b = get_object_or_404(RetentionBatch, id=request.POST.get("batch_id"))
+                res = generate_purge_preview(admin_user=request.user, batch=b)
+                messages.info(request, f"Purge Preview dibuat ({len(res['snapshot']['screening_ids'])} kandidat, fp={res['fingerprint'][:12]}).")
+            elif action == "execute_purge":
+                b = get_object_or_404(RetentionBatch, id=request.POST.get("batch_id"))
+                dry = request.POST.get("dry_run") == "yes"
+                just = request.POST.get("justification", "")
+                res = execute_authorized_purge(admin_user=request.user, batch=b, justification=just, dry_run=dry)
+                if dry:
+                    messages.info(request, f"Dry-run selesai: {res['would_delete_screenings']} kandidat siap hapus (tidak ada data diubah).")
+                else:
+                    messages.warning(request, f"Purge selesai: {res['deleted_screenings']} skrining dihapus permanen (manifest {res['deletion_manifest_code']}).")
+            elif action == "purge_expired_reports":
+                res = purge_expired_report_run_files(actor=request.user)
+                messages.info(request, f"{res['purged_report_files']} berkas ReportRun kedaluwarsa dihapus aman (metadata tetap utuh).")
+        except (ValidationError, PermissionDenied, ValueError) as exc:
+            msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+            messages.error(request, msg)
+        return redirect("retention:dashboard")
+
+    stats = get_retention_dashboard_stats(user=request.user)
+    batches = RetentionBatch.objects.select_related("created_by", "purge_authorized_by").all()[:20]
+    events = LifecycleEvent.objects.select_related("actor", "batch").all()[:25]
+    return render(
+        request,
+        "retention/dashboard.html",
+        {
+            "stats": stats,
+            "batches": batches,
+            "events": events,
+            "simulation_report_label": SIMULATION_REPORT_LABEL if is_analytics_simulation_mode() else "",
+            "active_nav": "retention_dashboard",
+        },
+    )
+
+
+@require_roles(*STAFF_ROLES)
+def archive_manager_view(request):
+    can_restore = request.user.role in {User.Role.ADMIN, User.Role.PJ_KESWA}
+    if request.method == "POST":
+        action = request.POST.get("action")
+        arc = get_object_or_404(ArchiveRecord, id=request.POST.get("archive_id"))
+        try:
+            if action == "restore":
+                reason = request.POST.get("restoration_reason", "")
+                case = restore_archived_case(actor=request.user, archive_record=arc, reason=reason)
+                messages.success(request, f"Arsip {arc.archive_code} direstorasi ke kasus asli {case.case_code}.")
+            elif action == "rotate_key":
+                rotate_archive_record_key(admin_user=request.user, archive_record=arc)
+                messages.success(request, f"Kunci enkripsi arsip {arc.archive_code} berhasil dirotasi.")
+        except (ValidationError, PermissionDenied) as exc:
+            msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+            messages.error(request, msg)
+        return redirect("retention:archives")
+
+    qs = search_archives(
+        user=request.user,
+        query=request.GET.get("q", ""),
+        school_id=request.GET.get("school", ""),
+        calendar_year=request.GET.get("year", ""),
+        restored=request.GET.get("restored", ""),
+    )
+    page_obj = Paginator(qs, 25).get_page(request.GET.get("page"))
+    return render(
+        request,
+        "retention/archives.html",
+        {
+            "page_obj": page_obj,
+            "schools": School.objects.filter(active=True),
+            "can_restore": can_restore,
+            "q": request.GET.get("q", ""),
+            "selected_school": request.GET.get("school", ""),
+            "selected_year": request.GET.get("year", ""),
+            "simulation_report_label": SIMULATION_REPORT_LABEL if is_analytics_simulation_mode() else "",
+            "active_nav": "retention_archives",
+        },
+    )
+
+
+@login_required
+def download_archive_view(request, archive_id):
+    """Authorized private archive download endpoint (decrypts AES-256-GCM after SHA-256 verification; blocks GURU with 403)."""
+    arc = get_object_or_404(ArchiveRecord, id=archive_id)
+    zip_bytes, _ = verify_and_read_archive(user=request.user, archive_record=arc)
+    resp = HttpResponse(zip_bytes, content_type="application/zip")
+    resp["Content-Disposition"] = f'attachment; filename="{arc.archive_code}.zip"'
+    resp["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
+@require_roles(User.Role.ADMIN)
+def retention_policy_view(request):
+    policy = get_active_retention_policy()
+    if request.method == "POST":
+        action = request.POST.get("action")
+        try:
+            if action == "update_policy":
+                update_retention_policy(
+                    admin_user=request.user,
+                    operational_years_retained=int(request.POST.get("operational_years_retained", policy.operational_years_retained)),
+                    sensitive_report_retention_days=int(request.POST.get("sensitive_report_retention_days", policy.sensitive_report_retention_days)),
+                    nonsensitive_report_retention_days=int(request.POST.get("nonsensitive_report_retention_days", policy.nonsensitive_report_retention_days)),
+                    backup_retention_days=int(request.POST.get("backup_retention_days", policy.backup_retention_days)),
+                    production_purge_approved=(request.POST.get("production_purge_approved") == "yes"),
+                    approval_note=request.POST.get("approval_note", ""),
+                )
+                messages.success(request, "Kebijakan retensi data diperbarui.")
+            elif action == "place_hold":
+                h = place_legal_hold(
+                    admin_user=request.user,
+                    target_type=request.POST.get("target_type", LegalHold.TargetType.SCREENING),
+                    target_id=request.POST.get("target_id", ""),
+                    reason=request.POST.get("reason", ""),
+                )
+                messages.success(request, f"Legal/Administrative Hold {h.hold_code} diaktifkan.")
+        except (ValidationError, PermissionDenied, ValueError) as exc:
+            msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+            messages.error(request, msg)
+        return redirect("retention:policy")
+
+    holds = LegalHold.objects.select_related("placed_by").all()[:30]
+    return render(
+        request,
+        "retention/policy.html",
+        {
+            "policy": policy,
+            "holds": holds,
+            "target_types": LegalHold.TargetType.choices,
+            "simulation_report_label": SIMULATION_REPORT_LABEL if is_analytics_simulation_mode() else "",
+            "active_nav": "retention_policy",
+        },
+    )

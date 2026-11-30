@@ -109,7 +109,7 @@ def get_case_dashboard_stats(
     if not user or not user.is_puskesmas_staff:
         raise PermissionDenied("Hanya staf Puskesmas yang dapat mengakses metrik manajemen kasus.")
 
-    qs = FollowUpCase.objects.all()
+    qs = FollowUpCase.objects.filter(is_archived=False)
     if school_id:
         qs = qs.filter(school_id=school_id)
     if period_id:
