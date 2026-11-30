@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block title %}Manajemen Algoritma | SIJARA{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+  <div>
+    <h1 class="h3 fw-bold mb-0">Manajemen Algoritma Skrining</h1>
+    <p class="small text-muted mb-0">Versi terpublikasi bersifat immutable · Aktivasi produksi memerlukan validasi test vector, tinjauan Buku Saku 2026, dan sign-off klinis PJ Keswa</p>
+  </div>
+</div>
+
+<div class="sijara-card p-3 mb-4">
+  <h2 class="h6 fw-bold mb-3">Instrumen Terdaftar</h2>
+  <div class="table-responsive">
+    <table class="table table-sm mb-0">
+      <thead><tr><th>Kode</th><th>Instrumen</th><th>Rentang Usia</th><th>Status</th></tr></thead>
+      <tbody>
+        {% for inst in instruments %}
+        <tr>
+          <td class="fw-semibold small">{{ inst.code }}</td>
+          <td class="small">{{ inst.name }}</td>
+          <td class="small">{{ inst.min_age }}–{{ inst.max_age }} tahun</td>
+          <td><span class="badge {% if inst.is_active %}text-bg-success{% else %}text-bg-secondary{% endif %}">{% if inst.is_active %}Aktif S3{% else %}Tahap Berikutnya{% endif %}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="sijara-card p-3 mb-4">
+  <h2 class="h6 fw-bold mb-3">Riwayat &amp; Siklus Versi Algoritma</h2>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Instrumen &amp; Versi</th><th>Status Lifecycle</th><th>Validasi Test Vector</th><th>Sign-Off Klinis PJ Keswa</th><th>Tindakan</th></tr></thead>
+      <tbody>
+        {% for v in versions %}
+        <tr>
+          <td>
+            <strong>{{ v.instrument.code }} {{ v.version_number }}</strong>
+            <div class="small text-muted">{{ v.reference_document|truncatechars:60 }}</div>
+          </td>
+          <td><span class="badge text-bg-light border">{{ v.get_status_display }}</span></td>
+          <td class="small">
+            {% if v.validation_report.total %}
+              <span class="badge {% if v.validation_passed %}text-bg-success{% else %}text-bg-danger{% endif %}">
+                {{ v.validation_report.passed_count }}/{{ v.validation_report.total }} lulus
+              </span>
+            {% else %}
+              <span class="text-muted">Belum divalidasi</span>
+            {% endif %}
+          </td>
+          <td class="small">
+            {% if v.clinical_sign_off_by %}
+              <strong>{{ v.clinical_sign_off_by.full_name }}</strong>
+              <div class="text-muted">{{ v.clinical_sign_off_at|date:"d/m/Y H:i" }}</div>
+            {% else %}
+              <span class="text-muted">Belum ada</span>
+            {% endif %}
+          </td>
+          <td>
+            <div class="d-flex flex-wrap gap-1">
+              {% if request.user.is_admin_role %}
+                {% if v.status == 'DRAFT' %}
+                  <form method="post">{% csrf_token %}<input type="hidden" name="action" value="validate"><input type="hidden" name="algo_id" value="{{ v.id }}"><button class="btn btn-sijara btn-sm">Validasi 21 Vector</button></form>
+                {% endif %}
+                {% if v.status == 'VALIDATED_SIMULATION' %}
+                  <form method="post">{% csrf_token %}<input type="hidden" name="action" value="activate_simulation"><input type="hidden" name="algo_id" value="{{ v.id }}"><button class="btn btn-outline-primary btn-sm">Aktifkan Simulasi</button></form>
+                {% endif %}
+                {% if v.status == 'ACTIVE_SIMULATION' or v.status == 'VALIDATED_SIMULATION' %}
+                  <form method="post" class="d-flex gap-1 align-items-center">{% csrf_token %}
+                    <input type="hidden" name="action" value="submit_sign_off">
+                    <input type="hidden" name="algo_id" value="{{ v.id }}">
+                    <label class="small"><input type="checkbox" name="handbook_reviewed" value="yes" required> Buku Saku 2026 ditinjau</label>
+                    <button class="btn btn-outline-secondary btn-sm">Ajukan Sign-Off</button>
+                  </form>
+                {% endif %}
+                {% if v.status == 'PENDING_CLINICAL_SIGN_OFF' and v.clinical_sign_off_by %}
+                  <form method="post">{% csrf_token %}<input type="hidden" name="action" value="activate_production"><input type="hidden" name="algo_id" value="{{ v.id }}"><button class="btn btn-success btn-sm">Aktifkan Produksi</button></form>
+                {% endif %}
+                {% if v.status == 'ACTIVE_SIMULATION' or v.status == 'ACTIVE_PRODUCTION' %}
+                  <form method="post">{% csrf_token %}<input type="hidden" name="action" value="recalculate"><input type="hidden" name="algo_id" value="{{ v.id }}"><button class="btn btn-outline-secondary btn-sm">Rekalkulasi</button></form>
+                {% endif %}
+              {% endif %}
+              {% if request.user.role == 'PJ_KESWA' and v.status == 'PENDING_CLINICAL_SIGN_OFF' and not v.clinical_sign_off_by %}
+                <form method="post" class="d-flex gap-1">{% csrf_token %}
+                  <input type="hidden" name="action" value="clinical_sign_off">
+                  <input type="hidden" name="algo_id" value="{{ v.id }}">
+                  <input type="text" name="sign_off_notes" class="form-control form-control-sm" placeholder="Catatan verifikasi klinis..." required>
+                  <button class="btn btn-sijara btn-sm">Sign-Off Klinis</button>
+                </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if request.user.is_admin_role %}
+<div class="sijara-card p-3">
+  <h2 class="h6 fw-bold mb-3">Buat Draft Versi Algoritma Baru (Khusus Admin)</h2>
+  <form method="post" class="row g-3">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="create_draft">
+    <div class="col-md-4">
+      <label class="form-label small fw-semibold mb-1">Instrumen</label>
+      <select name="instrument_id" class="form-select form-select-sm">
+        {% for inst in instruments %}<option value="{{ inst.id }}">{{ inst.code }} - {{ inst.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Nomor Versi</label>
+      <input type="text" name="version_number" class="form-control form-control-sm" placeholder="Contoh: v1.1" required>
+    </div>
+    <div class="col-md-5">
+      <label class="form-label small fw-semibold mb-1">Dokumen Referensi</label>
+      <input type="text" name="reference_document" class="form-control form-control-sm" value="Buku Saku Skrining Kesehatan Jiwa Anak dan Remaja (2026)" required>
+    </div>
+    <div class="col-12">
+      <label class="form-label small fw-semibold mb-1">Deskripsi Perubahan</label>
+      <input type="text" name="change_description" class="form-control form-control-sm" placeholder="Jelaskan alasan pembuatan versi baru" required>
+    </div>
+    <div class="col-12">
+      <button type="submit" class="btn btn-sijara btn-sm">Simpan Draft Versi Baru</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+{% endblock %}

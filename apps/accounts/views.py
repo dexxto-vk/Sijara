@@ -1,4 +1,4 @@
-"""Views for P01 Stage S1: 7 auth pages, login throttling, Admin Approval Center, and role-scoped dashboards."""
+"""Views for SIJARA auth, Admin Approval Center, and role-scoped dashboards with real S3 scoring stats."""
 from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
@@ -21,6 +21,7 @@ from apps.audit.services import AuditLog, record_audit
 from apps.participants.models import Enrollment, Participant, TargetSet
 from apps.schools.models import School
 from apps.schools.selectors import authorized_school_ids, visible_schools
+from apps.screening.selectors import get_dashboard_scoring_stats, visible_teacher_results_sanitized
 
 
 def _client_ip(request) -> str:
@@ -132,6 +133,8 @@ def puskesmas_dashboard(request):
     total_targets = sum(t.effective_target_count for t in TargetSet.objects.all())
     pending_count = User.objects.filter(approval_status=User.ApprovalStatus.PENDING).count()
     recent_audits = AuditLog.objects.select_related("actor")[:10]
+    scoring_stats = get_dashboard_scoring_stats(user=request.user)
+    coverage_pct = round((scoring_stats["unique_participants"] / total_targets) * 100, 1) if total_targets > 0 else 0.0
     return render(
         request,
         "portal_puskesmas/dashboard.html",
@@ -139,6 +142,8 @@ def puskesmas_dashboard(request):
             "schools_count": schools_count,
             "participants_count": participants_count,
             "total_targets": total_targets,
+            "coverage_pct": coverage_pct,
+            "scoring_stats": scoring_stats,
             "pending_count": pending_count,
             "recent_audits": recent_audits,
             "active_nav": "dashboard",
@@ -228,12 +233,14 @@ def _guru_school_metrics(user):
     target_total = sum(
         t.effective_target_count for t in TargetSet.objects.filter(school_id__in=school_ids)
     )
-    return schools, student_count, target_total
+    scoring_stats = get_dashboard_scoring_stats(user=user)
+    coverage_pct = round((scoring_stats["unique_participants"] / target_total) * 100, 1) if target_total > 0 else 0.0
+    return schools, student_count, target_total, scoring_stats, coverage_pct
 
 
 @require_roles(User.Role.GURU, read_only=True)
 def guru_dashboard(request):
-    schools, student_count, target_total = _guru_school_metrics(request.user)
+    schools, student_count, target_total, scoring_stats, coverage_pct = _guru_school_metrics(request.user)
     return render(
         request,
         "portal_guru/module.html",
@@ -241,8 +248,10 @@ def guru_dashboard(request):
             "schools": schools,
             "student_count": student_count,
             "target_total": target_total,
+            "scoring_stats": scoring_stats,
+            "coverage_pct": coverage_pct,
             "module_title": "Dashboard Sekolah",
-            "module_note": "Menampilkan metrik khusus sekolah Anda. Data skrining dan cakupan aktif pada tahap S3–S5.",
+            "module_note": "Menampilkan metrik khusus sekolah Anda secara baca-saja tanpa detail klinis rahasia.",
             "active_nav": "guru_dashboard",
             "is_dashboard": True,
         },
@@ -251,7 +260,9 @@ def guru_dashboard(request):
 
 @require_roles(User.Role.GURU, read_only=True)
 def guru_hasil_skrining(request):
-    schools, student_count, target_total = _guru_school_metrics(request.user)
+    schools, student_count, target_total, scoring_stats, coverage_pct = _guru_school_metrics(request.user)
+    q = (request.GET.get("q") or "").strip()
+    safe_rows = visible_teacher_results_sanitized(request.user, query=q)
     return render(
         request,
         "portal_guru/module.html",
@@ -259,16 +270,23 @@ def guru_hasil_skrining(request):
             "schools": schools,
             "student_count": student_count,
             "target_total": target_total,
+            "scoring_stats": scoring_stats,
+            "coverage_pct": coverage_pct,
+            "safe_rows": safe_rows,
+            "q": q,
             "module_title": "Hasil Skrining",
-            "module_note": "Hasil skrining khusus sekolah Anda tanpa NIK dan alamat lengkap (tersedia pada Tahap S3).",
+            "module_note": "Hasil skrining khusus sekolah Anda tanpa NIK, alamat lengkap, atau detail indikator risiko spesifik.",
             "active_nav": "guru_hasil",
+            "view_mode": "hasil",
         },
     )
 
 
 @require_roles(User.Role.GURU, read_only=True)
 def guru_indikator_risiko(request):
-    schools, student_count, target_total = _guru_school_metrics(request.user)
+    schools, student_count, target_total, scoring_stats, coverage_pct = _guru_school_metrics(request.user)
+    all_rows = visible_teacher_results_sanitized(request.user)
+    attention_rows = [r for r in all_rows if r["needs_attention"]]
     return render(
         request,
         "portal_guru/module.html",
@@ -276,16 +294,20 @@ def guru_indikator_risiko(request):
             "schools": schools,
             "student_count": student_count,
             "target_total": target_total,
+            "scoring_stats": scoring_stats,
+            "coverage_pct": coverage_pct,
+            "attention_rows": attention_rows,
             "module_title": "Indikator Risiko",
-            "module_note": "Ringkasan indikator risiko khusus sekolah Anda tanpa catatan klinis rahasia (tersedia pada Tahap S3–S4).",
+            "module_note": "Status umum siswa yang memerlukan koordinasi dengan Puskesmas tanpa mengungkapkan jenis atau detail risiko klinis.",
             "active_nav": "guru_risiko",
+            "view_mode": "risiko",
         },
     )
 
 
 @require_roles(User.Role.GURU, read_only=True)
 def guru_dokumentasi(request):
-    schools, student_count, target_total = _guru_school_metrics(request.user)
+    schools, student_count, target_total, scoring_stats, coverage_pct = _guru_school_metrics(request.user)
     return render(
         request,
         "portal_guru/module.html",
@@ -293,8 +315,11 @@ def guru_dokumentasi(request):
             "schools": schools,
             "student_count": student_count,
             "target_total": target_total,
+            "scoring_stats": scoring_stats,
+            "coverage_pct": coverage_pct,
             "module_title": "Dokumentasi Tindak Lanjut",
             "module_note": "Hanya menampilkan arahan yang diotorisasi Puskesmas untuk sekolah Anda (tersedia pada Tahap S4).",
             "active_nav": "guru_dokumentasi",
+            "view_mode": "dokumentasi",
         },
     )

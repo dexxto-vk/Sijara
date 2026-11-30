@@ -80,11 +80,15 @@
             <li class="nav-item"><a class="nav-link {% if active_nav == 'participants' %}active{% endif %}" href="{% url 'participants:list' %}">Peserta</a></li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'targets' %}active{% endif %}" href="{% url 'participants:targets' %}">Target Sasaran</a></li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'screenings' %}active{% endif %}" href="{% url 'participants:screenings' %}">Catatan Skrining</a></li>
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'scoring_results' %}active{% endif %}" href="{% url 'screening:results' %}">Hasil Skoring MMYS</a></li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'imports' %}active{% endif %}" href="{% url 'imports:center' %}">Import Data</a></li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'audit' %}active{% endif %}" href="{% url 'accounts:audit_log' %}">Log Audit</a></li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'profile' %}active{% endif %}" href="{% url 'accounts:profile' %}">Profil Pengguna</a></li>
+            {% if request.user.is_admin_role or request.user.role == 'PJ_KESWA' %}
+            <li class="nav-item mt-2 px-2 text-uppercase small fw-bold text-muted">Tata Kelola</li>
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'algorithms' %}active{% endif %}" href="{% url 'screening:algorithms' %}">Manajemen Algoritma</a></li>
+            {% endif %}
             {% if request.user.is_admin_role %}
-            <li class="nav-item mt-2 px-2 text-uppercase small fw-bold text-muted">Khusus Admin</li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'approvals' %}active{% endif %}" href="{% url 'accounts:admin_approvals' %}">Persetujuan Akun</a></li>
             {% endif %}
           </ul>
@@ -93,6 +97,12 @@
       {% endif %}
 
       <main class="{% if request.user.is_authenticated and request.user.is_approved %}col-lg-10 col-md-9{% else %}col-12{% endif %} p-4">
+        {% if simulation_warning %}
+          <div class="alert alert-warning border-warning d-flex align-items-center gap-2 py-2 small mb-3" role="status">
+            <strong>Mode Simulasi:</strong>
+            <span>{{ simulation_warning }}</span>
+          </div>
+        {% endif %}
         {% if messages %}
           {% for message in messages %}
             <div class="alert alert-{% if message.tags == 'error' %}danger{% elif message.tags == 'success' %}success{% elif message.tags == 'warning' %}warning{% else %}info{% endif %} alert-dismissible fade show" role="alert">

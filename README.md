@@ -1,12 +1,12 @@
 # SIJARA — Sistem Informasi Kesehatan Jiwa (Puskesmas Kecamatan Cilandak)
 
-Aplikasi web modular monolith berbasis **Django 5.2 LTS + PostgreSQL + Bootstrap 5 + HTMX** untuk pendataan sasaran, skrining kesehatan jiwa (prioritas MMYS 10–18 tahun, modular untuk PHQ-4, SRQ-20, dan EPDS), manajemen kasus, dan pelaporan BNBA.
+Aplikasi web modular monolith berbasis **Django 5.2 LTS + PostgreSQL + Bootstrap 5 + HTMX** untuk pendataan sasaran, skrining kesehatan jiwa (prioritas **MMYS 10–18 tahun**, modular untuk PHQ-4, SRQ-20, dan EPDS), manajemen kasus, dan pelaporan BNBA.
 
-> **Status Pengembangan:** Tahap **S1 (Foundation & Authentication)** selesai dan terverifikasi secara lokal (disertai fondasi awal S2 pada `participants` dan `imports`). Sistem **belum siap produksi** sebelum tahap S2–S7, uji PostgreSQL nyata, uji keamanan, dan validasi klinis disahkan.
+> **Status Pengembangan:** Versi **0.4.0** — Tahap **S1 (Foundation & Auth)**, **S2 & S2.1 (Database, Data Processing & Security Hardening)**, dan **S3 (Clinical Scoring Engine — MMYS 10–18 tahun)** telah selesai dan terverifikasi secara otomatis (**51/51 `pytest` lulus**). Sistem **belum aktif untuk data pasien nyata** sebelum sign-off klinis PJ Keswa, uji PostgreSQL 16 nyata, dan penyelesaian tahap S4–S7.
 
 ## Stack Teknologi
-- **Backend:** Python 3.11+, Django 5.2 LTS, Argon2 password hashing
-- **Database:** PostgreSQL 16 (utama/Docker), SQLite (pengembangan lokal & uji cepat)
+- **Backend:** Python 3.11+, Django 5.2 LTS, Argon2 password hashing, `cryptography` (AES-256-GCM NIK)
+- **Database:** PostgreSQL 16 (utama/Docker + `pg_trgm`), SQLite (pengembangan lokal & uji cepat)
 - **Frontend:** Django Templates, Bootstrap 5, HTMX, CSS kustom (`static/css/sijara.css`)
 - **Pemrosesan Data & Berkas:** `openpyxl`, Python `csv`, `Pillow`, `ReportLab`
 - **Pengujian:** `pytest`, `pytest-django`
@@ -58,26 +58,10 @@ Untuk membuat akun Administrator awal pada kontainer Docker:
 docker compose -f deploy/docker-compose.yml exec web python manage.py createsuperuser
 ```
 
-## Data Sintetis Opsional (Khusus Pengujian Lokal `DEBUG=True`)
-Aplikasi **tidak** mengisi data fiktif secara otomatis. Apabila ingin menguji tampilan dengan 5 sekolah dan 32 peserta fiktif di lingkungan lokal:
+## Pengujian Otomatis
 
 ```bash
-python manage.py seed_s1_demo
+python -m pytest -vv
 ```
 
-Perintah ini otomatis diblokir apabila `DEBUG=False`. Jangan pernah memasukkan data pasien nyata ke dalam repositori atau lingkungan prototipe.
-
-## Menjalankan Pengujian Otomatis
-
-```bash
-python manage.py check
-pytest -vv
-```
-
-## Pemecahan Masalah Singkat
-- **Error `ExecutionPolicy` di Windows PowerShell saat aktivasi `.venv`:** jalankan `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
-- **Login diblokir HTTP 429 saat pengujian:** tunggu 10 menit atau restart server lokal untuk mereset `LocMemCache`.
-- **Email reset kata sandi tidak masuk inbox:** pada mode lokal (`config.settings.local`), tautan reset dicetak langsung di jendela terminal (`console.EmailBackend`).
-
-## Batasan yang Diketahui
-Lihat rincian lengkap pada `docs/KNOWN_ISSUES.md` dan `docs/DEVELOPMENT_REPORT_S1.md`.
+Suite pengujian mencakup S1 (`test_s1_foundation.py`, `test_p01_s1_acceptance.py`), S2 & S2.1 (`test_s2_data_processing.py`, `test_p02_s2_acceptance.py`, `test_p02_1_hardening.py`), dan S3 (`test_p03_s3_scoring.py` — 8 pola ansietas, 8 pola depresi, indikator risiko Q7–Q11 independen, lifecycle 5 tahap + immutability algoritma, isolasi ketat Portal Guru, dan anti double-counting dashboard).

@@ -1,0 +1,8 @@
+nama_lengkap,nik,nisn,tanggal_lahir,jenis_kelamin,nama_sekolah,kelas,tanggal_skrining,q1,q2,q3,q4,q5,q6,q7,q8,q9,q10,q11
+Siswa Sintetis Normal,3174060101120001,0123456001,01/01/2012,L,SMPN 86 Jakarta,8,15/11/2026,Tidak,Tidak,Tidak,Tidak,Ya,Tidak,Tidak,Tidak,Tidak,Tidak,Tidak
+Siswa Sintetis Ansietas Ringan,3174060202120002,0123456002,02/02/2012,P,SMPN 86 Jakarta,8,15/11/2026,Ya,Tidak,Tidak,Tidak,Tidak,Tidak,Tidak,Tidak,Tidak,Tidak,Tidak
+Siswa Sintetis Ansietas Berat,3174060303120003,0123456003,03/03/2012,L,SMPN 86 Jakarta,9,15/11/2026,Ya,Tidak,Ya,Tidak,Tidak,Tidak,Tidak,Tidak,Tidak,Tidak,Tidak
+Siswa Sintetis Depresi Berat,3174060404120004,0123456004,04/04/2012,P,SMPN 86 Jakarta,9,15/11/2026,Tidak,Tidak,Tidak,Ya,Ya,Ya,Tidak,Tidak,Tidak,Tidak,Tidak
+Siswa Sintetis Risiko Q8 Q10,3174060505120005,0123456005,05/05/2012,P,SMPN 86 Jakarta,8,15/11/2026,Ya,Ya,Ya,Ya,Tidak,Ya,Tidak,Ya,Tidak,Ya,Tidak
+Siswa Sintetis Tidak Lengkap,3174060606120006,0123456006,06/06/2012,L,SMPN 86 Jakarta,7,15/11/2026,Ya,,Tidak,Tidak,Tidak,Tidak,Tidak,Tidak,Tidak,Tidak,Tidak
+Siswa Sintetis Risiko Zat Halusinasi,3174060707120007,0123456007,07/07/2012,L,SMPN 86 Jakarta,9,15/11/2026,Tidak,Ya,Tidak,Tidak,Tidak,Ya,Ya,Tidak,Tidak,Tidak,Ya

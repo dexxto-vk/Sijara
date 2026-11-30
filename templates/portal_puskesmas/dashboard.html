@@ -6,8 +6,9 @@
     <h1 class="h3 fw-bold mb-0">Dashboard</h1>
     <p class="small text-muted mb-0">{{ current_reporting_period }} · Puskesmas Kecamatan Cilandak</p>
   </div>
-  <div class="d-flex gap-2">
-    <a href="{% url 'schools:list' %}" class="btn btn-sijara btn-sm">Kelola Sekolah</a>
+  <div class="d-flex gap-2 flex-wrap">
+    <a href="{% url 'screening:results' %}" class="btn btn-sijara btn-sm">Hasil Skoring MMYS</a>
+    <a href="{% url 'schools:list' %}" class="btn btn-outline-secondary btn-sm">Kelola Sekolah</a>
     {% if request.user.is_admin_role %}
       <a href="{% url 'accounts:admin_approvals' %}" class="btn btn-outline-secondary btn-sm">Persetujuan Akun ({{ pending_count }})</a>
     {% endif %}
@@ -31,19 +32,76 @@
   </div>
   <div class="col-md-3 col-sm-6">
     <div class="sijara-card p-3 h-100">
-      <div class="small text-muted fw-semibold">Diskrining &amp; Cakupan</div>
-      <div class="fs-5 fw-semibold text-muted mt-2">Belum tersedia</div>
-      <div class="small text-muted">Aktif pada Tahap S3–S5</div>
+      <div class="small text-muted fw-semibold">Diskrining (Peserta Unik)</div>
+      <div class="fs-2 fw-bold" style="color: var(--sijara-teal);">{{ scoring_stats.unique_participants }}</div>
+      <div class="small text-muted">{{ scoring_stats.total_screenings }} total catatan · Cakupan {{ coverage_pct }}%</div>
     </div>
   </div>
   <div class="col-md-3 col-sm-6">
     <div class="sijara-card p-3 h-100">
-      <div class="small text-muted fw-semibold">Risiko &amp; Tindak Lanjut</div>
-      <div class="fs-5 fw-semibold text-muted mt-2">Belum tersedia</div>
-      <div class="small text-muted">Aktif pada Tahap S3–S4</div>
+      <div class="small text-muted fw-semibold">Indikator Risiko Q7–Q11</div>
+      <div class="fs-2 fw-bold text-danger">{{ scoring_stats.risk_count }}</div>
+      <div class="small text-muted">{{ scoring_stats.review_count }} catatan perlu peninjauan</div>
     </div>
   </div>
 </div>
+
+<div class="row g-3 mb-4">
+  <div class="col-md-6">
+    <div class="sijara-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-3">Distribusi Gejala Ansietas (Q1–Q3)</h2>
+      <div class="d-flex justify-content-between small py-1 border-bottom">
+        <span>Normal</span><strong>{{ scoring_stats.anxiety_dist.NORMAL }}</strong>
+      </div>
+      <div class="d-flex justify-content-between small py-1 border-bottom">
+        <span>Kemungkinan gejala ringan</span><strong class="text-warning">{{ scoring_stats.anxiety_dist.RINGAN }}</strong>
+      </div>
+      <div class="d-flex justify-content-between small py-1 border-bottom">
+        <span>Kemungkinan gejala berat</span><strong class="text-danger">{{ scoring_stats.anxiety_dist.BERAT }}</strong>
+      </div>
+      <div class="d-flex justify-content-between small py-1">
+        <span>Tidak lengkap / tidak valid</span><strong class="text-muted">{{ scoring_stats.anxiety_dist.INCOMPLETE }}</strong>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-6">
+    <div class="sijara-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-3">Distribusi Gejala Depresi (Q4–Q6)</h2>
+      <div class="d-flex justify-content-between small py-1 border-bottom">
+        <span>Normal</span><strong>{{ scoring_stats.depression_dist.NORMAL }}</strong>
+      </div>
+      <div class="d-flex justify-content-between small py-1 border-bottom">
+        <span>Kemungkinan gejala ringan</span><strong class="text-warning">{{ scoring_stats.depression_dist.RINGAN }}</strong>
+      </div>
+      <div class="d-flex justify-content-between small py-1 border-bottom">
+        <span>Kemungkinan gejala berat</span><strong class="text-danger">{{ scoring_stats.depression_dist.BERAT }}</strong>
+      </div>
+      <div class="d-flex justify-content-between small py-1">
+        <span>Tidak lengkap / tidak valid</span><strong class="text-muted">{{ scoring_stats.depression_dist.INCOMPLETE }}</strong>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% if scoring_stats.by_school %}
+<div class="sijara-card p-3 mb-4">
+  <h2 class="h6 fw-bold mb-3">Ringkasan Skrining per Sekolah (Anti Double-Counting)</h2>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Sekolah</th><th>Peserta Unik</th><th>Total Catatan Skrining</th></tr></thead>
+      <tbody>
+        {% for row in scoring_stats.by_school %}
+        <tr>
+          <td class="small fw-semibold">{{ row.school__name }}</td>
+          <td class="small">{{ row.unique_students }}</td>
+          <td class="small">{{ row.total_records }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
 
 <div class="sijara-card p-3">
   <h2 class="h6 fw-bold mb-3">Aktivitas Audit Terbaru</h2>

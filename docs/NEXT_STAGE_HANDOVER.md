@@ -1,16 +1,13 @@
-# Dokumen Serah Terima Tahap Berikutnya (`NEXT_STAGE_HANDOVER.md`)
+# Dokumen Serah Terima ke Tahap Berikutnya (Handover S3 → S4)
 
-**Dari Tahap:** S2 — Database & Data Processing Engine (`v0.3.0`)  
-**Menuju Tahap:** S3 — Clinical Scoring Engine  
-**Prinsip Utama:** Lanjutkan langsung di atas repositori `sijara/` yang ada; **jangan bangun ulang dari nol**.
+- **Versi Saat Ini:** `0.4.0` (Tahap S3 — Clinical Scoring Engine MMYS 10–18 tahun selesai & teruji 51/51 `pytest`).
+- **Status:** **Berhenti menunggu penerimaan eksplisit pemilik proyek** sebelum memulai Tahap S4.
 
----
-
-## 1. Keadaan Proyek Saat Ini
-- Fondasi S1 (`accounts`, `schools`, `audit`, 7 halaman auth, RBAC) dan mesin data S2 (`participants`, `imports`, format tanggal `dd/mm/yyyy`, kelas `1–12` tanpa sub-kelas, `ScreeningRecord` mentah, *Smart Import Engine* multi-sheet, *rollback* aman) telah terintegrasi dan lulus **21/21 `pytest`**.
-- Database default mulai **bersih (kosong)**; sampel sintetis tersedia di `tests/fixtures/` dan `manage.py seed_s1_demo` (hanya `DEBUG=True`).
-
-## 2. Titik Sambung untuk Stage S3 (`apps/screening/`)
-- **`apps/screening/`** perlu menambahkan model `Instrument`, `InstrumentVersion` (immutable setelah aktif, hanya `ADMIN`), `ScreeningResult` (kode kanonik `NORMAL`/`RINGAN`/`BERAT`/`INCOMPLETE` terpisah domain Ansietas & Depresi), dan `RiskFlag` (Q7–Q11 independen).
-- Hubungkan `record_screening_encounter` di `apps/participants/services.py` dan `commit_import_batch` di `apps/imports/services.py` agar otomatis memanggil service skoring `apps/screening/` saat S3 aktif.
-- Aktifkan tampilan hasil skrining dan indikator risiko *read-only* di 4 rute Portal Guru (`/guru/hasil-skrining/`, `/guru/indikator-risiko/`) dengan proyeksi kolom aman tanpa NIK/alamat/catatan klinis rahasia.
+## Ringkasan Kesiapan untuk Tahap S4 (Case Management & Follow-Up Workflow)
+1. **Pemicu Kasus Tersedia di Database:**
+   - `ScreeningResult` (`anxiety_category` / `depression_category` `RINGAN` atau `BERAT`, `completion_status` `INCOMPLETE`/`INVALID`) dan `RiskIndicator` (`q7`–`q11` dengan `priority_status` `IMMEDIATE_SAFETY_REVIEW` / `CLINICAL_REVIEW_REQUIRED`) sudah terindeks dan terhubung langsung ke `ScreeningRecord` dan `Participant`.
+2. **Batas Privasi Portal Guru Sudah Terpasang:**
+   - Seluruh tampilan Portal Guru melalui `visible_teacher_results_sanitized` tidak pernah menyingkap detail `Q7`–`Q11`, NIK, maupun catatan klinis. Pada Tahap S4, menu *Dokumentasi Tindak Lanjut* Guru cukup menampilkan catatan/arahan yang secara eksplisit ditandai `authorized_for_school=True` oleh staf Puskesmas.
+3. **Prasyarat Sebelum Memulai S4:**
+   - Penerimaan resmi Tahap S3 oleh pemilik proyek (termasuk pengujian lokal di Windows PowerShell dan *push* ke GitHub).
+   - Klarifikasi alur status tindak lanjut kasus Puskesmas Kecamatan Cilandak (mis. *Belum Ditindaklanjuti*, *Konseling Awal*, *Rujuk FKTL*, *Pemantauan Selesai*) serta kolom yang boleh dibagikan ke sekolah.

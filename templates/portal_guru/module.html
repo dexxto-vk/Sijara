@@ -2,7 +2,7 @@
 {% block title %}{{ module_title }} | Portal Sekolah SIJARA{% endblock %}
 {% block content %}
 <div class="alert alert-info small">
-  <strong>Akses baca saja:</strong> Hanya menampilkan data sekolah Anda tanpa NIK, alamat lengkap, catatan klinis rahasia, atau fitur ubah/export.
+  <strong>Akses baca saja:</strong> Hanya menampilkan data sekolah Anda tanpa NIK, alamat lengkap, detail indikator risiko spesifik, catatan klinis rahasia, atau fitur ubah/export.
 </div>
 <h1 class="h3 fw-bold mb-2">{{ module_title }}</h1>
 <p class="text-muted small mb-4">{{ module_note }}</p>
@@ -24,19 +24,94 @@
   </div>
   <div class="col-md-3 col-sm-6">
     <div class="sijara-card p-3 h-100">
-      <div class="small text-muted fw-semibold">Skrining &amp; Cakupan</div>
-      <div class="fs-6 fw-semibold text-muted mt-2">Belum tersedia</div>
-      <div class="small text-muted">Aktif pada Tahap S3–S5</div>
+      <div class="small text-muted fw-semibold">Siswa Diskrining</div>
+      <div class="fs-2 fw-bold" style="color: var(--sijara-teal);">{{ scoring_stats.unique_participants }}</div>
+      <div class="small text-muted">{{ scoring_stats.total_screenings }} catatan · Cakupan {{ coverage_pct }}%</div>
     </div>
   </div>
   <div class="col-md-3 col-sm-6">
     <div class="sijara-card p-3 h-100">
-      <div class="small text-muted fw-semibold">Risiko &amp; Dokumentasi</div>
-      <div class="fs-6 fw-semibold text-muted mt-2">Belum tersedia</div>
-      <div class="small text-muted">Aktif pada Tahap S3–S4</div>
+      <div class="small text-muted fw-semibold">Perlu Evaluasi Puskesmas</div>
+      <div class="fs-2 fw-bold text-warning">{{ scoring_stats.risk_count }}</div>
+      <div class="small text-muted">Status umum tanpa detail klinis</div>
     </div>
   </div>
 </div>
+
+{% elif view_mode == 'hasil' %}
+<div class="sijara-card p-3">
+  <form method="get" class="row g-2 mb-3">
+    <div class="col-md-6">
+      <input type="search" name="q" value="{{ q }}" class="form-control form-control-sm" placeholder="Cari nama siswa di sekolah Anda...">
+    </div>
+    <div class="col-md-2">
+      <button type="submit" class="btn btn-sijara btn-sm w-100">Cari</button>
+    </div>
+  </form>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Nama Siswa</th>
+          <th>Kelas</th>
+          <th>Tanggal Skrining</th>
+          <th>Ansietas</th>
+          <th>Depresi</th>
+          <th>Status Tindak Lanjut</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in safe_rows %}
+        <tr>
+          <td class="small fw-semibold">{{ row.participant_name }}</td>
+          <td class="small">{{ row.grade|default:"-" }}</td>
+          <td class="small text-nowrap">{{ row.screening_date|date:"d/m/Y" }}</td>
+          <td class="small">{{ row.anxiety_label }}</td>
+          <td class="small">{{ row.depression_label }}</td>
+          <td class="small">
+            {% if row.needs_attention %}
+              <span class="badge text-bg-warning">{{ row.generalized_risk_status }}</span>
+            {% else %}
+              <span class="badge text-bg-light border">{{ row.generalized_risk_status }}</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="text-center text-muted py-3">Belum ada hasil skrining untuk sekolah Anda.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% elif view_mode == 'risiko' %}
+<div class="sijara-card p-3">
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Nama Siswa</th>
+          <th>Kelas</th>
+          <th>Tanggal Skrining</th>
+          <th>Status Koordinasi</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in attention_rows %}
+        <tr>
+          <td class="small fw-semibold">{{ row.participant_name }}</td>
+          <td class="small">{{ row.grade|default:"-" }}</td>
+          <td class="small text-nowrap">{{ row.screening_date|date:"d/m/Y" }}</td>
+          <td class="small"><span class="badge text-bg-warning">{{ row.generalized_risk_status }}</span></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="text-center text-muted py-3">Tidak ada siswa dengan status perlu evaluasi saat ini.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
 {% else %}
 <div class="sijara-card p-3">
   <h2 class="h6 fw-bold mb-2">Sekolah Penugasan</h2>

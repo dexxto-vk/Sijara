@@ -255,7 +255,7 @@ def record_screening_encounter(
     source: str = ScreeningRecord.Source.MANUAL,
     import_batch_code: str = "",
 ) -> ScreeningRecord:
-    """Create a new historical ScreeningRecord without ever overwriting previous encounters or assuming consent."""
+    """Create a new historical ScreeningRecord without ever overwriting previous encounters or assuming consent, then auto-score if an active algorithm exists."""
     age_info = compute_age_and_bnba_range(participant.dob, screening_date, school, participant.age_years)
     safe_actor = actor if getattr(actor, "is_authenticated", False) else None
     ts = consent_timestamp or (timezone.now() if consent_status in {ScreeningRecord.ConsentStatus.OBTAINED, ScreeningRecord.ConsentStatus.DECLINED} else None)
@@ -284,6 +284,10 @@ def record_screening_encounter(
         object_id=rec.id,
         summary=f"Mencatat skrining {rec.screening_code} untuk {participant.sijara_id} ({instrument_code})",
     )
+    if rec.raw_responses:
+        from apps.screening.services import score_screening_record
+
+        score_screening_record(screening=rec, actor=actor, execution_source=source)
     return rec
 
 

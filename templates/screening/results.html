@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}Hasil Skoring MMYS | SIJARA{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+  <div>
+    <h1 class="h3 fw-bold mb-0">Hasil Skoring MMYS (10–18 Tahun)</h1>
+    <p class="small text-muted mb-0">Hasil skrining adalah indikasi kemungkinan gejala, bukan diagnosis psikiatri</p>
+  </div>
+  {% if active_algo %}
+    <span class="badge text-bg-light border">Algoritma aktif: {{ active_algo.version_number }} ({{ active_algo.get_status_display }})</span>
+  {% else %}
+    <a href="{% url 'screening:algorithms' %}" class="btn btn-outline-warning btn-sm">Aktifkan Algoritma MMYS</a>
+  {% endif %}
+</div>
+
+<div class="sijara-card p-3 mb-4">
+  <form method="get" class="row g-2 align-items-end mb-3">
+    <div class="col-md-4">
+      <label class="form-label small fw-semibold mb-1">Sekolah</label>
+      <select name="school" class="form-select form-select-sm">
+        <option value="">Semua sekolah</option>
+        {% for s in schools %}<option value="{{ s.id }}" {% if selected_school == s.id|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Periode</label>
+      <select name="period" class="form-select form-select-sm">
+        <option value="">Semua periode</option>
+        {% for p in periods %}<option value="{{ p.id }}" {% if selected_period == p.id|stringformat:"s" %}selected{% endif %}>{{ p.label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Kelengkapan</label>
+      <select name="completion" class="form-select form-select-sm">
+        <option value="">Semua status</option>
+        <option value="COMPLETE" {% if selected_completion == 'COMPLETE' %}selected{% endif %}>Lengkap</option>
+        <option value="INCOMPLETE" {% if selected_completion == 'INCOMPLETE' %}selected{% endif %}>Belum lengkap</option>
+        <option value="INVALID" {% if selected_completion == 'INVALID' %}selected{% endif %}>Tidak valid</option>
+        <option value="PENDING_REVIEW" {% if selected_completion == 'PENDING_REVIEW' %}selected{% endif %}>Perlu Review</option>
+      </select>
+    </div>
+    <div class="col-md-2">
+      <button type="submit" class="btn btn-sijara btn-sm w-100">Filter</button>
+    </div>
+  </form>
+
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Peserta</th><th>Sekolah &amp; Tanggal</th><th>Ansietas</th><th>Depresi</th><th>Indikator Risiko (Q7–Q11)</th><th>Status &amp; Versi</th></tr></thead>
+      <tbody>
+        {% for r in page_obj %}
+        <tr>
+          <td class="small"><strong>{{ r.screening.participant.full_name }}</strong><div class="text-muted">{{ r.screening.participant.sijara_id }}</div></td>
+          <td class="small">{{ r.screening.school.name }}<div class="text-muted">{{ r.screening.screening_date|date:"d/m/Y" }}</div></td>
+          <td>
+            <span class="badge {% if r.anxiety_category == 'BERAT' %}text-bg-danger{% elif r.anxiety_category == 'RINGAN' %}text-bg-warning{% elif r.anxiety_category == 'NORMAL' %}text-bg-success{% else %}text-bg-secondary{% endif %}" title="{{ r.anxiety_clinical_text }}">
+              {{ r.get_anxiety_category_display }}
+            </span>
+          </td>
+          <td>
+            <span class="badge {% if r.depression_category == 'BERAT' %}text-bg-danger{% elif r.depression_category == 'RINGAN' %}text-bg-warning{% elif r.depression_category == 'NORMAL' %}text-bg-success{% else %}text-bg-secondary{% endif %}" title="{{ r.depression_clinical_text }}">
+              {{ r.get_depression_category_display }}
+            </span>
+          </td>
+          <td class="small">
+            {% for f in r.risk_indicators.all %}
+              <span class="badge text-bg-danger me-1">{{ f.question_code|upper }} · {{ f.risk_category }}</span>
+            {% empty %}
+              <span class="text-muted">Tidak ada</span>
+            {% endfor %}
+          </td>
+          <td class="small">
+            {{ r.get_completion_status_display }} · {{ r.algorithm_version.version_number }}
+            {% if r.explanation %}<div class="text-muted">{{ r.explanation }}</div>{% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="text-center text-muted py-3">Belum ada hasil skoring.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="sijara-card p-3">
+  <h2 class="h6 fw-bold mb-3">Input Manual Skrining MMYS (Q1–Q11)</h2>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="manual_mmys">
+    <div class="row g-2 mb-3">
+      <div class="col-md-4">
+        <label class="form-label small fw-semibold mb-1">Peserta</label>
+        <select name="participant_id" class="form-select form-select-sm" required>
+          {% for p in participants %}<option value="{{ p.id }}">{{ p.sijara_id }} · {{ p.full_name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold mb-1">Periode</label>
+        <select name="period_id" class="form-select form-select-sm" required>
+          {% for per in periods %}<option value="{{ per.id }}">{{ per.label }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-semibold mb-1">Tanggal (dd/mm/yyyy)</label>
+        <input type="text" name="screening_date" class="form-control form-control-sm" placeholder="dd/mm/yyyy">
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold mb-1">Status Consent</label>
+        <select name="consent_status" class="form-select form-select-sm">
+          {% for val, lbl in consent_choices %}<option value="{{ val }}">{{ lbl }}</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+    <div class="row g-2 mb-3">
+      {% for q in questions %}
+      <div class="col-md-4 col-sm-6">
+        <label class="form-label small fw-semibold mb-1">{{ q.label }}</label>
+        <select name="{{ q.code }}" class="form-select form-select-sm">
+          <option value="Tidak">Tidak</option>
+          <option value="Ya">Ya</option>
+          <option value="">Kosong / tidak diisi</option>
+        </select>
+      </div>
+      {% endfor %}
+    </div>
+    <button type="submit" class="btn btn-sijara btn-sm">Simpan &amp; Hitung Skoring MMYS</button>
+  </form>
+</div>
+{% endblock %}
