@@ -47,7 +47,8 @@ def test_pending_and_rejected_users_cannot_login(client):
         reverse("accounts:login"),
         {"email": pending.email, "password": "StrongPassword2026!"},
     )
-    assert resp.status_code == 200
+    assert resp.status_code == 302
+    assert resp.url == reverse("accounts:pending_approval")
     assert not resp.wsgi_request.user.is_authenticated
 
     admin = User.objects.create_superuser(email="admin@sijara.local", full_name="Admin", password="AdminPassword2026!")

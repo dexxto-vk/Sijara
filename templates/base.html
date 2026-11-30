@@ -79,6 +79,7 @@
             <li class="nav-item"><a class="nav-link {% if active_nav == 'schools' %}active{% endif %}" href="{% url 'schools:list' %}">Sekolah &amp; Alias</a></li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'participants' %}active{% endif %}" href="{% url 'participants:list' %}">Peserta</a></li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'targets' %}active{% endif %}" href="{% url 'participants:targets' %}">Target Sasaran</a></li>
+            <li class="nav-item"><a class="nav-link {% if active_nav == 'screenings' %}active{% endif %}" href="{% url 'participants:screenings' %}">Catatan Skrining</a></li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'imports' %}active{% endif %}" href="{% url 'imports:center' %}">Import Data</a></li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'audit' %}active{% endif %}" href="{% url 'accounts:audit_log' %}">Log Audit</a></li>
             <li class="nav-item"><a class="nav-link {% if active_nav == 'profile' %}active{% endif %}" href="{% url 'accounts:profile' %}">Profil Pengguna</a></li>

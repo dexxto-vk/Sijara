@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Pemetaan Kolom {{ batch.batch_code }} | SIJARA{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+  <div>
+    <h1 class="h4 fw-bold mb-0">Pemetaan Kolom · {{ batch.batch_code }}</h1>
+    <p class="small text-muted mb-0">Berkas: {{ batch.file_name }} · Sheet aktif: {{ batch.sheet_name }}</p>
+  </div>
+  <a href="{% url 'imports:detail' batch.id %}" class="btn btn-outline-secondary btn-sm">Lanjut ke Pratinjau</a>
+</div>
+
+{% if batch.available_sheets %}
+<div class="sijara-card p-3 mb-3">
+  <div class="small fw-bold mb-2">Worksheet Terdeteksi:</div>
+  <div class="d-flex flex-wrap gap-2">
+    {% for sh in batch.available_sheets %}
+      <span class="badge {% if sh.is_likely_raw %}text-bg-success{% else %}text-bg-secondary{% endif %}">
+        {{ sh.name }} · {{ sh.note }}
+      </span>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<div class="sijara-card p-3">
+  <form method="post">
+    {% csrf_token %}
+    <div class="table-responsive mb-3">
+      <table class="table table-sm align-middle mb-0">
+        <thead><tr><th>Kolom SIJARA</th><th>Kolom Sumber di Berkas</th><th>Confidence Saran Otomatis</th></tr></thead>
+        <tbody>
+          {% for row in mapping_rows %}
+          <tr>
+            <td class="fw-semibold small">{{ row.field }}</td>
+            <td>
+              <select name="map_{{ row.field }}" class="form-select form-select-sm">
+                <option value="">-- Abaikan kolom --</option>
+                {% for hdr in batch.detected_headers %}
+                  <option value="{{ hdr }}" {% if row.mapped_to == hdr %}selected{% endif %}>{{ hdr }}</option>
+                {% endfor %}
+              </select>
+            </td>
+            <td class="small">
+              {% if row.confidence >= 90 %}
+                <span class="badge text-bg-success">{{ row.confidence }}% (Cocok Pasti)</span>
+              {% elif row.confidence >= 70 %}
+                <span class="badge text-bg-warning">{{ row.confidence }}% (Fuzzy)</span>
+              {% else %}
+                <span class="badge text-bg-light border">Manual</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="row g-2 align-items-end">
+      <div class="col-md-5">
+        <label class="form-label small fw-semibold mb-1">Simpan sebagai Template Mapping (opsional)</label>
+        <input type="text" name="template_name" class="form-control form-control-sm" placeholder="Contoh: Format Google Form MMYS Cilandak">
+      </div>
+      <div class="col-md-4">
+        <button type="submit" class="btn btn-sijara btn-sm">Terapkan Mapping &amp; Validasi Ulang</button>
+      </div>
+    </div>
+  </form>
+</div>
+{% endblock %}

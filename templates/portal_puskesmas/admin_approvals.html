@@ -44,7 +44,7 @@
           <td><strong>{{ u.full_name }}</strong><div class="small text-muted">{{ u.email }}</div></td>
           <td>{{ u.get_role_display }}</td>
           <td class="small">{{ u.assigned_school.name|default:u.institution|default:"-" }}</td>
-          <td class="small text-nowrap">{{ u.created_at|date:"Y-m-d H:i" }}</td>
+          <td class="small text-nowrap">{{ u.created_at|date:"d/m/Y H:i" }}</td>
           <td>
             <form method="post" class="d-flex flex-wrap gap-2 align-items-center">
               {% csrf_token %}

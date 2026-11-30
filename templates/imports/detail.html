@@ -4,29 +4,47 @@
 <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
   <div>
     <h1 class="h4 fw-bold mb-0">{{ batch.batch_code }}</h1>
-    <p class="small text-muted mb-0">{{ batch.file_name }} · Status: {{ batch.get_status_display }}</p>
+    <p class="small text-muted mb-0">{{ batch.file_name }} · {{ batch.get_dataset_type_display }} · Status: {{ batch.get_status_display }} ({{ batch.processing_ms }} ms)</p>
   </div>
-  <div class="d-flex gap-2">
+  <div class="d-flex gap-2 flex-wrap">
     {% if batch.status == 'VALIDATED' %}
       <form method="post">{% csrf_token %}<input type="hidden" name="action" value="commit"><button class="btn btn-sijara btn-sm">Konfirmasi &amp; Simpan</button></form>
     {% endif %}
-    {% if batch.status == 'COMMITTED' %}
-      <form method="post">{% csrf_token %}<input type="hidden" name="action" value="rollback"><button class="btn btn-outline-danger btn-sm">Rollback Batch</button></form>
+    {% if batch.status != 'COMMITTED' and batch.status != 'ROLLED_BACK' and batch.status != 'CANCELLED' %}
+      <a href="{% url 'imports:mapping' batch.id %}" class="btn btn-outline-secondary btn-sm">Ubah Mapping</a>
+      <form method="post">{% csrf_token %}<input type="hidden" name="action" value="cancel"><button class="btn btn-outline-secondary btn-sm">Batalkan Staging</button></form>
     {% endif %}
     <a href="{% url 'imports:error_csv' batch.id %}" class="btn btn-outline-secondary btn-sm">Unduh Baris Gagal (CSV)</a>
   </div>
 </div>
 
+{% if batch.status == 'COMMITTED' %}
+<div class="sijara-card p-3 mb-3">
+  <form method="post" class="row g-2 align-items-end">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="rollback">
+    <div class="col-md-8">
+      <label class="form-label small fw-semibold mb-1">Alasan Rollback Batch</label>
+      <input type="text" name="rollback_reason" class="form-control form-control-sm" placeholder="Contoh: Salah pilih sheet atau perbaikan data sumber" required>
+    </div>
+    <div class="col-md-4">
+      <button class="btn btn-outline-danger btn-sm w-100">Rollback Batch Transaksional</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+
 <div class="sijara-card p-3">
   <div class="table-responsive">
     <table class="table table-sm align-middle mb-0">
-      <thead><tr><th>Baris</th><th>Nama</th><th>Sekolah / Kelas</th><th>Status</th><th>Keterangan</th><th>Rekonsiliasi</th></tr></thead>
+      <thead><tr><th>Baris</th><th>Nama</th><th>Sekolah / Kelas</th><th>Matching</th><th>Status</th><th>Keterangan</th><th>Rekonsiliasi</th></tr></thead>
       <tbody>
         {% for r in rows %}
         <tr>
           <td>{{ r.row_number }}</td>
           <td class="fw-semibold small">{{ r.normalized_data.full_name|default:"-" }}</td>
           <td class="small">{{ r.normalized_data.school_name|default:"-" }} · Kelas {{ r.normalized_data.grade|default:"-" }}</td>
+          <td class="small"><span class="badge text-bg-light border">{{ r.get_match_level_display }}</span></td>
           <td><span class="badge text-bg-light border">{{ r.get_state_display }}</span></td>
           <td class="small">{{ r.message }}{% if r.warning %}<div class="text-warning">{{ r.warning }}</div>{% endif %}</td>
           <td>

@@ -1,15 +1,39 @@
 {% extends "base.html" %}
 {% block title %}Import Data | SIJARA{% endblock %}
 {% block content %}
-<h1 class="h3 fw-bold mb-3">Import Data</h1>
+<h1 class="h3 fw-bold mb-3">Import Center</h1>
 
 <div class="sijara-card p-3 mb-4">
-  <h2 class="h6 fw-bold mb-3">Unggah Excel (.xlsx) atau CSV</h2>
+  <h2 class="h6 fw-bold mb-3">Unggah Berkas Excel (.xlsx) atau CSV (.csv)</h2>
   <form method="post" enctype="multipart/form-data" class="row g-3 align-items-end">
     {% csrf_token %}
     <div class="col-md-4">
-      <label class="form-label small fw-semibold mb-1">Berkas (.xlsx / .csv)</label>
+      <label class="form-label small fw-semibold mb-1">Berkas (maks 10 MB)</label>
       <input type="file" name="import_file" accept=".xlsx,.csv" class="form-control form-control-sm" required>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Jenis Dataset</label>
+      <select name="dataset_type" class="form-select form-select-sm">
+        {% for val, lbl in dataset_choices %}
+          <option value="{{ val }}" {% if val == 'PARTICIPANTS' %}selected{% endif %}>{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Periode Pelaporan</label>
+      <select name="period_id" class="form-select form-select-sm">
+        <option value="">Otomatis periode aktif</option>
+        {% for p in periods %}<option value="{{ p.id }}">{{ p.label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Instrumen</label>
+      <select name="instrument_code" class="form-select form-select-sm">
+        <option value="MMYS_10_18">MMYS 10-18</option>
+        <option value="PHQ_4">PHQ-4</option>
+        <option value="SRQ_20">SRQ-20</option>
+        <option value="EPDS">EPDS</option>
+      </select>
     </div>
     <div class="col-md-3">
       <label class="form-label small fw-semibold mb-1">Baris Header</label>
@@ -23,7 +47,18 @@
       <input type="number" name="header_row" value="1" min="1" class="form-control form-control-sm">
     </div>
     <div class="col-md-3">
-      <button type="submit" class="btn btn-sijara btn-sm w-100">Validasi &amp; Staging</button>
+      <label class="form-label small fw-semibold mb-1">Nama Sheet (opsional)</label>
+      <input type="text" name="sheet_name" class="form-control form-control-sm" placeholder="Kosong = sheet pertama">
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">Template Mapping</label>
+      <select name="template_id" class="form-select form-select-sm">
+        <option value="">Deteksi otomatis</option>
+        {% for tpl in templates %}<option value="{{ tpl.id }}">{{ tpl.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <button type="submit" class="btn btn-sijara btn-sm w-100">Unggah &amp; Mapping</button>
     </div>
   </form>
 </div>
@@ -32,19 +67,23 @@
   <h2 class="h6 fw-bold mb-3">Riwayat Batch Import</h2>
   <div class="table-responsive">
     <table class="table table-sm align-middle mb-0">
-      <thead><tr><th>Batch</th><th>Berkas</th><th>Total</th><th>Valid / Review / Error</th><th>Status</th><th>Aksi</th></tr></thead>
+      <thead><tr><th>Batch</th><th>Jenis</th><th>Berkas &amp; Sheet</th><th>Total</th><th>Valid / Warning / Review / Error</th><th>Status</th><th>Aksi</th></tr></thead>
       <tbody>
         {% for b in batches %}
         <tr>
-          <td class="fw-semibold small">{{ b.batch_code }}</td>
-          <td class="small">{{ b.file_name }}</td>
+          <td class="fw-semibold small">{{ b.batch_code }}<div class="text-muted">{{ b.created_at|date:"d/m/Y H:i" }}</div></td>
+          <td class="small">{{ b.get_dataset_type_display }}</td>
+          <td class="small">{{ b.file_name }}<div class="text-muted">Sheet: {{ b.sheet_name|default:"-" }}</div></td>
           <td>{{ b.total_rows }}</td>
-          <td class="small">{{ b.valid_rows }} / {{ b.review_rows }} / {{ b.error_rows }}</td>
+          <td class="small">{{ b.valid_rows }} / {{ b.warning_rows }} / {{ b.review_rows }} / {{ b.error_rows }}</td>
           <td><span class="badge text-bg-light border">{{ b.get_status_display }}</span></td>
-          <td><a href="{% url 'imports:detail' b.id %}" class="btn btn-outline-secondary btn-sm">Detail</a></td>
+          <td class="text-nowrap">
+            <a href="{% url 'imports:mapping' b.id %}" class="btn btn-outline-secondary btn-sm">Mapping</a>
+            <a href="{% url 'imports:detail' b.id %}" class="btn btn-outline-primary btn-sm">Detail</a>
+          </td>
         </tr>
         {% empty %}
-        <tr><td colspan="6" class="text-center text-muted py-3">Belum ada riwayat import.</td></tr>
+        <tr><td colspan="7" class="text-center text-muted py-3">Belum ada riwayat import.</td></tr>
         {% endfor %}
       </tbody>
     </table>

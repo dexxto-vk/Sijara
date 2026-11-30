@@ -1,4 +1,4 @@
-"""Normalization utilities for NIK, school grades (1-12 without subclass), names, and BNBA age fallback."""
+"""Normalization utilities for NIK, grades (1-12 without subclass), names, dd/mm/yyyy dates, and BNBA age fallback."""
 import datetime
 import re
 
@@ -32,17 +32,16 @@ def normalize_nik(raw: str | None) -> tuple[str | None, str | None]:
     s = str(raw).strip()
     if s.lower() in EMPTY_MARKERS:
         return None, None
-    # Strip Excel scientific/decimal artifact like '3174074203101005.0'
     if re.fullmatch(r"\d+\.0+", s):
         s = s.split(".")[0]
     digits = re.sub(r"[\s\-]", "", s)
     if not digits.isdigit() or len(digits) != 16:
-        return None, f"Format NIK tidak valid ({s}): harus 16 digit angka."
+        return None, f"Format NIK tidak sesuai ({s}): harus 16 digit angka."
     return digits, None
 
 
 def normalize_grade(raw: str | int | float | None) -> int | None:
-    """Extract canonical integer grade 1..12 without subclass (e.g. 'VIII-A' -> 8, '11.0' -> 11, 'X IPA 1' -> 10)."""
+    """Extract canonical integer grade 1..12 without subclass (e.g. 'VIII-A' -> 8, '11.0' -> 11)."""
     if raw is None:
         return None
     if isinstance(raw, (int, float)):
@@ -51,19 +50,38 @@ def normalize_grade(raw: str | int | float | None) -> int | None:
     s = str(raw).strip().upper()
     if not s or s.lower() in EMPTY_MARKERS:
         return None
-    # Numeric match first (e.g. "11.0", "Kelas 8A", "10 IPA 1")
     num_match = re.search(r"\b(1[0-2]|[1-9])(?:\.0+)?(?=[A-Z\s\-]|$)", s)
     if num_match:
         return int(num_match.group(1))
-    # Roman numeral match (check longest tokens first: XII before XI before X)
     for roman, num in ROMAN_GRADE_MAP.items():
         if re.search(rf"(?:^|\b|KELAS\s*){roman}(?:\b|[\-\sA-Z]|$)", s):
             return num
     return None
 
 
-def compute_age_and_bnba_range(dob: datetime.date | None, ref_date: datetime.date | None, school) -> dict:
-    """Compute age; if DOB missing or age == 0 / < 5 (e.g. DOB accidentally set to screening date), fallback to school level range."""
+def parse_flexible_date(raw) -> tuple[datetime.date | None, str | None]:
+    """Parse date prioritizing dd/mm/yyyy, dd-mm-yyyy, yyyy-mm-dd. Returns (date_or_None, err_or_None)."""
+    if raw is None:
+        return None, None
+    if isinstance(raw, datetime.datetime):
+        return raw.date(), None
+    if isinstance(raw, datetime.date):
+        return raw, None
+    s = str(raw).strip()
+    if not s or s.lower() in EMPTY_MARKERS:
+        return None, None
+    # Strip time portion if ISO timestamp like "2026-11-24 09:35:07"
+    date_part = s.split(" ")[0].split("T")[0]
+    for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%Y/%m/%d", "%d/%m/%y", "%d-%m-%y"):
+        try:
+            return datetime.datetime.strptime(date_part, fmt).date(), None
+        except ValueError:
+            continue
+    return None, f"Format tanggal tidak valid ({s}): gunakan dd/mm/yyyy."
+
+
+def compute_age_and_bnba_range(dob: datetime.date | None, ref_date: datetime.date | None, school, explicit_age: int | None = None) -> dict:
+    """Compute age; if DOB missing or age == 0 / < 5, fallback to school level range (7-14 or 15-18)."""
     today = ref_date or datetime.date.today()
     if dob is not None:
         age = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
@@ -74,13 +92,19 @@ def compute_age_and_bnba_range(dob: datetime.date | None, ref_date: datetime.dat
                 "age_estimated": False,
                 "warning": None,
             }
-        # Invalid/zero age (e.g., DOB == screening date) -> fallback by school level
         fallback_range = school.default_bnba_age_range() if school else "15-18"
         return {
             "age": None,
             "bnba_age_range": fallback_range,
             "age_estimated": True,
             "warning": f"Usia terbaca {age} tahun; dipetakan otomatis ke rentang {fallback_range} berdasarkan jenjang sekolah.",
+        }
+    if explicit_age is not None and 5 <= explicit_age <= 25:
+        return {
+            "age": explicit_age,
+            "bnba_age_range": "7-14" if explicit_age <= 14 else "15-18",
+            "age_estimated": False,
+            "warning": None,
         }
     fallback_range = school.default_bnba_age_range() if school else "15-18"
     return {

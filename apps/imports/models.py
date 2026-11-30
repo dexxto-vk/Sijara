@@ -1,9 +1,9 @@
-"""Models for reusable column mapping templates, staged import batches, and row-level reconciliation/rollback."""
+"""Models for reusable column mapping templates, staged import batches, and 4-tier matching/rollback."""
 import uuid
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
-from apps.participants.models import Participant
+from apps.participants.models import Participant, ReportingPeriod, ScreeningRecord
 
 
 class ImportMappingTemplate(models.Model):
@@ -26,6 +26,13 @@ class ImportMappingTemplate(models.Model):
 
 
 class ImportBatch(models.Model):
+    class DatasetType(models.TextChoices):
+        SCHOOLS = "SCHOOLS", "Master Sekolah"
+        PARTICIPANTS = "PARTICIPANTS", "Master Peserta"
+        INDIVIDUAL_TARGETS = "INDIVIDUAL_TARGETS", "Sasaran Individu"
+        AGGREGATE_TARGETS = "AGGREGATE_TARGETS", "Sasaran Agregat"
+        SCREENING_RESULTS = "SCREENING_RESULTS", "Hasil Skrining"
+
     class Status(models.TextChoices):
         UPLOADED = "UPLOADED", "Diunggah"
         MAPPED = "MAPPED", "Dipetakan"
@@ -33,23 +40,33 @@ class ImportBatch(models.Model):
         NEEDS_REVIEW = "NEEDS_REVIEW", "Perlu Rekonsiliasi"
         COMMITTED = "COMMITTED", "Tersimpan"
         ROLLED_BACK = "ROLLED_BACK", "Di-rollback"
+        CANCELLED = "CANCELLED", "Dibatalkan"
         FAILED = "FAILED", "Gagal"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     batch_code = models.CharField(max_length=40, unique=True, db_index=True, editable=False)
-    dataset_type = models.CharField(max_length=40, default="PARTICIPANTS")
+    dataset_type = models.CharField(max_length=40, choices=DatasetType.choices, default=DatasetType.PARTICIPANTS)
+    instrument_code = models.CharField(max_length=40, blank=True, default="MMYS_10_18")
+    period = models.ForeignKey(ReportingPeriod, null=True, blank=True, on_delete=models.SET_NULL, related_name="import_batches")
     file_name = models.CharField(max_length=255)
     file_hash = models.CharField(max_length=64, db_index=True)
     sheet_name = models.CharField(max_length=120, blank=True, default="")
+    available_sheets = models.JSONField(default=list, blank=True)
     has_header = models.BooleanField(default=True)
     header_row = models.PositiveSmallIntegerField(default=1)
+    detected_headers = models.JSONField(default=list, blank=True)
     column_map = models.JSONField(default=dict, blank=True)
+    mapping_confidence = models.JSONField(default=dict, blank=True)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.UPLOADED, db_index=True)
     total_rows = models.PositiveIntegerField(default=0)
     valid_rows = models.PositiveIntegerField(default=0)
+    warning_rows = models.PositiveIntegerField(default=0)
     review_rows = models.PositiveIntegerField(default=0)
     error_rows = models.PositiveIntegerField(default=0)
-    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    processing_ms = models.PositiveIntegerField(default=0)
+    rollback_reason = models.TextField(blank=True, default="")
+    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="uploaded_batches")
+    rolled_back_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="rolled_back_batches")
     created_at = models.DateTimeField(auto_now_add=True)
     committed_at = models.DateTimeField(null=True, blank=True)
     rolled_back_at = models.DateTimeField(null=True, blank=True)
@@ -75,6 +92,12 @@ class ImportBatch(models.Model):
 
 
 class ImportRow(models.Model):
+    class MatchLevel(models.TextChoices):
+        EXACT_MATCH = "EXACT_MATCH", "Cocok Pasti"
+        HIGH_CONFIDENCE_POSSIBLE = "HIGH_CONFIDENCE_POSSIBLE", "Kemungkinan Tinggi"
+        UNCERTAIN = "UNCERTAIN", "Perlu Verifikasi"
+        NEW = "NEW", "Peserta Baru"
+
     class State(models.TextChoices):
         VALID = "VALID", "Valid"
         NEEDS_REVIEW = "NEEDS_REVIEW", "Perlu Review"
@@ -94,6 +117,7 @@ class ImportRow(models.Model):
     row_number = models.PositiveIntegerField()
     raw_data = models.JSONField(default=dict)
     normalized_data = models.JSONField(default=dict)
+    match_level = models.CharField(max_length=32, choices=MatchLevel.choices, default=MatchLevel.NEW)
     state = models.CharField(max_length=24, choices=State.choices, default=State.VALID, db_index=True)
     review_decision = models.CharField(max_length=24, choices=ReviewDecision.choices, default=ReviewDecision.PENDING)
     message = models.TextField(blank=True, default="")
@@ -103,6 +127,9 @@ class ImportRow(models.Model):
     )
     created_participant = models.ForeignKey(
         Participant, null=True, blank=True, on_delete=models.SET_NULL, related_name="import_creations"
+    )
+    created_screening = models.ForeignKey(
+        ScreeningRecord, null=True, blank=True, on_delete=models.SET_NULL, related_name="import_rows"
     )
     has_dependent_records = models.BooleanField(default=False)
 

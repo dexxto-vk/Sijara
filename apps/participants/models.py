@@ -1,5 +1,6 @@
-"""Models for flexible participants, grade 1-12 enrollments, reporting periods, and screening targets."""
+"""Models for flexible participants, grade 1-12 enrollments, reporting periods, targets, screening records, and change logs."""
 import uuid
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
 from apps.participants.normalizers import normalize_name
@@ -18,6 +19,10 @@ class Participant(models.Model):
         L = "L", "Laki-laki"
         P = "P", "Perempuan"
 
+    class SourceType(models.TextChoices):
+        MANUAL = "MANUAL", "Input Manual"
+        IMPORT = "IMPORT", "Import Spreadsheet"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     sijara_id = models.CharField(max_length=24, unique=True, db_index=True, editable=False)
     full_name = models.CharField(max_length=180)
@@ -33,7 +38,11 @@ class Participant(models.Model):
     kelurahan = models.CharField(max_length=100, blank=True, default="")
     kecamatan = models.CharField(max_length=100, blank=True, default="")
     phone = models.CharField(max_length=30, blank=True, default="")
+    source_type = models.CharField(max_length=15, choices=SourceType.choices, default=SourceType.MANUAL)
     source_batch_code = models.CharField(max_length=40, blank=True, default="", db_index=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="created_participants"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -77,6 +86,12 @@ class Participant(models.Model):
 class Enrollment(models.Model):
     """Historical school and grade (1-12 without subclass) membership for a participant."""
 
+    class Status(models.TextChoices):
+        ACTIVE = "ACTIVE", "Aktif"
+        TRANSFERRED = "TRANSFERRED", "Pindah Sekolah"
+        GRADUATED = "GRADUATED", "Lulus"
+        INACTIVE = "INACTIVE", "Nonaktif"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     participant = models.ForeignKey(Participant, on_delete=models.CASCADE, related_name="enrollments")
     school = models.ForeignKey(School, on_delete=models.PROTECT, related_name="enrollments")
@@ -84,6 +99,7 @@ class Enrollment(models.Model):
     school_year = models.CharField(max_length=16, default="2026/2027")
     valid_from = models.DateField(default=timezone.localdate)
     valid_to = models.DateField(null=True, blank=True)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.ACTIVE)
     is_current = models.BooleanField(default=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -97,12 +113,41 @@ class Enrollment(models.Model):
         return f"{self.participant.sijara_id} @ {self.school.name} ({grade_txt})"
 
 
-class ReportingPeriod(models.Model):
+class ParticipantChangeLog(models.Model):
+    """Field-level change history for participant profile traceability."""
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    code = models.CharField(max_length=24, unique=True)
+    participant = models.ForeignKey(Participant, on_delete=models.CASCADE, related_name="change_logs")
+    changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    field_name = models.CharField(max_length=60)
+    old_value = models.TextField(blank=True, default="")
+    new_value = models.TextField(blank=True, default="")
+    changed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-changed_at"]
+        verbose_name = "Riwayat Perubahan Peserta"
+        verbose_name_plural = "Riwayat Perubahan Peserta"
+
+
+class ReportingPeriod(models.Model):
+    class PeriodType(models.TextChoices):
+        MONTH = "MONTH", "Bulanan"
+        QUARTER = "QUARTER", "Triwulan"
+        SEMESTER = "SEMESTER", "Semester"
+        YEAR = "YEAR", "Tahun Kalender"
+        ACADEMIC_YEAR = "ACADEMIC_YEAR", "Tahun Ajaran"
+        CUSTOM = "CUSTOM", "Rentang Kustom"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    code = models.CharField(max_length=32, unique=True)
+    period_type = models.CharField(max_length=20, choices=PeriodType.choices, default=PeriodType.YEAR)
     year = models.PositiveSmallIntegerField(db_index=True)
     month = models.PositiveSmallIntegerField(null=True, blank=True)
-    label = models.CharField(max_length=80)
+    quarter = models.PositiveSmallIntegerField(null=True, blank=True)
+    semester = models.PositiveSmallIntegerField(null=True, blank=True)
+    academic_year = models.CharField(max_length=16, blank=True, default="")
+    label = models.CharField(max_length=100)
     start_date = models.DateField()
     end_date = models.DateField()
     is_active = models.BooleanField(default=True, db_index=True)
@@ -125,16 +170,19 @@ class TargetSet(models.Model):
     school = models.ForeignKey(School, on_delete=models.PROTECT, related_name="target_sets")
     period = models.ForeignKey(ReportingPeriod, on_delete=models.PROTECT, related_name="target_sets")
     instrument_code = models.CharField(max_length=40, default="MMYS_10_18")
+    grade = models.PositiveSmallIntegerField(choices=GRADE_CHOICES, null=True, blank=True)
     mode = models.CharField(max_length=20, choices=Mode.choices, default=Mode.AGGREGATE)
     target_count = models.PositiveIntegerField(null=True, blank=True)
+    source_info = models.CharField(max_length=160, blank=True, default="Input Puskesmas")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["school", "period", "instrument_code"],
-                name="uq_target_set_school_period_instrument",
+                fields=["school", "period", "instrument_code", "grade"],
+                name="uq_target_set_school_period_inst_grade",
             )
         ]
         ordering = ["school__name"]
@@ -159,6 +207,8 @@ class TargetMember(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     target_set = models.ForeignKey(TargetSet, on_delete=models.CASCADE, related_name="members")
     participant = models.ForeignKey(Participant, on_delete=models.PROTECT, related_name="target_memberships")
+    grade = models.PositiveSmallIntegerField(choices=GRADE_CHOICES, null=True, blank=True)
+    academic_year = models.CharField(max_length=16, default="2026/2027")
     eligibility_status = models.CharField(max_length=20, choices=Eligibility.choices, default=Eligibility.ELIGIBLE)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -171,3 +221,58 @@ class TargetMember(models.Model):
         ]
         verbose_name = "Anggota Sasaran"
         verbose_name_plural = "Anggota Sasaran"
+
+
+class ScreeningRecord(models.Model):
+    """Raw screening encounter structure (S2 stores raw responses & traceability; S3 adds scoring engine)."""
+
+    class Source(models.TextChoices):
+        MANUAL = "MANUAL", "Input Manual"
+        IMPORT = "IMPORT", "Import Spreadsheet"
+
+    class VerificationStatus(models.TextChoices):
+        PENDING = "PENDING", "Menunggu Skoring (S3)"
+        VERIFIED = "VERIFIED", "Terverifikasi"
+        NEEDS_REVIEW = "NEEDS_REVIEW", "Perlu Verifikasi"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    screening_code = models.CharField(max_length=32, unique=True, db_index=True, editable=False)
+    participant = models.ForeignKey(Participant, on_delete=models.PROTECT, related_name="screening_records")
+    school = models.ForeignKey(School, on_delete=models.PROTECT, related_name="screening_records")
+    period = models.ForeignKey(ReportingPeriod, on_delete=models.PROTECT, related_name="screening_records")
+    screening_date = models.DateField(default=timezone.localdate, db_index=True)
+    instrument_code = models.CharField(max_length=40, default="MMYS_10_18", db_index=True)
+    instrument_version = models.CharField(max_length=24, default="v1.0")
+    raw_responses = models.JSONField(default=dict, blank=True)
+    consent_given = models.BooleanField(default=True)
+    bnba_age_range = models.CharField(max_length=16, blank=True, default="")
+    age_estimated = models.BooleanField(default=False)
+    source = models.CharField(max_length=15, choices=Source.choices, default=Source.MANUAL, db_index=True)
+    import_batch_code = models.CharField(max_length=40, blank=True, default="", db_index=True)
+    verification_status = models.CharField(
+        max_length=20, choices=VerificationStatus.choices, default=VerificationStatus.PENDING, db_index=True
+    )
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-screening_date", "-created_at"]
+        indexes = [
+            models.Index(fields=["school", "screening_date"]),
+            models.Index(fields=["participant", "screening_date"]),
+        ]
+        verbose_name = "Catatan Skrining"
+        verbose_name_plural = "Catatan Skrining"
+
+    def save(self, *args, **kwargs):
+        if not self.screening_code:
+            seq = ScreeningRecord.objects.count() + 1
+            candidate = f"SCR-{timezone.localdate().year}-{seq:05d}"
+            while ScreeningRecord.objects.filter(screening_code=candidate).exists():
+                seq += 1
+                candidate = f"SCR-{timezone.localdate().year}-{seq:05d}"
+            self.screening_code = candidate
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return f"{self.screening_code} · {self.participant.sijara_id}"

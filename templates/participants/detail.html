@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}{{ participant.sijara_id }} | SIJARA{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+  <div>
+    <h1 class="h3 fw-bold mb-0">{{ participant.sijara_id }} · {{ participant.full_name }}</h1>
+    <p class="small text-muted mb-0">Sumber: {{ participant.get_source_type_display }} {% if participant.source_batch_code %}({{ participant.source_batch_code }}){% endif %} · Dibuat {{ participant.created_at|date:"d/m/Y H:i" }}</p>
+  </div>
+  <a href="{% url 'participants:list' %}" class="btn btn-outline-secondary btn-sm">Kembali ke Daftar</a>
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-6">
+    <div class="sijara-card p-3 mb-4">
+      <h2 class="h6 fw-bold mb-3">Perbarui Profil Peserta</h2>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="form_action" value="edit_profile">
+        <div class="mb-2 small"><strong>Status NIK saat ini:</strong> {{ participant.get_nik_status_display }}</div>
+        {% for field in edit_form %}
+          <div class="mb-2">
+            <label class="form-label small fw-semibold mb-1">{{ field.label }}</label>
+            {{ field }}
+            {% if field.errors %}<div class="text-danger small">{{ field.errors }}</div>{% endif %}
+          </div>
+        {% endfor %}
+        <button type="submit" class="btn btn-sijara btn-sm mt-2">Simpan Perubahan Profil</button>
+      </form>
+    </div>
+
+    <div class="sijara-card p-3">
+      <h2 class="h6 fw-bold mb-3">Riwayat Perubahan Profil</h2>
+      <div class="table-responsive">
+        <table class="table table-sm mb-0">
+          <thead><tr><th>Waktu</th><th>Kolom</th><th>Sebelum &rarr; Sesudah</th></tr></thead>
+          <tbody>
+            {% for ch in change_logs %}
+            <tr>
+              <td class="small text-nowrap">{{ ch.changed_at|date:"d/m/Y H:i" }}</td>
+              <td class="small fw-semibold">{{ ch.field_name }}</td>
+              <td class="small">{{ ch.old_value|default:"-" }} &rarr; {{ ch.new_value|default:"-" }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="3" class="text-muted small text-center py-2">Belum ada perubahan tercatat.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-6">
+    <div class="sijara-card p-3 mb-4">
+      <h2 class="h6 fw-bold mb-3">Riwayat Sekolah &amp; Pindah Sekolah</h2>
+      <div class="table-responsive mb-3">
+        <table class="table table-sm mb-0">
+          <thead><tr><th>Sekolah</th><th>Kelas</th><th>Mulai</th><th>Status</th></tr></thead>
+          <tbody>
+            {% for en in enrollments %}
+            <tr>
+              <td class="small fw-semibold">{{ en.school.name }}</td>
+              <td class="small">Kelas {{ en.grade|default:"-" }}</td>
+              <td class="small">{{ en.valid_from|date:"d/m/Y" }}</td>
+              <td><span class="badge text-bg-light border">{{ en.get_status_display }}</span></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <form method="post" class="border-top pt-3">
+        {% csrf_token %}
+        <input type="hidden" name="form_action" value="transfer_school">
+        <div class="small fw-bold mb-2">Catat Pindah Sekolah / Kenaikan Jenjang</div>
+        {% for field in transfer_form %}
+          <div class="mb-2">
+            <label class="form-label small fw-semibold mb-1">{{ field.label }}</label>
+            {{ field }}
+          </div>
+        {% endfor %}
+        <button type="submit" class="btn btn-outline-secondary btn-sm">Simpan Riwayat Sekolah Baru</button>
+      </form>
+    </div>
+
+    <div class="sijara-card p-3">
+      <h2 class="h6 fw-bold mb-3">Catatan Skrining ({{ screenings.count }})</h2>
+      <div class="table-responsive mb-3">
+        <table class="table table-sm mb-0">
+          <thead><tr><th>Kode</th><th>Tanggal</th><th>Instrumen</th><th>Usia BNBA</th><th>Status</th></tr></thead>
+          <tbody>
+            {% for sc in screenings %}
+            <tr>
+              <td class="small fw-semibold">{{ sc.screening_code }}</td>
+              <td class="small">{{ sc.screening_date|date:"d/m/Y" }}</td>
+              <td class="small">{{ sc.instrument_code }}</td>
+              <td class="small">{{ sc.bnba_age_range }} {% if sc.age_estimated %}(est.){% endif %}</td>
+              <td><span class="badge text-bg-light border">{{ sc.get_verification_status_display }}</span></td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="5" class="text-muted small text-center py-2">Belum ada catatan skrining.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <form method="post" class="border-top pt-3">
+        {% csrf_token %}
+        <input type="hidden" name="form_action" value="record_screening">
+        <div class="small fw-bold mb-2">Catat Pertemuan Skrining Baru (Tidak Menimpa Riwayat Lama)</div>
+        {% for field in screening_form %}
+          <div class="mb-2">
+            {% if field.field.widget.input_type == 'checkbox' %}
+              <div class="form-check">
+                {{ field }} <label class="form-check-label small" for="{{ field.id_for_label }}">{{ field.label }}</label>
+              </div>
+            {% else %}
+              <label class="form-label small fw-semibold mb-1">{{ field.label }}</label>
+              {{ field }}
+            {% endif %}
+          </div>
+        {% endfor %}
+        <button type="submit" class="btn btn-sijara btn-sm">Simpan Catatan Skrining</button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
