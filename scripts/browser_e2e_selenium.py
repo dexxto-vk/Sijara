@@ -268,7 +268,7 @@ def main() -> int:
                 "import_center_desktop",
                 "/import/",
                 ["main", "table"],
-                ["Import", "SMPN Cilandak E2E"],
+                ["Import", "IMP-E2E-001", "synthetic_e2e_import.xlsx"],
                 "09_import_center.png",
             ),
             (
