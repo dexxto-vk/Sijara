@@ -250,9 +250,9 @@ def migrate_legacy_ledger_to_external(
         tmp_c = dst_c.with_suffix(".migrating.tmp")
         shutil.copy2(src_l, tmp_l)
         shutil.copy2(src_c, tmp_c)
-        with tmp_l.open("rb") as fh:
+        with tmp_l.open("r+b") as fh:
             os.fsync(fh.fileno())
-        with tmp_c.open("rb") as fh:
+        with tmp_c.open("r+b") as fh:
             os.fsync(fh.fileno())
         os.replace(tmp_l, dst_l)
         os.replace(tmp_c, dst_c)

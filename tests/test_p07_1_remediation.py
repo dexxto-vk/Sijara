@@ -332,8 +332,17 @@ def test_p0_4_encrypted_backup_tamper_rotation_and_reconcile_deletions(tmp_path)
     )
 
     # P07.3 hardened: --allow-missing-ledger MUST fail closed when DB already contains DeletionManifest!
+    missing_l = tmp_path / "absent_ledger.jsonl"
+    missing_c = tmp_path / "absent_ledger.checkpoint.json"
     with pytest.raises(CommandError, match="RECONCILE LEDGER ERROR"):
-        call_command("reconcile_deletions", "--allow-missing-ledger")
+        call_command(
+            "reconcile_deletions",
+            "--allow-missing-ledger",
+            "--ledger-path",
+            str(missing_l),
+            "--checkpoint-path",
+            str(missing_c),
+        )
 
     # With verified external deletion ledger: check-only fails on reintroduction, --apply removes it cleanly
     from apps.retention.deletion_ledger import append_deletion_entries

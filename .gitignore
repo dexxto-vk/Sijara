@@ -13,3 +13,4 @@ staticfiles/
 *.xls
 *.csv
 !tests/fixtures/*.csv
+external_governance/

@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -480,6 +481,7 @@ def test_p07_3_real_routes_mfa_mmys_chart_privacy_and_navbar_logos():
     assert chart_payload["depression"] == [None, None, 0]
 
 
+@pytest.mark.skipif(shutil.which("sh") is None, reason="POSIX sh tidak tersedia di lingkungan Windows")
 def test_p07_3_restore_sh_blocks_ledger_inside_private_storage(tmp_path):
     """restore.sh MUST fail closed if DELETION_LEDGER_PATH is inside PRIVATE_STORAGE_ROOT."""
     repo_root = Path(__file__).resolve().parent.parent
