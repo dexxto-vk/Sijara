@@ -266,6 +266,72 @@ PYEOF
     fi
 fi
 
+echo "[RESTORE] Phase 2b-verify: Verifying live PostgreSQL cluster & database OID isolation between staging and target..."
+if ! "${PYTHON_BIN}" - "${DATABASE_URL}" "${EFFECTIVE_STAGING_DB_URL}" << 'PYEOF'
+import subprocess, sys, urllib.parse as u
+
+target_url = sys.argv[1]
+staging_url = sys.argv[2]
+
+if not staging_url or not staging_url.strip():
+    print("[RESTORE] BLOCKED (fail-closed): URL database staging kosong.", file=sys.stderr)
+    sys.exit(2)
+
+ps = u.urlparse(staging_url)
+if not ps.path.lstrip("/"):
+    print("[RESTORE] BLOCKED (fail-closed): Nama database staging tidak valid.", file=sys.stderr)
+    sys.exit(2)
+
+identity_sql = (
+    "SELECT "
+    "(SELECT system_identifier::text FROM pg_control_system()) || '|' || "
+    "COALESCE(inet_server_addr()::text, 'unix') || ':' || COALESCE(inet_server_port()::text, '0') || '|' || "
+    "current_database() || '|' || "
+    "(SELECT oid::text FROM pg_database WHERE datname = current_database());"
+)
+
+def fetch_identity(db_url: str, label: str) -> tuple[str, str, str, str]:
+    proc = subprocess.run(
+        ["psql", db_url, "-v", "ON_ERROR_STOP=1", "-t", "-A", "-c", identity_sql],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        print(
+            f"[RESTORE] BLOCKED (fail-closed): Tidak dapat membuktikan identitas live database {label} "
+            f"(psql rc={proc.returncode}): {proc.stderr.strip()}",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    raw = proc.stdout.strip().splitlines()[-1].strip() if proc.stdout.strip() else ""
+    parts = raw.split("|")
+    if len(parts) != 4 or not parts[0] or not parts[2] or not parts[3]:
+        print(f"[RESTORE] BLOCKED (fail-closed): Identitas database {label} tidak lengkap: '{raw}'", file=sys.stderr)
+        sys.exit(2)
+    return parts[0], parts[1], parts[2], parts[3]
+
+t_sysid, t_addr, t_db, t_oid = fetch_identity(target_url, "target")
+s_sysid, s_addr, s_db, s_oid = fetch_identity(staging_url, "staging")
+
+if t_sysid == s_sysid and (t_oid == s_oid or t_db == s_db):
+    print(
+        f"[RESTORE] BLOCKED (fail-closed): Database staging ('{s_db}', oid={s_oid}, cluster={s_sysid}) "
+        f"mengarah ke database target yang sama ('{t_db}', oid={t_oid}, cluster={t_sysid})! "
+        "Menolak pg_restore untuk melindungi database target.",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
+print(
+    f"[RESTORE] Staging isolation verified: staging=({s_db}, oid={s_oid}, cluster={s_sysid}) "
+    f"!= target=({t_db}, oid={t_oid}, cluster={t_sysid})"
+)
+PYEOF
+then
+    exit 2
+fi
+
 echo "[RESTORE] Phase 2c: Restoring dump into isolated staging database..."
 pg_restore --clean --if-exists --no-owner --no-privileges \
     --dbname="${EFFECTIVE_STAGING_DB_URL}" \

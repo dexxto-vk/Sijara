@@ -522,3 +522,297 @@ def test_p07_3_restore_sh_blocks_ledger_inside_private_storage(tmp_path):
     )
     assert proc.returncode != 0
     assert "berada di dalam PRIVATE_STORAGE_ROOT" in proc.stderr
+
+
+def test_p07_3_r2_ledger_pair_verification_blocks_append_without_mutating_evidence(tmp_path):
+    """
+    Finding 1: append_deletion_entries MUST require verified (ledger, checkpoint) pair before append.
+    - Legitimate first init (neither exists) succeeds at seq=1.
+    - Missing ledger with existing checkpoint -> FAILS CLOSED; checkpoint bytes & SHA-256 unchanged.
+    - Empty (0-byte) ledger with existing checkpoint -> FAILS CLOSED; both files unchanged.
+    - Missing checkpoint with existing non-empty ledger -> FAILS CLOSED; ledger bytes & SHA-256 unchanged.
+    - Stale/corrupt checkpoint with existing ledger -> FAILS CLOSED; both files unchanged.
+    """
+    lpath = tmp_path / "ext" / "deletion_ledger.jsonl"
+    cpath = tmp_path / "ext" / "deletion_ledger.checkpoint.json"
+
+    with override_settings(DELETION_LEDGER_HMAC_KEY="p073r2-pair-key"):
+        r1 = append_deletion_entries(
+            items=[{
+                "entity_type": "SCREENING_RECORD",
+                "record_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                "event_type": EVENT_RETENTION_PURGE,
+                "reason_ref": "INIT-001",
+            }],
+            ledger_path=lpath,
+            checkpoint_path=cpath,
+        )
+        assert r1["last_seq"] == 1 and lpath.exists() and cpath.exists()
+        orig_ledger_bytes = lpath.read_bytes()
+        orig_cp_bytes = cpath.read_bytes()
+        orig_ledger_sha = hashlib.sha256(orig_ledger_bytes).hexdigest()
+        orig_cp_sha = hashlib.sha256(orig_cp_bytes).hexdigest()
+
+        # Missing ledger while checkpoint exists -> FAIL CLOSED, zero mutation to checkpoint, no new ledger
+        lpath.unlink()
+        with pytest.raises(ValidationError, match="hilang"):
+            append_deletion_entries(
+                items=[{
+                    "entity_type": "SCREENING_RECORD",
+                    "record_id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+                    "event_type": EVENT_RETENTION_PURGE,
+                    "reason_ref": "FORGE-NEW-CHAIN",
+                }],
+                ledger_path=lpath,
+                checkpoint_path=cpath,
+            )
+        assert not lpath.exists()
+        assert hashlib.sha256(cpath.read_bytes()).hexdigest() == orig_cp_sha
+
+        # Empty (0-byte) ledger while checkpoint exists -> FAIL CLOSED, both unchanged
+        lpath.write_bytes(b"")
+        with pytest.raises(ValidationError, match="kosong"):
+            append_deletion_entries(
+                items=[{
+                    "entity_type": "SCREENING_RECORD",
+                    "record_id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+                    "event_type": EVENT_RETENTION_PURGE,
+                    "reason_ref": "TRUNCATED-CHAIN",
+                }],
+                ledger_path=lpath,
+                checkpoint_path=cpath,
+            )
+        assert lpath.read_bytes() == b""
+        assert hashlib.sha256(cpath.read_bytes()).hexdigest() == orig_cp_sha
+
+        # Missing checkpoint while non-empty ledger exists -> FAIL CLOSED, ledger byte-identical, no checkpoint created
+        lpath.write_bytes(orig_ledger_bytes)
+        cpath.unlink()
+        with pytest.raises(ValidationError, match="checkpoint independen hilang"):
+            append_deletion_entries(
+                items=[{
+                    "entity_type": "SCREENING_RECORD",
+                    "record_id": "dddddddd-dddd-dddd-dddd-dddddddddddd",
+                    "event_type": EVENT_RETENTION_PURGE,
+                    "reason_ref": "NO-CHECKPOINT",
+                }],
+                ledger_path=lpath,
+                checkpoint_path=cpath,
+            )
+        assert not cpath.exists()
+        assert hashlib.sha256(lpath.read_bytes()).hexdigest() == orig_ledger_sha
+
+        # Stale/corrupt checkpoint while ledger exists -> FAIL CLOSED, neither file modified
+        cpath.write_text(
+            json.dumps({
+                "schema_version": "1.1",
+                "last_verified_seq": 0,
+                "last_verified_hash": "GENESIS",
+                "checkpoint_timestamp_utc": "2026-01-01T00:00:00+00:00",
+                "key_id": "lk1",
+                "checkpoint_hmac": "0" * 64,
+            }),
+            encoding="utf-8",
+        )
+        stale_cp_sha = hashlib.sha256(cpath.read_bytes()).hexdigest()
+        with pytest.raises(ValidationError):
+            append_deletion_entries(
+                items=[{
+                    "entity_type": "SCREENING_RECORD",
+                    "record_id": "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+                    "event_type": EVENT_RETENTION_PURGE,
+                    "reason_ref": "STALE-CP",
+                }],
+                ledger_path=lpath,
+                checkpoint_path=cpath,
+            )
+        assert hashlib.sha256(lpath.read_bytes()).hexdigest() == orig_ledger_sha
+        assert hashlib.sha256(cpath.read_bytes()).hexdigest() == stale_cp_sha
+
+
+@pytest.mark.django_db(transaction=True)
+def test_p07_3_r2_outer_transaction_purge_rejected_and_internal_rollback_aborts_intent(tmp_path):
+    """
+    Finding 2:
+    - Real purge inside an outer transaction.atomic() is rejected BEFORE any DB or ledger mutation.
+    - Internal DB rollback inside execute_authorized_purge writes durable PURGE_ABORTED and preserves record.
+    - Crash after DB commit leaves unresolved PURGE_INTENT -> reconcile_deletions --verify-only stops (fail-closed).
+    """
+    from unittest.mock import patch
+
+    from django.db import transaction
+
+    from apps.retention.models import DeletionManifest
+
+    lpath = tmp_path / "ext" / "deletion_ledger.jsonl"
+    cpath = tmp_path / "ext" / "deletion_ledger.checkpoint.json"
+    priv_dir = tmp_path / "priv"
+    priv_dir.mkdir(parents=True)
+
+    with override_settings(
+        SIJARA_ENVIRONMENT="SIMULATION",
+        PRIVATE_STORAGE_ROOT=priv_dir,
+        DELETION_LEDGER_PATH=lpath,
+        DELETION_LEDGER_CHECKPOINT_PATH=cpath,
+        DELETION_LEDGER_HMAC_KEY="p073r2-outer-tx-key",
+    ):
+        admin = _mk_user("r2_tx@sijara.local", User.Role.ADMIN, "R2 TX Admin")
+        sch = School.objects.create(npsn="20107744", name="SMPN R2 TX", kelurahan="Cilandak Barat")
+        p2023 = ReportingPeriod.objects.create(
+            code="R2TX-2023", year=2023, label="2023", start_date=datetime.date(2023, 1, 1), end_date=datetime.date(2023, 12, 31)
+        )
+        part = Participant.objects.create(sijara_id="SJR-R2TX-001", full_name="Siswa R2 TX", normalized_name="siswa r2 tx")
+        scr = ScreeningRecord.objects.create(
+            screening_code="SCR-R2TX-001", participant=part, school=sch, period=p2023,
+            screening_date=datetime.date(2023, 4, 10), created_by=admin,
+        )
+        batch = create_retention_batch(admin_user=admin, reference_year=2026, is_dry_run=False)
+        create_retention_export(actor=admin, batch=batch)
+        generate_purge_preview(admin_user=admin, batch=batch)
+
+        # 1. Outer transaction MUST be rejected before any mutation
+        with transaction.atomic():
+            with pytest.raises(ValidationError, match="transaksi DB luar"):
+                execute_authorized_purge(admin_user=admin, batch=batch, justification="Blocked outer tx", dry_run=False)
+        assert ScreeningRecord.objects.filter(pk=scr.pk).exists()
+        assert not lpath.exists() and not cpath.exists()
+
+        # 2. Internal DB rollback -> PURGE_ABORTED written, record preserved
+        with patch.object(DeletionManifest.objects, "create", side_effect=RuntimeError("Simulated DB commit failure")):
+            with pytest.raises(RuntimeError, match="Simulated DB commit failure"):
+                execute_authorized_purge(admin_user=admin, batch=batch, justification="Internal rollback", dry_run=False)
+        assert ScreeningRecord.objects.filter(pk=scr.pk).exists()
+        st = verify_deletion_ledger(ledger_path=lpath, checkpoint_path=cpath)
+        assert [e["event_type"] for e in st["entries"]] == ["PURGE_INTENT", EVENT_PURGE_ABORTED]
+
+        # 3. Crash after DB commit before PURGE_COMMITTED -> restore --verify-only MUST fail closed!
+        with pytest.raises(RuntimeError, match="after DB commit"):
+            execute_authorized_purge(
+                admin_user=admin, batch=batch, justification="Crash commit boundary", dry_run=False, _crash_after_db_commit=True
+            )
+        assert not ScreeningRecord.objects.filter(pk=scr.pk).exists()
+        with pytest.raises(CommandError, match="PURGE_INTENT"):
+            call_command("reconcile_deletions", "--verify-only", "--ledger-path", str(lpath), "--checkpoint-path", str(cpath))
+
+
+@pytest.mark.django_db
+def test_p07_3_r2_upgrade_from_authentic_v082_artifacts(tmp_path):
+    """
+    Authentic upgrade verification from v0.8.2:
+    Uses genuine v0.8.2-format artifacts (schema 1.0 ledger + checkpoint inside PRIVATE_STORAGE_ROOT/governance*,
+    v0.8.2 DeletionManifest, active CaseDocument attachment, and v0.8.2 backup tar containing legacy governance files),
+    then verifies upgrade reconciliation, migration outside PRIVATE_STORAGE_ROOT, attachment hash, and chain continuation.
+    """
+    import hmac as hmac_mod
+    import tarfile
+
+    from apps.retention.crypto import sha256_hex
+    from apps.retention.models import DeletionManifest
+
+    priv_dir = tmp_path / "priv_v082"
+    ext_dir = tmp_path / "external_governance"
+    (priv_dir / "cases").mkdir(parents=True)
+    (priv_dir / "governance").mkdir(parents=True)
+    (priv_dir / "governance_checkpoints").mkdir(parents=True)
+
+    hmac_key = "v082-upgrade-hmac-key"
+    admin = _mk_user("upg_v082@sijara.local", User.Role.ADMIN, "Upgrade Admin")
+    sch = School.objects.create(npsn="20107755", name="SMPN Upgrade v082", kelurahan="Cilandak Barat")
+    per = ReportingPeriod.objects.create(
+        code="UPG-2026", year=2026, label="2026", start_date=datetime.date(2026, 1, 1), end_date=datetime.date(2026, 12, 31)
+    )
+    part = Participant.objects.create(sijara_id="SJR-UPG-001", full_name="Peserta Aktif v082", normalized_name="peserta aktif v082")
+    case = FollowUpCase.objects.create(
+        participant=part, school=sch, reporting_period=per, status=FollowUpCase.Status.FOLLOW_UP_IN_PROGRESS, created_by=admin
+    )
+    att_bytes = b"authentic-v082-case-attachment-content"
+    att_sha = hashlib.sha256(att_bytes).hexdigest()
+    (priv_dir / "cases" / "v082_doc.txt").write_bytes(att_bytes)
+    CaseDocument.objects.create(
+        case=case,
+        original_filename="v082_doc.txt",
+        stored_relative_path="cases/v082_doc.txt",
+        file_extension=".txt",
+        file_size=len(att_bytes),
+        sha256_hash=att_sha,
+        uploaded_by=admin,
+    )
+
+    purged_id = "99999999-9999-9999-9999-999999999999"
+    pe = {"screenings": [purged_id], "screening_results": [], "risk_indicators": []}
+    DeletionManifest.objects.create(
+        purged_entities=pe,
+        total_purged_count=1,
+        manifest_sha256=sha256_hex(json.dumps(pe, sort_keys=True).encode("utf-8")),
+        authorized_by=admin,
+    )
+
+    entry_body = {
+        "entry_id": "v082-entry-0001",
+        "seq": 1,
+        "timestamp_utc": "2026-12-01T02:00:00+00:00",
+        "entity_type": "SCREENING_RECORD",
+        "record_id": purged_id,
+        "event_type": "RETENTION_PURGE",
+        "reason_ref": "RET-V082-001",
+        "prev_hash": "GENESIS",
+        "key_id": "lk1",
+    }
+    canon_entry = json.dumps(entry_body, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    entry_hmac = hmac_mod.new(hmac_key.encode("utf-8"), canon_entry, hashlib.sha256).hexdigest()
+    v082_entry = {**entry_body, "entry_hmac": entry_hmac}
+
+    cp_body = {
+        "schema_version": "1.0",
+        "last_verified_seq": 1,
+        "last_verified_hash": entry_hmac,
+        "checkpoint_timestamp_utc": "2026-12-01T02:00:01+00:00",
+        "key_id": "lk1",
+    }
+    canon_cp = json.dumps(cp_body, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    cp_hmac = hmac_mod.new(hmac_key.encode("utf-8"), canon_cp, hashlib.sha256).hexdigest()
+    v082_cp = {**cp_body, "checkpoint_hmac": cp_hmac}
+
+    leg_l = priv_dir / "governance" / "deletion_ledger.jsonl"
+    leg_c = priv_dir / "governance_checkpoints" / "deletion_ledger.checkpoint.json"
+    leg_l.write_text(json.dumps(v082_entry, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
+    leg_c.write_text(json.dumps(v082_cp, indent=2, sort_keys=True), encoding="utf-8")
+
+    v082_tar = tmp_path / "v082_private_storage.tar.gz"
+    with tarfile.open(v082_tar, mode="w:gz") as tf:
+        tf.add(priv_dir / "cases" / "v082_doc.txt", arcname="cases/v082_doc.txt")
+        tf.add(leg_l, arcname="governance/deletion_ledger.jsonl")
+        tf.add(leg_c, arcname="governance_checkpoints/deletion_ledger.checkpoint.json")
+
+    new_l = ext_dir / "deletion_ledger.jsonl"
+    new_c = ext_dir / "checkpoints" / "deletion_ledger.checkpoint.json"
+
+    with override_settings(
+        PRIVATE_STORAGE_ROOT=priv_dir,
+        DELETION_LEDGER_DIR=ext_dir,
+        DELETION_LEDGER_PATH=new_l,
+        DELETION_LEDGER_CHECKPOINT_PATH=new_c,
+        DELETION_LEDGER_HMAC_KEY=hmac_key,
+    ):
+        call_command("reconcile_deletions", "--verify-attachments", "--private-storage-root", str(priv_dir))
+        call_command("reconcile_deletions", "--migrate-legacy-ledger")
+        assert new_l.exists() and new_c.exists()
+
+        extracted_dir = tmp_path / "extracted_v082"
+        cnt = safe_extract_private_storage_tar(v082_tar, extracted_dir)
+        assert cnt == 1
+        assert not (extracted_dir / "governance" / "deletion_ledger.jsonl").exists()
+        assert hashlib.sha256((extracted_dir / "cases" / "v082_doc.txt").read_bytes()).hexdigest() == att_sha
+
+        r2 = append_deletion_entries(
+            items=[{
+                "entity_type": "SCREENING_RECORD",
+                "record_id": "88888888-8888-8888-8888-888888888888",
+                "event_type": EVENT_RETENTION_PURGE,
+                "reason_ref": "POST-UPGRADE-002",
+            }],
+        )
+        assert r2["last_seq"] == 2
+        assert r2["entries"][0]["prev_hash"] == entry_hmac
+        st = verify_deletion_ledger()
+        assert st["verified"] is True and st["last_seq"] == 2

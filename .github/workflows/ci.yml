@@ -196,12 +196,49 @@ jobs:
           echo "sentinel-target-b" > /tmp/sijara_ci_priv_b/cases/sentinel.txt
           SENTINEL_HASH=$(sha256sum /tmp/sijara_ci_priv_b/cases/sentinel.txt | awk '{print $1}')
 
-          # Negative check: missing ledger MUST fail non-zero and leave target DB B & sentinel file untouched
+          # Pre-seed a sentinel DB record in target DB B to prove failed restores NEVER touch target DB or files
+          python - << 'EOF'
+          import django; django.setup()
+          from apps.schools.models import School
+          School.objects.create(npsn="20100099", name="SMPN Target B Sentinel CI", kelurahan="Cilandak Barat")
+          EOF
+
+          # Negative check 1: missing ledger MUST fail non-zero and leave target DB B & sentinel file untouched
           if sh deploy/scripts/restore.sh "$PKG" "$MAN" --confirm-destructive-restore --expected-db-name sijara_dr_b --expected-db-host 127.0.0.1 --ledger-path /tmp/does_not_exist.jsonl --checkpoint-path "$DELETION_LEDGER_CHECKPOINT_PATH"; then
             echo "ERROR: restore.sh succeeded with missing ledger!" >&2
             exit 1
           fi
           test "$(sha256sum /tmp/sijara_ci_priv_b/cases/sentinel.txt | awk '{print $1}')" = "$SENTINEL_HASH"
+
+          # Negative check 2: wrong HMAC MUST fail non-zero and leave target DB B & sentinel file untouched
+          if DELETION_LEDGER_HMAC_KEY="wrong-ci-hmac-key" sh deploy/scripts/restore.sh "$PKG" "$MAN" --confirm-destructive-restore --expected-db-name sijara_dr_b --expected-db-host 127.0.0.1 --ledger-path "$DELETION_LEDGER_PATH" --checkpoint-path "$DELETION_LEDGER_CHECKPOINT_PATH"; then
+            echo "ERROR: restore.sh succeeded with wrong HMAC!" >&2
+            exit 1
+          fi
+          test "$(sha256sum /tmp/sijara_ci_priv_b/cases/sentinel.txt | awk '{print $1}')" = "$SENTINEL_HASH"
+
+          # Negative check 3: stale checkpoint MUST fail non-zero and leave target DB B & sentinel file untouched
+          cp "$DELETION_LEDGER_CHECKPOINT_PATH" /tmp/sijara_ci_checkpoints/cp_valid.bak
+          python -c "import json,pathlib; p=pathlib.Path('$DELETION_LEDGER_CHECKPOINT_PATH'); d=json.loads(p.read_text()); d['last_verified_seq']=0; p.write_text(json.dumps(d))"
+          if sh deploy/scripts/restore.sh "$PKG" "$MAN" --confirm-destructive-restore --expected-db-name sijara_dr_b --expected-db-host 127.0.0.1 --ledger-path "$DELETION_LEDGER_PATH" --checkpoint-path "$DELETION_LEDGER_CHECKPOINT_PATH"; then
+            echo "ERROR: restore.sh succeeded with stale checkpoint!" >&2
+            exit 1
+          fi
+          mv /tmp/sijara_ci_checkpoints/cp_valid.bak "$DELETION_LEDGER_CHECKPOINT_PATH"
+          test "$(sha256sum /tmp/sijara_ci_priv_b/cases/sentinel.txt | awk '{print $1}')" = "$SENTINEL_HASH"
+
+          # Negative check 4: --staging-database-url pointing to SAME target DB via DIFFERENT URL (localhost + query params) MUST fail non-zero!
+          if sh deploy/scripts/restore.sh "$PKG" "$MAN" --confirm-destructive-restore --expected-db-name sijara_dr_b --expected-db-host 127.0.0.1 --staging-database-url "postgres://sijara:sijara_ci_password@localhost:5432/sijara_dr_b?application_name=same_target_alias" --ledger-path "$DELETION_LEDGER_PATH" --checkpoint-path "$DELETION_LEDGER_CHECKPOINT_PATH"; then
+            echo "ERROR: restore.sh succeeded when staging DB pointed to same target DB via alias URL!" >&2
+            exit 1
+          fi
+          test "$(sha256sum /tmp/sijara_ci_priv_b/cases/sentinel.txt | awk '{print $1}')" = "$SENTINEL_HASH"
+          python - << 'EOF'
+          import django; django.setup()
+          from apps.schools.models import School
+          assert list(School.objects.values_list("name", flat=True)) == ["SMPN Target B Sentinel CI"], "Target DB B was mutated by failed restore!"
+          print("ALL 4 NEGATIVE RESTORE CHECKS PASSED (missing ledger, wrong HMAC, stale checkpoint, staging==target alias URL): target DB & sentinel hash 100% identical!")
+          EOF
 
           # T2: Valid isolated restore into DB B WITHOUT access to origin DB A (already dropped!)
           sh deploy/scripts/restore.sh "$PKG" "$MAN" \

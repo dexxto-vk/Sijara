@@ -241,7 +241,7 @@ def test_s7_security_headers_csp_no_cdn_open_redirect_path_traversal_and_healthz
     assert h_data["version"] == "0.8.2"
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_s7_end_to_end_workflows_a_through_i(s7_users, tmp_path):
     """Integrated E2E verification across Workflows A, B, D, E, F, G, H, and I."""
     school_a = s7_users["school_a"]

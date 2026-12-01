@@ -19,7 +19,6 @@ from apps.notifications.services import notify_role
 from apps.participants.models import ScreeningRecord
 from apps.retention.crypto import sha256_hex
 from apps.retention.deletion_ledger import (
-    append_deletion_entries,
     ledger_file_lock,
     record_purge_aborted,
     record_purge_committed,
@@ -177,7 +176,15 @@ def execute_authorized_purge(
     if not (justification or "").strip():
         raise ValidationError("Justifikasi tertulis wajib diisi sebelum eksekusi purge.")
 
-    in_outer_atomic = connection.in_atomic_block
+    # Fail closed BEFORE any DB or ledger mutation if called inside an outer DB transaction:
+    # an outer transaction prevents guaranteeing two-phase write-ahead PURGE_INTENT -> DB commit -> PURGE_COMMITTED durability.
+    if not dry_run and connection.in_atomic_block:
+        raise ValidationError(
+            "Eksekusi purge permanen tidak diizinkan di dalam blok transaksi DB luar (transaction.atomic) "
+            "karena memotong jaminan durabilitas two-phase deletion ledger (fail-closed). "
+            "Jalankan execute_authorized_purge di luar transaksi luar."
+        )
+
     intent_id = f"INT-{batch.batch_code}-{uuid.uuid4().hex[:10].upper()}"
     intent_written = False
     db_committed = False
@@ -316,8 +323,8 @@ def execute_authorized_purge(
                 }
                 manifest_sha = sha256_hex(json.dumps(purged_payload, sort_keys=True).encode("utf-8"))
 
-                # Step 1 (Write-Ahead): durably record PURGE_INTENT BEFORE DB commit when running standalone
-                if not in_outer_atomic and local_items:
+                # Step 1 (Write-Ahead): ALWAYS durably record PURGE_INTENT BEFORE DB commit
+                if local_items:
                     record_purge_intent(
                         intent_id=intent_id,
                         batch_code=locked_batch.batch_code,
@@ -394,7 +401,7 @@ def execute_authorized_purge(
             dry_result, ledger_items, purged_screening_ids, excluded_changed, del_manifest_code, batch_code = _run_db_phase()
             if dry_result is not None:
                 return dry_result
-            db_committed = not in_outer_atomic
+            db_committed = True
         except Exception:
             if intent_written and not _crash_after_intent:
                 record_purge_aborted(
@@ -406,19 +413,6 @@ def execute_authorized_purge(
 
         persisted_count = 0
         if ledger_items:
-            if in_outer_atomic:
-                items_snapshot = list(ledger_items)
-                transaction.on_commit(lambda: append_deletion_entries(items=items_snapshot))
-                return {
-                    "dry_run": False,
-                    "deleted_screenings": len(purged_screening_ids),
-                    "excluded_changed": len(excluded_changed),
-                    "deletion_manifest_code": del_manifest_code,
-                    "ledger_entries_scheduled": len(ledger_items),
-                    "ledger_entries_appended": 0,
-                    "ledger_commit_pending": True,
-                }
-
             if _crash_after_db_commit:
                 raise RuntimeError("Simulated crash after DB commit before ledger PURGE_COMMITTED write")
 

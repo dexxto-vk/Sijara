@@ -221,7 +221,7 @@ def test_p06_unresolved_case_archive_integrity_rotation_and_controlled_restorati
         restore_archived_case(actor=admin, archive_record=arc, reason="Coba duplikat restorasi")
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_p06_two_layer_purge_dry_run_legal_hold_corrupt_export_and_backup_reconciliation(tmp_path, settings):
     """Enforce 2-layer purge safeguards, dependency preservation for multi-year participant, legal hold, corrupt export block, and backup reconciliation."""
     settings.PRIVATE_STORAGE_ROOT = tmp_path / "private_storage"
@@ -298,7 +298,8 @@ def test_p06_two_layer_purge_dry_run_legal_hold_corrupt_export_and_backup_reconc
 
     # Execute authorized simulation purge
     purged_id = str(scr_2024_purgeable.id)
-    res = execute_authorized_purge(admin_user=admin, batch=batch, justification="Purge simulasi terotorisasi", dry_run=False)
+    with override_settings(DELETION_LEDGER_PATH=tmp_path / "p06_ledger.jsonl", DELETION_LEDGER_CHECKPOINT_PATH=tmp_path / "p06_cp.json"):
+        res = execute_authorized_purge(admin_user=admin, batch=batch, justification="Purge simulasi terotorisasi", dry_run=False)
     assert res["deleted_screenings"] == 1
     assert not ScreeningRecord.objects.filter(id=purged_id).exists()
     # Multi-year participant, 2026 active screening, and held 2024 screening MUST ALL REMAIN INTACT!

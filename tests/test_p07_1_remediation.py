@@ -165,6 +165,7 @@ def test_p0_1_admin_reset_invalidates_only_target_user_session():
 # 2. P0 #2 — PRODUCTION PURGE ENVIRONMENT SEPARATION (FAIL-CLOSED)
 # =============================================================================
 
+@pytest.mark.django_db(transaction=True)
 def test_p0_2_production_purge_blocked_even_if_mmys_simulation_or_stale_batch_flag(tmp_path):
     admin = _make_user("admin_purge_p071@sijara.local", User.Role.ADMIN)
     school = School.objects.create(npsn="20107101", name="SMPN P071 Satu", kelurahan="Cilandak Barat")

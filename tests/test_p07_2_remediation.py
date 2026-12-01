@@ -365,14 +365,12 @@ def test_p07_2_deletion_ledger_crash_consistency_rollback_omission_and_checkpoin
         create_retention_export(actor=admin, batch=batch)
         generate_purge_preview(admin_user=admin, batch=batch)
 
-        # Scenario A: DB transaction rolls back AFTER execute_authorized_purge() -> ZERO ghost entries in external ledger!
-        try:
-            with transaction.atomic():
-                execute_authorized_purge(admin_user=admin, batch=batch, justification="Rollback test", dry_run=False)
-                raise RuntimeError("Simulated DB crash before commit")
-        except RuntimeError:
-            pass
-        assert not lpath.exists(), "Rolled-back DB purge MUST NOT leave ghost entries in external ledger!"
+        # Scenario A (P07.3-R2 hardened): calling execute_authorized_purge inside an outer transaction.atomic()
+        # MUST be rejected fail-closed BEFORE any DB or ledger mutation!
+        with transaction.atomic():
+            with pytest.raises(ValidationError, match="transaksi DB luar"):
+                execute_authorized_purge(admin_user=admin, batch=batch, justification="Outer tx test", dry_run=False)
+        assert not lpath.exists() and not cpath.exists(), "Outer-tx rejection MUST NOT create ledger/checkpoint!"
         assert ScreeningRecord.objects.filter(id=scr.id).exists()
 
         # Scenario B: Committed DB DeletionManifest exists, but post-commit filesystem write crashed (ledger omitted)

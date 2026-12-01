@@ -515,19 +515,42 @@ def _append_entries_unlocked(
 
     key_id, key_bytes = _get_active_hmac_key_pair()
 
-    if lpath.exists() and lpath.stat().st_size > 0:
+    ledger_exists = lpath.exists()
+    checkpoint_exists = cpath.exists()
+
+    if not ledger_exists and not checkpoint_exists:
+        # Legitimate first initialization ONLY when neither ledger nor checkpoint exists yet
+        lpath.parent.mkdir(parents=True, exist_ok=True)
+        next_seq = 1
+        prev_hash = GENESIS_HASH
+    elif not ledger_exists and checkpoint_exists:
+        raise ValidationError(
+            f"Append deletion ledger diblokir (fail-closed): berkas ledger hilang ({lpath}) "
+            f"sementara checkpoint independen masih ada ({cpath}). "
+            "Lakukan pemulihan riwayat terverifikasi sebelum menulis entri baru."
+        )
+    elif ledger_exists and lpath.stat().st_size == 0:
+        raise ValidationError(
+            f"Append deletion ledger diblokir (fail-closed): berkas ledger kosong 0 byte ({lpath}) "
+            "(indikasi pemotongan/truncation atau inisialisasi tidak sah). "
+            "Lakukan pemulihan riwayat terverifikasi sebelum menulis entri baru."
+        )
+    elif ledger_exists and not checkpoint_exists:
+        raise ValidationError(
+            f"Append deletion ledger diblokir (fail-closed): checkpoint independen hilang ({cpath}) "
+            f"sementara berkas ledger sudah ada ({lpath}). "
+            "Jalankan recover_checkpoint_from_committed_db() / reconcile_deletions --sync-ledger terlebih dahulu."
+        )
+    else:
+        # Both non-empty ledger and checkpoint exist -> mandatory full pair verification BEFORE append!
         state = verify_deletion_ledger(
             ledger_path=lpath,
             checkpoint_path=cpath,
-            require_checkpoint=cpath.exists(),
+            require_checkpoint=True,
             fail_on_unresolved_intents=not allow_open_intents,
         )
         next_seq = state["last_seq"] + 1
         prev_hash = state["last_hash"]
-    else:
-        lpath.parent.mkdir(parents=True, exist_ok=True)
-        next_seq = 1
-        prev_hash = GENESIS_HASH
 
     new_lines: list[str] = []
     appended_entries: list[dict] = []
@@ -715,6 +738,13 @@ def sync_deletion_manifests_to_ledger(
         existing_entity_keys: set[tuple[str, str]] = set()
         open_intents: list[dict] = []
         checkpoint_recovered = False
+
+        if (not lpath.exists() or lpath.stat().st_size == 0) and cpath.exists():
+            raise ValidationError(
+                f"Sinkronisasi diblokir (fail-closed): berkas ledger hilang/kosong ({lpath}) "
+                f"sementara checkpoint independen masih ada ({cpath}). "
+                "Menolak memulai rantai baru di atas riwayat checkpoint yang sudah ada."
+            )
 
         if lpath.exists() and lpath.stat().st_size > 0:
             ledger_state = verify_deletion_ledger(
