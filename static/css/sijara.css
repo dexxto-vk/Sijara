@@ -4,6 +4,7 @@
   --sijara-teal: #135d53;
   --sijara-teal-dark: #0f4c44;
   --sijara-mint: #e2f2ef;
+  --sijara-mint-soft: #f0f8f6;
   --sijara-border: #d7e3e0;
   --sijara-text: #102623;
   --sijara-muted: #455c58;
@@ -18,6 +19,7 @@ body {
 .sijara-navbar {
   background: var(--sijara-surface);
   border-bottom: 1px solid var(--sijara-border);
+  z-index: 1030;
 }
 
 .sijara-logo-strip img {
@@ -26,21 +28,82 @@ body {
   object-fit: contain;
 }
 
+/* Mobile drawer toggle button */
+.sijara-menu-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  border: 1px solid var(--sijara-border);
+  background: var(--sijara-surface);
+  color: var(--sijara-text);
+  padding: 0;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.sijara-menu-toggle:hover {
+  background: var(--sijara-mint-soft);
+  border-color: var(--sijara-teal);
+  color: var(--sijara-teal-dark);
+}
+
+.sijara-menu-toggle:focus-visible,
+.sijara-nav-group-btn:focus-visible,
+.sijara-sidebar .nav-link:focus-visible {
+  outline: 2px solid var(--sijara-teal);
+  outline-offset: 2px;
+}
+
+/* Collapsible Sidebar Shell */
 .sijara-sidebar {
   background: var(--sijara-surface);
   border-right: 1px solid var(--sijara-border);
-  min-height: calc(100vh - 64px);
+  min-height: calc(100vh - 60px);
 }
 
+@media (min-width: 768px) {
+  .sijara-sidebar {
+    position: sticky;
+    top: 60px;
+    max-height: calc(100vh - 60px);
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+}
+
+.sijara-sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.25rem 0.5rem 0.6rem;
+}
+
+.sijara-portal-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--sijara-muted);
+}
+
+/* Primary direct link (Dashboard Utama / Portal Sekolah links) */
 .sijara-sidebar .nav-link {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
   color: var(--sijara-muted);
   border-radius: 8px;
+  font-size: 0.875rem;
   font-weight: 500;
-  padding: 0.6rem 0.85rem;
+  padding: 0.5rem 0.75rem;
+  line-height: 1.3;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .sijara-sidebar .nav-link:hover {
-  background: #f0f9f7;
+  background: var(--sijara-mint-soft);
   color: var(--sijara-text);
 }
 
@@ -48,6 +111,145 @@ body {
   background: var(--sijara-mint);
   color: var(--sijara-teal-dark);
   font-weight: 700;
+}
+
+/* Accordion Group Header Button */
+.sijara-nav-group {
+  margin-top: 0.25rem;
+}
+
+.sijara-nav-group-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  padding: 0.52rem 0.75rem;
+  color: var(--sijara-text);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.sijara-nav-group-btn:hover {
+  background: var(--sijara-mint-soft);
+  color: var(--sijara-teal-dark);
+}
+
+.sijara-nav-group.is-open > .sijara-nav-group-btn {
+  background: #edf6f4;
+  color: var(--sijara-teal-dark);
+}
+
+.sijara-nav-group-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.sijara-nav-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--sijara-teal);
+}
+
+.sijara-nav-chevron {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: var(--sijara-muted);
+  transition: transform 180ms ease;
+}
+
+.sijara-nav-group.is-open > .sijara-nav-group-btn .sijara-nav-chevron {
+  transform: rotate(180deg);
+  color: var(--sijara-teal-dark);
+}
+
+/* Smooth CSS Grid Accordion Submenu */
+.sijara-nav-submenu-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 180ms ease;
+}
+
+.sijara-nav-group.is-open > .sijara-nav-submenu-wrap {
+  grid-template-rows: 1fr;
+}
+
+.sijara-nav-submenu {
+  overflow: hidden;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sijara-nav-group.is-open > .sijara-nav-submenu-wrap > .sijara-nav-submenu {
+  padding: 0.2rem 0 0.25rem 1.4rem;
+}
+
+.sijara-nav-submenu .nav-link {
+  font-size: 0.835rem;
+  padding: 0.42rem 0.7rem;
+  border-left: 2px solid transparent;
+  border-radius: 6px;
+}
+
+.sijara-nav-submenu .nav-link.active {
+  border-left-color: var(--sijara-teal);
+}
+
+/* Mobile Drawer Behavior (< 768px) */
+.sijara-sidebar-backdrop {
+  display: none;
+}
+
+@media (max-width: 767.98px) {
+  .sijara-sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 280px;
+    max-width: 85vw;
+    z-index: 1050;
+    transform: translateX(-105%);
+    transition: transform 200ms ease;
+    overflow-y: auto;
+    box-shadow: 0 12px 32px rgba(16, 38, 35, 0.16);
+    padding-top: 1rem !important;
+  }
+
+  .sijara-sidebar.is-drawer-open {
+    transform: translateX(0);
+  }
+
+  .sijara-sidebar-backdrop.is-visible {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(16, 38, 35, 0.35);
+    z-index: 1040;
+  }
+
+  body.sijara-drawer-locked {
+    overflow: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sijara-nav-chevron,
+  .sijara-nav-submenu-wrap,
+  .sijara-sidebar {
+    transition: none;
+  }
 }
 
 .btn-sijara {

@@ -131,6 +131,20 @@ def main() -> int:
             report["checks"].append({"name": slug, "url": path, "passed": passed, "viewport": vp})
             assert passed, f"Marker '{marker}' missing on {path}"
 
+        # Collapsible sidebar accordion click expand/collapse verification (Desktop 1366x768)
+        d_desk.get(f"{BASE_URL}/dashboard/")
+        time.sleep(0.35)
+        grp_btn = d_desk.find_element(By.CSS_SELECTOR, '[data-nav-group="cases"] .sijara-nav-group-btn')
+        assert grp_btn.get_attribute("aria-expanded") == "false"
+        grp_btn.click()
+        time.sleep(0.25)
+        assert grp_btn.get_attribute("aria-expanded") == "true"
+        d_desk.save_screenshot(str(OUT_DIR / "14_sidebar_accordion_expanded_desktop.png"))
+        grp_btn.click()
+        time.sleep(0.25)
+        assert grp_btn.get_attribute("aria-expanded") == "false"
+        report["checks"].append({"name": "sidebar_accordion_toggle_desktop", "passed": True})
+
         # PJ Keswa dashboard check
         logout_via_browser(d_desk)
         login_via_browser(d_desk, "pj_e2e@sijara.local", "SijaraPass123!")
@@ -201,6 +215,17 @@ def main() -> int:
         d_mob.save_screenshot(str(p_am))
         report["screenshots"].append(str(p_am))
         report["checks"].append({"name": "admin_dashboard_mobile_390x844", "passed": vp_am["overflow_px"] <= 4, "viewport": vp_am})
+
+        # Mobile drawer open/close verification (390x844)
+        drawer_btn = d_mob.find_element(By.ID, "sijaraDrawerOpen")
+        drawer_btn.click()
+        time.sleep(0.3)
+        assert drawer_btn.get_attribute("aria-expanded") == "true"
+        d_mob.save_screenshot(str(OUT_DIR / "15_sidebar_drawer_open_mobile.png"))
+        d_mob.find_element(By.ID, "sijaraDrawerClose").click()
+        time.sleep(0.25)
+        assert drawer_btn.get_attribute("aria-expanded") == "false"
+        report["checks"].append({"name": "sidebar_drawer_toggle_mobile_390x844", "passed": True})
 
         # NAKES dashboard mobile
         logout_via_browser(d_mob)
