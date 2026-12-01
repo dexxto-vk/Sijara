@@ -161,7 +161,7 @@ def login_via_browser(
     email_el.send_keys(email)
     pw_el.clear()
     pw_el.send_keys(password)
-    driver.find_element(By.CSS_SELECTOR, "button[type='submit']").click()
+    driver.find_element(By.CSS_SELECTOR, "main button[type='submit']").click()
     time.sleep(0.55)
 
     mfa_challenged = "/mfa/verifikasi/" in driver.current_url
@@ -171,7 +171,7 @@ def login_via_browser(
         token_el = driver.find_element(By.NAME, "token")
         token_el.clear()
         token_el.send_keys(token)
-        driver.find_element(By.CSS_SELECTOR, "button[type='submit']").click()
+        driver.find_element(By.CSS_SELECTOR, "main button[type='submit']").click()
         time.sleep(0.55)
         assert "/mfa/verifikasi/" not in driver.current_url, f"MFA TOTP verification failed for {email}"
     return {"mfa_challenged": mfa_challenged, "landed_url": driver.current_url}
