@@ -1,27 +1,29 @@
 #!/usr/bin/env python3
-"""Safe, isolated deterministic synthetic benchmark CLI for SIJARA P07.1 (v0.8.1).
+"""Strict, allowlist-guarded deterministic synthetic benchmark CLI for SIJARA P07.2 (v0.8.2).
 
 Safety guarantees:
-- Rejects PRODUCTION, STAGING, or unrecognized/non-isolated databases (fail-closed).
-- Requires explicit --authorize-benchmark flag.
-- Tags all synthetic records with a unique --run-id prefix.
-- Supports --dry-run (validates isolation & prints plan without mutating DB).
-- Cleanup (--confirm-cleanup) deletes ONLY records matching the current run-id tag
-  (NEVER runs unscoped .all().delete()).
-- Reports Python tracemalloc peak AND process RSS peak (psutil) separately.
-- Distinguishes ORM/function latency, DB query time, and full HTTP request latency (Django test client).
+- NEVER relies on database-name substring matching alone.
+- Verifies (engine, host, name) against explicit settings.BENCHMARK_ALLOWED_DATABASES allowlist.
+- Rejects PRODUCTION, STAGING, or unrecognized environments (fail-closed).
+- Requires explicit --authorize-benchmark AND explicit --run-id flags.
+- NEVER runs destructive cleanup unless --confirm-cleanup is explicitly passed.
+- Prints target database identity before any destructive action.
+- Separates Python tracemalloc peak, psutil Process RSS, ORM/function latency, DB query time,
+  full HTTP request latency, and actual CSV & XLSX export generation time/size/memory.
 """
 import argparse
+import csv
 import datetime
+import io
 import json
 import os
 import statistics
 import sys
 import time
 import tracemalloc
-import uuid
 from pathlib import Path
 
+import openpyxl
 import psutil
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -53,12 +55,19 @@ BLOCKED_ENVIRONMENTS = {"PRODUCTION", "STAGING"}
 ALLOWED_BENCHMARK_ENVIRONMENTS = {"TEST", "LOCAL", "SIMULATION"}
 
 
-def assert_isolated_benchmark_environment(*, authorized: bool) -> dict:
-    """Fail-closed safety gate preventing accidental execution against production, staging, or non-isolated DBs."""
+def assert_isolated_benchmark_environment(*, authorized: bool, run_id: str) -> dict:
+    """Fail-closed allowlist guard verifying environment, engine, host, DB name, authorization, and Run ID."""
     if not authorized:
         raise RuntimeError(
             "Benchmark diblokir: wajib menyertakan flag eksplisit --authorize-benchmark "
-            "untuk mengonfirmasi eksekusi pada database terisolasi."
+            "untuk mengonfirmasi eksekusi pada database benchmark yang terdaftar."
+        )
+
+    cleaned_run_id = (run_id or "").strip()
+    if not cleaned_run_id or len(cleaned_run_id) < 3 or len(cleaned_run_id) > 10:
+        raise RuntimeError(
+            "Benchmark diblokir: wajib menyertakan --run-id eksplisit (3-10 karakter alfanumerik) "
+            "agar seluruh catatan sintetis tertandai unik."
         )
 
     env = (getattr(settings, "SIJARA_ENVIRONMENT", "") or "").strip().upper()
@@ -68,16 +77,34 @@ def assert_isolated_benchmark_environment(*, authorized: bool) -> dict:
         )
 
     db_cfg = settings.DATABASES.get("default", {})
-    db_name = str(db_cfg.get("NAME", ""))
-    db_name_lower = db_name.lower()
-    allowed_tokens = ("test", "bench", "sim", "tmp", ":memory:")
-    if not any(tok in db_name_lower for tok in allowed_tokens):
+    engine = connection.vendor
+    db_host = str(db_cfg.get("HOST", "") or "").strip()
+    db_name = str(db_cfg.get("NAME", "") or "").strip()
+
+    allowlist = getattr(settings, "BENCHMARK_ALLOWED_DATABASES", []) or []
+    matched = False
+    for entry in allowlist:
+        if (
+            str(entry.get("engine", "")).strip() == engine
+            and str(entry.get("host", "")).strip() == db_host
+            and str(entry.get("name", "")).strip() == db_name
+        ):
+            matched = True
+            break
+
+    if not matched:
         raise RuntimeError(
-            f"Benchmark diblokir (fail-closed): nama database '{db_name}' tidak mengandung penanda isolasi "
-            "(test/bench/sim/tmp/:memory:). Gunakan database khusus benchmark terisolasi."
+            f"Benchmark diblokir (fail-closed): target database (engine='{engine}', host='{db_host}', "
+            f"name='{db_name}') TIDAK terdaftar pada BENCHMARK_ALLOWED_DATABASES."
         )
 
-    return {"environment": env, "engine": connection.vendor, "database_name": db_name}
+    return {
+        "environment": env,
+        "engine": engine,
+        "database_host": db_host or "local",
+        "database_name": db_name,
+        "run_id": cleaned_run_id,
+    }
 
 
 def percentile(samples: list[float], pct: float) -> float:
@@ -110,8 +137,15 @@ def measure_op(fn, iterations: int = 5) -> dict:
     }
 
 
-def cleanup_run_records(run_id: str) -> dict:
-    """Delete ONLY synthetic records tagged with this specific run_id (never unscoped .all().delete())."""
+def cleanup_run_records(run_id: str, *, confirm_cleanup: bool = False) -> dict:
+    """Delete ONLY synthetic records tagged with this specific run_id; requires explicit confirm_cleanup=True."""
+    if not confirm_cleanup:
+        raise RuntimeError(
+            "Cleanup diblokir (fail-closed): penghapusan catatan benchmark wajib menyertakan --confirm-cleanup."
+        )
+    if not (run_id or "").strip():
+        raise RuntimeError("Cleanup diblokir: run_id tidak boleh kosong.")
+
     prefix_p = f"SJR-{run_id}-"
     prefix_s = f"SCR-{run_id}-"
     deleted_scr, _ = ScreeningRecord.objects.filter(screening_code__startswith=prefix_s).delete()
@@ -123,6 +157,57 @@ def cleanup_run_records(run_id: str) -> dict:
         "deleted_screenings": deleted_scr,
         "deleted_enrollments": deleted_enr,
         "deleted_participants": deleted_p,
+    }
+
+
+def measure_real_exports(prefix_s: str, row_limit: int = 1000) -> dict:
+    """Measure actual CSV and XLSX file generation time, output size, and memory separately."""
+    rows = list(
+        ScreeningRecord.objects.filter(screening_code__startswith=prefix_s)
+        .select_related("participant", "school")
+        .values_list("screening_code", "screening_date", "participant__sijara_id", "school__name")[:row_limit]
+    )
+
+    # 1. Actual CSV export
+    tracemalloc.start()
+    t0 = time.perf_counter()
+    csv_buf = io.StringIO()
+    writer = csv.writer(csv_buf)
+    writer.writerow(["screening_code", "screening_date", "sijara_id", "school_name"])
+    for r in rows:
+        writer.writerow([r[0], r[1].isoformat() if r[1] else "", r[2], r[3]])
+    csv_bytes = csv_buf.getvalue().encode("utf-8")
+    csv_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    _, csv_peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    # 2. Actual XLSX export
+    tracemalloc.start()
+    t1 = time.perf_counter()
+    wb = openpyxl.Workbook(write_only=True)
+    ws = wb.create_sheet("Screening")
+    ws.append(["screening_code", "screening_date", "sijara_id", "school_name"])
+    for r in rows:
+        ws.append([r[0], r[1].isoformat() if r[1] else "", r[2], r[3]])
+    xlsx_buf = io.BytesIO()
+    wb.save(xlsx_buf)
+    xlsx_bytes = xlsx_buf.getvalue()
+    xlsx_ms = round((time.perf_counter() - t1) * 1000.0, 2)
+    _, xlsx_peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    return {
+        "exported_row_count": len(rows),
+        "csv": {
+            "generation_ms": csv_ms,
+            "output_bytes": len(csv_bytes),
+            "tracemalloc_peak_mb": round(csv_peak / (1024 * 1024), 3),
+        },
+        "xlsx": {
+            "generation_ms": xlsx_ms,
+            "output_bytes": len(xlsx_bytes),
+            "tracemalloc_peak_mb": round(xlsx_peak / (1024 * 1024), 3),
+        },
     }
 
 
@@ -140,13 +225,15 @@ def run_scale(
     tracemalloc.start()
     t_seed_start = time.perf_counter()
 
-    # Clean only any prior records for THIS exact run_id
-    cleanup_run_records(run_id)
-
     base_dob = datetime.date(2011, 1, 1)
     sample_enc_nik = encrypt_nik("3174011000000001")
     prefix_p = f"SJR-{run_id}-"
     prefix_s = f"SCR-{run_id}-"
+
+    if Participant.objects.filter(sijara_id__startswith=prefix_p).exists():
+        raise RuntimeError(
+            f"Run ID '{run_id}' sudah ada di database. Gunakan --run-id baru yang unik atau jalankan cleanup eksplisit."
+        )
 
     participants = []
     for i in range(num_participants):
@@ -235,26 +322,25 @@ def run_scale(
         lambda: compute_screening_analytics(user=admin, year="2026"),
         iterations=5,
     )
-    export_metrics = measure_op(
-        lambda: list(
-            ScreeningRecord.objects.filter(screening_code__startswith=prefix_s)
-            .select_related("participant", "school")
-            .only("screening_code", "screening_date", "participant__sijara_id", "school__name")[:1000]
-        ),
-        iterations=5,
-    )
 
     # 2. Full HTTP request-cycle latency (middleware + auth + view + template rendering)
     http_client = Client()
     http_client.force_login(admin)
     http_healthz_metrics = measure_op(lambda: http_client.get("/healthz/", HTTP_HOST="127.0.0.1"), iterations=5)
-    http_dashboard_metrics = measure_op(lambda: http_client.get("/analitik/dashboard/", HTTP_HOST="127.0.0.1"), iterations=5)
+    http_dashboard_metrics = measure_op(
+        lambda: http_client.get("/analitik/dashboard/", HTTP_HOST="127.0.0.1"), iterations=5
+    )
 
     _, peak_tracemalloc_bytes = tracemalloc.get_traced_memory()
     tracemalloc.stop()
+
+    # 3. Real CSV & XLSX export benchmark (separate tracemalloc)
+    export_metrics = measure_real_exports(prefix_s, row_limit=1000)
     rss_peak_mb = round(proc.memory_info().rss / (1024 * 1024), 2)
 
-    cleanup_summary = cleanup_run_records(run_id) if confirm_cleanup else {"skipped": True}
+    cleanup_summary = (
+        cleanup_run_records(run_id, confirm_cleanup=True) if confirm_cleanup else {"skipped": True}
+    )
 
     return {
         "run_id": run_id,
@@ -270,27 +356,37 @@ def run_scale(
         "function_latency": {
             "participant_search": search_metrics,
             "dashboard_analytics_fn": dashboard_fn_metrics,
-            "export_1000_rows": export_metrics,
         },
         "http_request_latency": {
             "healthz_get": http_healthz_metrics,
             "analytics_dashboard_get": http_dashboard_metrics,
         },
+        "real_export_metrics": export_metrics,
         "cleanup": cleanup_summary,
     }
 
 
 def main():
-    parser = argparse.ArgumentParser(description="SIJARA P07.1 Safe Isolated Synthetic Benchmark")
+    parser = argparse.ArgumentParser(description="SIJARA P07.2 Allowlist-Guarded Isolated Synthetic Benchmark")
     parser.add_argument("--scales", nargs="+", type=int, default=[1000, 10000, 50000])
     parser.add_argument("--encounters-per-participant", type=int, default=2)
-    parser.add_argument("--run-id", type=str, default=f"B{uuid.uuid4().hex[:4].upper()}")
-    parser.add_argument("--authorize-benchmark", action="store_true", help="Wajib diisi untuk eksekusi pada DB terisolasi.")
-    parser.add_argument("--dry-run", action="store_true", help="Validasi isolasi dan tampilkan rencana tanpa mengubah database.")
+    parser.add_argument("--run-id", type=str, required=True, help="Wajib diisi: ID unik run benchmark (3-10 karakter).")
+    parser.add_argument("--authorize-benchmark", action="store_true", help="Wajib diisi untuk eksekusi pada DB terdaftar.")
+    parser.add_argument("--dry-run", action="store_true", help="Validasi allowlist dan tampilkan rencana tanpa mengubah database.")
     parser.add_argument("--confirm-cleanup", action="store_true", help="Hapus HANYA catatan sintetis ber-tag run-id setelah selesai.")
     args = parser.parse_args()
 
-    guard_info = assert_isolated_benchmark_environment(authorized=args.authorize_benchmark)
+    guard_info = assert_isolated_benchmark_environment(
+        authorized=args.authorize_benchmark,
+        run_id=args.run_id,
+    )
+
+    # Always print target database identity to stderr before any action
+    print(
+        f"[BENCHMARK TARGET] env={guard_info['environment']} engine={guard_info['engine']} "
+        f"host={guard_info['database_host']} db={guard_info['database_name']} run_id={guard_info['run_id']}",
+        file=sys.stderr,
+    )
 
     if args.dry_run:
         print(
@@ -298,7 +394,6 @@ def main():
                 {
                     "dry_run": True,
                     "guard": guard_info,
-                    "run_id": args.run_id,
                     "scales": args.scales,
                     "encounters_per_participant": args.encounters_per_participant,
                     "confirm_cleanup": args.confirm_cleanup,
@@ -348,7 +443,7 @@ def main():
         "runs": [],
     }
     for s_idx, n in enumerate(args.scales, start=1):
-        scale_run_id = f"{args.run_id[:5]}{s_idx}"
+        scale_run_id = f"{guard_info['run_id'][:5]}{s_idx}"
         run_res = run_scale(
             n,
             args.encounters_per_participant,

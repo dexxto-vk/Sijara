@@ -260,7 +260,7 @@ def create_encrypted_backup_package(
         "schema_version": BACKUP_SCHEMA_VERSION,
         "envelope_format": "SIJARA_BKP_V1",
         "cipher": "AES-256-GCM",
-        "app_version": "0.8.1",
+        "app_version": "0.8.2",
         "environment": (environment or _get_setting("SIJARA_ENVIRONMENT", "LOCAL")).upper(),
         "created_at_utc": datetime.datetime.now(datetime.UTC).isoformat(),
         "package_filename": output_package_path.name,

@@ -17,7 +17,7 @@ from apps.screening.models import AlgorithmVersion, RiskIndicator, ScreeningResu
 from apps.screening.services import normalize_binary_answer
 
 SUPPRESSED_LABEL = "<5 (disamarkan demi privasi)"
-COMPLEMENTARY_SUPPRESSED_LABEL = "<5 (disamarkan demi privasi)"
+COMPLEMENTARY_SUPPRESSED_LABEL = "Disamarkan demi privasi"
 NO_DENOMINATOR_MSG = "Data sasaran belum tersedia."
 RECONCILIATION_MSG = "Perlu rekonsiliasi data sasaran."
 
@@ -47,12 +47,13 @@ def apply_teacher_cell_suppression(counts: dict[str, int]) -> dict[str, dict]:
     result = {}
     for k, v in counts.items():
         if k in all_suppressed:
+            is_comp = k in complementary_suppressed
             result[k] = {
-                "display": SUPPRESSED_LABEL,
+                "display": COMPLEMENTARY_SUPPRESSED_LABEL if is_comp else SUPPRESSED_LABEL,
                 "chart_value": None,
                 "pct_display": "Disamarkan",
                 "suppressed": True,
-                "complementary": k in complementary_suppressed,
+                "complementary": is_comp,
             }
         else:
             pct = round((v / total_all) * 100, 1) if (total_all > 0 and not has_any_suppression) else None
@@ -81,10 +82,12 @@ def summarize_teacher_suppressed_total(
     comp_suppressed = [k for k, v in suppressed_cells.items() if v.get("complementary")]
     reconstructable = (0 < total_all < 5) or (len(primary_suppressed) == 1 and len(comp_suppressed) == 0)
     if reconstructable:
+        is_primary_total = 0 < total_all < 5
         return {
-            "display": SUPPRESSED_LABEL,
+            "display": SUPPRESSED_LABEL if is_primary_total else COMPLEMENTARY_SUPPRESSED_LABEL,
             "chart_value": None,
             "suppressed": True,
+            "complementary": not is_primary_total,
         }
     return {
         "display": str(total_all),

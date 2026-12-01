@@ -17,6 +17,7 @@ from apps.notifications.models import Notification
 from apps.notifications.services import notify_role
 from apps.participants.models import ScreeningRecord
 from apps.retention.crypto import sha256_hex
+from apps.retention.deletion_ledger import append_deletion_entries
 from apps.retention.export_services import verify_retention_export
 from apps.retention.models import (
     DeletionManifest,
@@ -162,6 +163,9 @@ def execute_authorized_purge(
         raise PermissionDenied("Hanya Administrator yang berwenang mengeksekusi penghapusan permanen.")
     if not (justification or "").strip():
         raise ValidationError("Justifikasi tertulis wajib diisi sebelum eksekusi purge.")
+
+    # Row-level PostgreSQL lock on RetentionBatch inside transaction.atomic() to serialize concurrent purge attempts
+    batch = RetentionBatch.objects.select_for_update().get(pk=batch.pk)
     if batch.lifecycle_state == LifecycleState.PURGED:
         raise ValidationError(f"Batch {batch.batch_code} sudah selesai dihapus (pencegahan eksekusi ganda).")
     if batch.lock_active:
@@ -242,19 +246,44 @@ def execute_authorized_purge(
         purged_result_ids = []
         purged_risk_ids = []
 
-        for scr in approved_to_delete:
-            # Detach completed/closed cases' source_screening only if already archived or skip protected FK
+        candidate_ids = sorted(s.id for s in approved_to_delete)
+        locked_screenings = list(
+            ScreeningRecord.objects.select_for_update().filter(id__in=candidate_ids).order_by("id")
+        )
+        ledger_items = []
+        for scr in locked_screenings:
+            # Revalidate under row lock: skip if any FollowUpCase was linked concurrently
             if FollowUpCase.objects.filter(source_screening=scr).exists():
                 excluded_changed.append(str(scr.id))
                 continue
-            res_ids = list(ScreeningResult.objects.filter(screening=scr).values_list("id", flat=True))
-            ri_ids = list(RiskIndicator.objects.filter(screening=scr).values_list("id", flat=True))
+            res_ids = list(ScreeningResult.objects.filter(screening=scr).order_by("id").values_list("id", flat=True))
+            ri_ids = list(RiskIndicator.objects.filter(screening=scr).order_by("id").values_list("id", flat=True))
             RiskIndicator.objects.filter(screening=scr).delete()
             ScreeningResult.objects.filter(screening=scr).delete()
             ScoringExecution.objects.filter(screening=scr).delete()
             purged_screening_ids.append(str(scr.id))
             purged_result_ids.extend(str(i) for i in res_ids)
             purged_risk_ids.extend(str(i) for i in ri_ids)
+            ledger_items.append({
+                "entity_type": "SCREENING_RECORD",
+                "record_id": str(scr.id),
+                "event_type": "RETENTION_PURGE",
+                "reason_ref": f"{batch.batch_code}:{justification.strip()[:80]}",
+            })
+            for rid in res_ids:
+                ledger_items.append({
+                    "entity_type": "SCREENING_RESULT",
+                    "record_id": str(rid),
+                    "event_type": "RETENTION_PURGE",
+                    "reason_ref": batch.batch_code,
+                })
+            for ri_id in ri_ids:
+                ledger_items.append({
+                    "entity_type": "RISK_INDICATOR",
+                    "record_id": str(ri_id),
+                    "event_type": "RETENTION_PURGE",
+                    "reason_ref": batch.batch_code,
+                })
             scr.delete()
 
         purged_payload = {
@@ -313,11 +342,17 @@ def execute_authorized_purge(
             action_url="/retensi/dashboard/",
             exclude_user=admin_user,
         )
+        ledger_res = {"appended": 0, "last_seq": 0}
+        if ledger_items:
+            ledger_res = append_deletion_entries(items=ledger_items)
+
         return {
             "dry_run": False,
             "deleted_screenings": len(purged_screening_ids),
             "excluded_changed": len(excluded_changed),
             "deletion_manifest_code": del_manifest.manifest_code,
+            "ledger_entries_appended": ledger_res["appended"],
+            "ledger_last_seq": ledger_res["last_seq"],
         }
     finally:
         if batch.lock_active:

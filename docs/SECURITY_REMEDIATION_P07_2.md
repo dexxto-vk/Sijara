@@ -1,0 +1,18 @@
+# Laporan Remediasi Keamanan Akhir — SIJARA P07.2 (`v0.8.2`)
+
+**Tanggal:** 1 Desember 2026  
+**Baseline:** `v0.8.1` (P07.1)  
+**Target Rilis:** `v0.8.2` (Final P07 Security Patch, Concurrency Hardening & Release Acceptance)
+
+## Matriks Remediasi 8 Temuan Audit P07.2
+
+| # | Prioritas | Temuan `v0.8.1` | Remediasi `v0.8.2` | Status Verifikasi |
+|---|---|---|---|---|
+| 1 | **P1** | Tidak ada deletion ledger eksternal tahan-manipulasi + checkpoint independen; `reconcile_deletions` tidak memvalidasi SHA-256 `DeletionManifest` (`"0"*64` lolos) | `apps/retention/deletion_ledger.py` (JSONL append-only, HMAC-SHA256 dengan kunci ke-5 `DELETION_LEDGER_HMAC_KEY`, `prev_hash` chaining, checkpoint independen anti-truncation); `reconcile_deletions.py` fail-closed pada HMAC, rantai hash, checkpoint, dan SHA-256 manifest DB | **TERVERIFIKASI** (unit + uji DR dua DB `T0->T1->T2` di PG 15.20; siap PG 16 CI) |
+| 2 | **P1** | `deploy/scripts/restore.sh` default ke `STAGING` jika env kosong & perbandingan case-sensitive | Validasi `SIJARA_ENVIRONMENT` eksplisit & case-insensitive tanpa default, verifikasi host & nama DB target, wajib `--confirm-destructive-restore`, blokir `PRODUCTION` default (butuh `--production-approval-file` bertanda tangan HMAC + `--allow-production-override`) | **TERVERIFIKASI** (`test_p07_2_remediation.py` + DR PG 15.20) |
+| 3 | **P1** | `scripts/benchmark_s7.py` memakai substring nama DB & cleanup otomatis sebelum konfirmasi | Allowlist eksplisit `BENCHMARK_ALLOWED_DATABASES` (`engine`, `host`, `name`), wajib `--authorize-benchmark` & `--run-id`, cleanup wajib `--confirm-cleanup`, cetak identitas DB target sebelum mutasi | **TERVERIFIKASI** (`test_p07_2_remediation.py` + PG 15.20) |
+| 4 | **P1** | Verifikasi TOTP & recovery code tidak mengunci baris dengan `select_for_update()` | `apps/accounts/mfa.py` memakai `transaction.atomic()` + `select_for_update()` pada `MFADevice` & `MFARecoveryCode` + conditional atomic `UPDATE` (`last_used_timestep__lt`, `used_at__isnull=True`) | **TERVERIFIKASI** (4 uji konkurensi multi-thread PG 15.20; siap PG 16 CI) |
+| 5 | **P1** | `execute_authorized_purge()` belum mengunci `RetentionBatch` & kandidat skrining deterministik | `RetentionBatch.objects.select_for_update()`, `ScreeningRecord.objects.select_for_update().order_by("id")`, revalidasi penuh, & pencatatan otomatis ke external deletion ledger + checkpoint | **TERVERIFIKASI** (uji konkurensi multi-thread PG 15.20; siap PG 16 CI) |
+| 6 | **P2** | Supresi komplementer menampilkan label `<5` untuk nilai `>= 5` (mis. `12`) | Memisahkan `SUPPRESSED_LABEL` (`"<5 (disamarkan demi privasi)"` untuk `1–4`) dan `COMPLEMENTARY_SUPPRESSED_LABEL` (`"Disamarkan demi privasi"` netral untuk sel komplementer `>= 5`) + uji data MMYS nyata | **TERVERIFIKASI** (`test_p07_2_remediation.py`) |
+| 7 | **P2** | Mobile E2E 485px (bukan 390px) & tangkapan layar tidak diunggah sebagai artefak CI | `scripts/browser_e2e_selenium.py` memakai CDP `Emulation.setDeviceMetricsOverride` + verifikasi JS tepat `1366×768`, `768×1024`, `390×844` + 10 screenshot sintetis wajib; `.github/workflows/ci.yml` mengunggah `ci_artifacts/` via `actions/upload-artifact@v4` (`retention-days: 14`) | **MENUNGGU RUN CI GITHUB** (kebijakan Chromium sandbox memblokir `127.0.0.1`) |
+| 8 | **P2** | Benchmark belum memisahkan ekspor CSV/XLSX nyata | `scripts/benchmark_s7.py` mengukur ekspor CSV & XLSX nyata (`generation_ms`, `output_bytes`, `tracemalloc_peak_mb`) terpisah dari `psutil` RSS, ORM, DB, dan full HTTP | **TERVERIFIKASI 1k & 10k** (50k tidak dijalankan di sandbox karena batas waktu eksekusi) |

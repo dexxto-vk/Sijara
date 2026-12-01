@@ -1,4 +1,4 @@
-name: SIJARA CI Quality, Security, DR & Browser E2E Gate
+name: SIJARA CI Quality, Security, Concurrency, DR & Browser E2E Gate
 
 on:
   push:
@@ -42,9 +42,8 @@ jobs:
 
       - name: Install PostgreSQL 16 client & Python dependencies
         run: |
+          mkdir -p ci_artifacts/logs ci_artifacts/security ci_artifacts/screenshots_p07_2 ci_artifacts/benchmark
           sudo apt-get update -qq
-          sudo apt-get install -y -qq postgresql-common
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y -qq postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y -qq postgresql-client-16
@@ -55,23 +54,23 @@ jobs:
           pip install ruff bandit pip-audit psutil selenium
 
       - name: Lint & format check (Ruff)
-        run: ruff check apps config tests scripts
+        run: ruff check apps config tests scripts | tee ci_artifacts/security/ruff.log
 
       - name: Static security analysis (Bandit)
-        run: bandit -r apps config -ll -x "*/migrations/*"
+        run: bandit -r apps config -ll -x "*/migrations/*" | tee ci_artifacts/security/bandit.log
 
       - name: Dependency vulnerability audit (pip-audit)
-        run: pip-audit -r requirements.txt
+        run: pip-audit -r requirements.txt | tee ci_artifacts/security/pip_audit.log
 
       - name: Django system & migration drift checks (PostgreSQL 16)
         env:
           DJANGO_SETTINGS_MODULE: config.settings.test
           TEST_DATABASE_URL: postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_ci
         run: |
-          python manage.py check
-          python manage.py makemigrations --check --dry-run
+          python manage.py check | tee ci_artifacts/logs/django_check.log
+          python manage.py makemigrations --check --dry-run | tee ci_artifacts/logs/migration_drift.log
 
-      - name: Django deployment security check (production profile, 4 distinct keys)
+      - name: Django deployment security check (production profile, 5 distinct keys)
         env:
           DJANGO_SETTINGS_MODULE: config.settings.production
           SECRET_KEY: "ci-ephemeral-secret-key-at-least-fifty-characters-long-0123456789"
@@ -83,37 +82,100 @@ jobs:
           ARCHIVE_ENCRYPTION_KEY: "ci-ephemeral-archive-encryption-key-distinct-003"
           MFA_ENCRYPTION_KEY: "ci-ephemeral-mfa-encryption-key-distinct-004"
           BACKUP_ENCRYPTION_KEY: "ci-ephemeral-backup-encryption-key-distinct-005"
-        run: python manage.py check --deploy --fail-level WARNING
+          DELETION_LEDGER_HMAC_KEY: "ci-ephemeral-deletion-ledger-hmac-key-distinct-006"
+        run: python manage.py check --deploy --fail-level WARNING | tee ci_artifacts/security/check_deploy.log
 
-      - name: Full automated regression & P07.1 remediation suite (PostgreSQL 16)
+      - name: Full automated regression, P07.2 & PostgreSQL 16 Concurrency Suite
         env:
           DJANGO_SETTINGS_MODULE: config.settings.test
           TEST_DATABASE_URL: postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_ci
-        run: python -m pytest -vv
+        run: python -m pytest -vv | tee ci_artifacts/logs/pytest_pg16.log
 
-      - name: Encrypted Backup, Isolated Restore & DeletionManifest Reconciliation DR Test (PostgreSQL 16)
+      - name: T0 -> T1 -> T2 Two-Database Old-Snapshot Restore & External Deletion Ledger DR Test (PostgreSQL 16)
         env:
-          DJANGO_SETTINGS_MODULE: config.settings.test
-          DATABASE_URL: postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_ci
-          TEST_DATABASE_URL: postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_ci
+          PGPASSWORD: sijara_ci_password
+          DJANGO_SETTINGS_MODULE: config.settings.local
           BACKUP_ENCRYPTION_KEY: "ci-ephemeral-backup-encryption-key-distinct-005"
+          DELETION_LEDGER_HMAC_KEY: "ci-ephemeral-deletion-ledger-hmac-key-distinct-006"
           SIJARA_ENVIRONMENT: STAGING
-          PRIVATE_STORAGE_ROOT: /tmp/sijara_ci_private
+          DELETION_LEDGER_PATH: /tmp/sijara_ci_ledger/deletion_ledger.jsonl
+          DELETION_LEDGER_CHECKPOINT_PATH: /tmp/sijara_ci_checkpoints/deletion_ledger.checkpoint.json
         run: |
-          mkdir -p /tmp/sijara_ci_private /tmp/sijara_ci_backups
-          echo "synthetic-private-artifact" > /tmp/sijara_ci_private/sample.txt
+          set -e
+          rm -rf /tmp/sijara_ci_priv_a /tmp/sijara_ci_priv_b /tmp/sijara_ci_backups /tmp/sijara_ci_ledger /tmp/sijara_ci_checkpoints
+          mkdir -p /tmp/sijara_ci_priv_a /tmp/sijara_ci_priv_b /tmp/sijara_ci_backups /tmp/sijara_ci_ledger /tmp/sijara_ci_checkpoints
+          echo "synthetic-private-artifact" > /tmp/sijara_ci_priv_a/sample.txt
+
+          psql -h 127.0.0.1 -U sijara -d sijara_ci -c "DROP DATABASE IF EXISTS sijara_dr_a;"
+          psql -h 127.0.0.1 -U sijara -d sijara_ci -c "DROP DATABASE IF EXISTS sijara_dr_b;"
+          psql -h 127.0.0.1 -U sijara -d sijara_ci -c "CREATE DATABASE sijara_dr_a OWNER sijara;"
+          psql -h 127.0.0.1 -U sijara -d sijara_ci -c "CREATE DATABASE sijara_dr_b OWNER sijara;"
+
+          # T0: Seed DB A with 2 synthetic screenings & create encrypted backup snapshot
+          export DATABASE_URL="postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_dr_a"
+          export PRIVATE_STORAGE_ROOT="/tmp/sijara_ci_priv_a"
           python manage.py migrate --noinput
+          python - << 'EOF'
+          import django; django.setup()
+          import datetime
+          from apps.accounts.models import User
+          from apps.schools.models import School
+          from apps.participants.models import Participant, ReportingPeriod, ScreeningRecord
+          admin = User.objects.create_user(email="dr_admin@sijara.local", password="SijaraPass123!", full_name="DR Admin", role="ADMIN", approval_status="APPROVED", is_active=True, is_staff=True)
+          s = School.objects.create(npsn="20109911", name="SMPN DR A", kelurahan="Cilandak Barat")
+          p2023 = ReportingPeriod.objects.create(code="DR-2023", year=2023, label="2023", start_date=datetime.date(2023,1,1), end_date=datetime.date(2023,12,31))
+          p2026 = ReportingPeriod.objects.create(code="DR-2026", year=2026, label="2026", start_date=datetime.date(2026,1,1), end_date=datetime.date(2026,12,31))
+          part1 = Participant.objects.create(sijara_id="SJR-DR-001", full_name="Peserta Purge T1", normalized_name="peserta purge t1")
+          part2 = Participant.objects.create(sijara_id="SJR-DR-002", full_name="Peserta Aktif Keep", normalized_name="peserta aktif keep")
+          ScreeningRecord.objects.create(screening_code="SCR-DR-PURGE-T1", participant=part1, school=s, period=p2023, screening_date=datetime.date(2023,5,10), created_by=admin)
+          ScreeningRecord.objects.create(screening_code="SCR-DR-KEEP-2026", participant=part2, school=s, period=p2026, screening_date=datetime.date(2026,5,10), created_by=admin)
+          EOF
           sh deploy/scripts/backup.sh /tmp/sijara_ci_backups
           PKG=$(ls -1 /tmp/sijara_ci_backups/*.sijara.bkp.enc | head -n1)
           MAN=$(ls -1 /tmp/sijara_ci_backups/*.manifest.json | head -n1)
-          sh deploy/scripts/restore.sh "$PKG" "$MAN"
 
-      - name: Real Headless Chrome/Chromium + Selenium Browser E2E Verification
+          # T1: Permanently delete SCR-DR-PURGE-T1 via authorized retention workflow & record external deletion ledger + checkpoint
+          sleep 1
+          python - << 'EOF'
+          import django; django.setup()
+          from apps.accounts.models import User
+          from apps.retention.purge_services import create_retention_batch, generate_purge_preview, execute_authorized_purge
+          from apps.retention.export_services import create_retention_export
+          admin = User.objects.get(email="dr_admin@sijara.local")
+          batch = create_retention_batch(admin_user=admin, reference_year=2026, is_dry_run=False)
+          create_retention_export(actor=admin, batch=batch)
+          generate_purge_preview(admin_user=admin, batch=batch)
+          from django.test import override_settings
+          with override_settings(SIJARA_ENVIRONMENT="SIMULATION"):
+              res = execute_authorized_purge(admin_user=admin, batch=batch, justification="T1 authorized retention purge", dry_run=False)
+          assert res["deleted_screenings"] == 1 and res["ledger_entries_appended"] >= 1
+          EOF
+
+          # T2: Restore T0 snapshot into SEPARATE DB B + load external ledger & checkpoint + verify deleted record does NOT reappear!
+          export DATABASE_URL="postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_dr_b"
+          export PRIVATE_STORAGE_ROOT="/tmp/sijara_ci_priv_b"
+          sh deploy/scripts/restore.sh "$PKG" "$MAN" \
+            --confirm-destructive-restore \
+            --expected-db-name sijara_dr_b \
+            --expected-db-host 127.0.0.1 \
+            --ledger-path "$DELETION_LEDGER_PATH" \
+            --checkpoint-path "$DELETION_LEDGER_CHECKPOINT_PATH" | tee ci_artifacts/logs/dr_t0_t1_t2_pg16.log
+
+          python - << 'EOF'
+          import django; django.setup()
+          from apps.participants.models import ScreeningRecord
+          assert not ScreeningRecord.objects.filter(screening_code="SCR-DR-PURGE-T1").exists(), "Purged T1 record reappeared!"
+          assert ScreeningRecord.objects.filter(screening_code="SCR-DR-KEEP-2026").exists(), "Unrelated active record was lost!"
+          print("T0->T1->T2 DR VERIFIED ON POSTGRESQL 16: Purged record blocked from reappearing, active record preserved!")
+          EOF
+
+      - name: Real Headless Chrome + Selenium Browser E2E (1366x768, 768x1024, 390x844 + 10 Screenshots)
         env:
           DJANGO_SETTINGS_MODULE: config.settings.local
           DATABASE_URL: sqlite:////tmp/sijara_ci_e2e.sqlite3
           SIJARA_ENVIRONMENT: LOCAL
           REQUIRE_PRIVILEGED_MFA: "False"
+          SIJARA_E2E_OUT_DIR: ci_artifacts/screenshots_p07_2
         run: |
           python manage.py migrate --noinput
           python manage.py collectstatic --noinput
@@ -130,6 +192,7 @@ jobs:
                   approval_status=User.ApprovalStatus.APPROVED, is_active=True, is_staff=(role=="ADMIN"),
               )
           admin = mk("admin_e2e@sijara.local", User.Role.ADMIN, "Admin E2E")
+          mk("pj_e2e@sijara.local", User.Role.PJ_KESWA, "PJ Keswa E2E")
           mk("nakes_e2e@sijara.local", User.Role.NAKES, "Nakes E2E")
           guru = mk("guru_e2e@sijara.local", User.Role.GURU, "Guru BK E2E")
           sch = School.objects.create(npsn="20107199", name="SMPN Cilandak E2E", kelurahan="Cilandak Barat")
@@ -144,5 +207,25 @@ jobs:
           python manage.py runserver 127.0.0.1:8765 --noreload &
           SRV_PID=$!
           sleep 3
-          python scripts/browser_e2e_selenium.py
+          python scripts/browser_e2e_selenium.py | tee ci_artifacts/logs/browser_e2e.log
           kill $SRV_PID || true
+
+      - name: Allowlist-Guarded Synthetic Benchmark Smoke Test (PostgreSQL 16)
+        env:
+          PGPASSWORD: sijara_ci_password
+          DJANGO_SETTINGS_MODULE: config.settings.test
+          SIJARA_ENVIRONMENT: TEST
+          TEST_DATABASE_URL: postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_ci_bench
+        run: |
+          psql -h 127.0.0.1 -U sijara -d sijara_ci -c "DROP DATABASE IF EXISTS sijara_ci_bench;"
+          psql -h 127.0.0.1 -U sijara -d sijara_ci -c "CREATE DATABASE sijara_ci_bench OWNER sijara;"
+          python scripts/benchmark_s7.py --authorize-benchmark --run-id CI082 --confirm-cleanup --scales 1000 --encounters-per-participant 2 > ci_artifacts/benchmark/benchmark_pg16_smoke.json
+          cat ci_artifacts/benchmark/benchmark_pg16_smoke.json
+
+      - name: Upload CI Verification Artifacts (Screenshots, Logs, Security & Benchmark)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sijara-v0.8.2-ci-verification-artifacts
+          path: ci_artifacts/
+          retention-days: 14

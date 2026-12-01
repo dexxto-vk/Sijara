@@ -91,7 +91,7 @@ def begin_mfa_enrollment(*, user: User) -> dict:
     enc_secret, key_id = _encrypt_totp_secret(plain_secret)
     now = timezone.now()
 
-    device = MFADevice.objects.filter(user=user).first()
+    device = MFADevice.objects.select_for_update().filter(user=user).first()
     if device is None:
         device = MFADevice.objects.create(
             user=user,
@@ -153,7 +153,7 @@ def confirm_mfa_enrollment(*, user: User, otp_code: str, ip_addr: str = "127.0.0
     if is_mfa_throttled(user, ip_addr):
         raise ValidationError("Terlalu banyak percobaan MFA gagal. Coba lagi beberapa menit lagi.")
 
-    device = MFADevice.objects.filter(user=user).first()
+    device = MFADevice.objects.select_for_update().filter(user=user).first()
     if not device or not device.pending_secret_encrypted:
         raise ValidationError("Tidak ada pendaftaran MFA pending untuk dikonfirmasi.")
 
@@ -226,7 +226,7 @@ def verify_mfa_token(*, user: User, token: str, ip_addr: str = "127.0.0.1") -> s
     if is_mfa_throttled(user, ip_addr):
         raise ValidationError("Terlalu banyak percobaan MFA gagal. Coba lagi beberapa menit lagi.")
 
-    device = MFADevice.objects.filter(user=user, is_confirmed=True).first()
+    device = MFADevice.objects.select_for_update().filter(user=user, is_confirmed=True).first()
     if not device or not device.secret_encrypted:
         raise ValidationError("Perangkat MFA aktif tidak ditemukan.")
 
@@ -261,10 +261,16 @@ def verify_mfa_token(*, user: User, token: str, ip_addr: str = "127.0.0.1") -> s
                 )
                 raise ValidationError("Kode OTP sudah pernah digunakan. Tunggu kode 30 detik berikutnya.")
 
-            reset_rate_limit("mfa_verify", f"{user.id}:{ip_addr}")
+            now_dt = timezone.now()
+            updated_rows = MFADevice.objects.filter(
+                pk=device.pk,
+                last_used_timestep__lt=matched_step,
+            ).update(last_used_timestep=matched_step, last_verified_at=now_dt, updated_at=now_dt)
+            if updated_rows != 1:
+                raise ValidationError("Kode OTP sudah pernah digunakan. Tunggu kode 30 detik berikutnya.")
             device.last_used_timestep = matched_step
-            device.last_verified_at = timezone.now()
-            device.save(update_fields=["last_used_timestep", "last_verified_at", "updated_at"])
+            device.last_verified_at = now_dt
+            reset_rate_limit("mfa_verify", f"{user.id}:{ip_addr}")
             record_audit(
                 actor=user,
                 action="mfa.verified",
@@ -275,15 +281,19 @@ def verify_mfa_token(*, user: User, token: str, ip_addr: str = "127.0.0.1") -> s
             )
             return "totp"
 
-    # 2. Try single-use recovery code
-    unused_codes = list(MFARecoveryCode.objects.filter(user=user, used_at__isnull=True))
+    # 2. Try single-use recovery code (locked with select_for_update + atomic conditional update)
+    unused_codes = list(
+        MFARecoveryCode.objects.select_for_update().filter(user=user, used_at__isnull=True).order_by("id")
+    )
     for rc in unused_codes:
         if check_password(cleaned, rc.code_hash):
+            now_dt = timezone.now()
+            consumed = MFARecoveryCode.objects.filter(pk=rc.pk, used_at__isnull=True).update(used_at=now_dt)
+            if consumed != 1:
+                raise ValidationError("Kode OTP atau kode pemulihan tidak valid.")
             reset_rate_limit("mfa_verify", f"{user.id}:{ip_addr}")
-            rc.used_at = timezone.now()
-            rc.save(update_fields=["used_at"])
-            device.last_verified_at = timezone.now()
-            device.save(update_fields=["last_verified_at", "updated_at"])
+            MFADevice.objects.filter(pk=device.pk).update(last_verified_at=now_dt, updated_at=now_dt)
+            device.last_verified_at = now_dt
             remaining = MFARecoveryCode.objects.filter(user=user, used_at__isnull=True).count()
             record_audit(
                 actor=user,
@@ -322,7 +332,8 @@ def admin_reset_user_mfa(*, admin_user: User, target_user: User, justification: 
     if not (justification or "").strip() or len(justification.strip()) < 10:
         raise ValidationError("Justifikasi tertulis minimal 10 karakter wajib diisi untuk reset MFA.")
 
-    MFADevice.objects.filter(user=target_user).delete()
+    target_user = User.objects.select_for_update().get(pk=target_user.pk)
+    MFADevice.objects.select_for_update().filter(user=target_user).delete()
     MFARecoveryCode.objects.filter(user=target_user).delete()
 
     target_user.session_version = (target_user.session_version or 1) + 1

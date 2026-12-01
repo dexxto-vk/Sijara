@@ -238,7 +238,7 @@ def test_s7_security_headers_csp_no_cdn_open_redirect_path_traversal_and_healthz
     assert h_data["status"] == "ok"
     assert h_data["database"] == "ok"
     assert h_data["private_storage"] == "ok"
-    assert h_data["version"] == "0.8.1"
+    assert h_data["version"] == "0.8.2"
 
 
 @pytest.mark.django_db

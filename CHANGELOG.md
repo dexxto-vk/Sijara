@@ -1,5 +1,14 @@
 # Changelog — SIJARA (Sistem Informasi Kesehatan Jiwa)
 
+## [v0.8.2] — 2026-12-01 (P07.2 — Final Security Remediation, Concurrency Hardening & Release Acceptance)
+### Diperbaiki & Diperkeras
+- **P1 #1 External Tamper-Evident Deletion Ledger & Checkpoint:** `apps/retention/deletion_ledger.py` (JSONL append-only di luar dump DB, HMAC-SHA256 dengan kunci ke-5 `DELETION_LEDGER_HMAC_KEY`, `prev_hash` chaining, checkpoint independen anti-truncation); `reconcile_deletions` fail-closed pada HMAC, urutan, checkpoint, dan SHA-256 `DeletionManifest` (menolak hash dummy `"0"*64`).
+- **P1 #2 Fail-Closed Restore Validation:** `deploy/scripts/restore.sh` menghapus default `STAGING`, mewajibkan `SIJARA_ENVIRONMENT` eksplisit (case-insensitive), menampilkan & memverifikasi identitas DB target, mewajibkan `--confirm-destructive-restore`, serta memblokir `PRODUCTION` secara default (memerlukan `--production-approval-file` bertanda tangan HMAC).
+- **P1 #3 & P2 #8 Strict Benchmark Allowlist & Real Export Metrics:** `scripts/benchmark_s7.py` memakai allowlist eksplisit `BENCHMARK_ALLOWED_DATABASES` (`engine`, `host`, `name`), mewajibkan `--authorize-benchmark` & `--run-id`, mewajibkan `--confirm-cleanup`, serta mengukur ekspor CSV & XLSX nyata (durasi, ukuran, memori) terpisah dari `psutil` RSS, ORM, DB, dan full HTTP.
+- **P1 #4 & #5 PostgreSQL Row-Level Concurrency Hardening:** `select_for_update()` + atomic conditional updates pada `MFADevice`, `MFARecoveryCode`, `RetentionBatch`, dan `ScreeningRecord` (order deterministik `id`), terverifikasi lewat `tests/test_p07_2_concurrency_pg.py` (`TransactionTestCase` multi-thread).
+- **P2 #6 Complementary Suppression Semantics:** Memisahkan label primer `1–4` (`"<5 (disamarkan demi privasi)"`) dari label komplementer netral (`"Disamarkan demi privasi"` — tidak pernah `<5` untuk nilai `>= 5` seperti `12`), diuji dengan data MMYS sintetis nyata.
+- **P2 #7 & #9 Browser E2E 3 Viewport & CI Artifacts:** `scripts/browser_e2e_selenium.py` menegakkan viewport presisi `1366×768`, `768×1024`, dan `390×844` via CDP + verifikasi JS dan menangkap 10+ screenshot sintetis; `.github/workflows/ci.yml` menjalankan uji PostgreSQL 16 (regresi, konkurensi, DR `T0→T1→T2` dua-DB, benchmark smoke, Browser E2E) serta mengunggah artefak (`retention-days: 14`).
+
 ## [v0.8.1] — 2026-11-30 (P07.1 — Security Remediation, Retention Integrity & Release Verification)
 ### Diperbaiki & Diperkeras
 - **P0 #1 MFA Bypass & Enrollment Security:** Migrasi `accounts.0004` (`pending_secret_encrypted`, `pending_key_id`, `pending_created_at`, `session_version`, `mfa_session_invalidated_at`); pengecualian endpoint MFA eksak (memblokir `/mfa/reset/<id>/` tanpa verifikasi MFA); invalidasi sesi per-pengguna via `session_version` tanpa menghapus sesi pengguna lain.

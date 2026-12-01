@@ -217,16 +217,16 @@ def test_p0_2_production_purge_blocked_even_if_mmys_simulation_or_stale_batch_fl
 def test_p0_3_benchmark_rejects_production_and_cleans_only_tagged_records():
     # Reject missing authorization
     with pytest.raises(RuntimeError, match="--authorize-benchmark"):
-        assert_isolated_benchmark_environment(authorized=False)
+        assert_isolated_benchmark_environment(authorized=False, run_id="BM01")
 
     # Reject PRODUCTION & STAGING
     with override_settings(SIJARA_ENVIRONMENT="PRODUCTION"):
         with pytest.raises(RuntimeError, match="fail-closed"):
-            assert_isolated_benchmark_environment(authorized=True)
+            assert_isolated_benchmark_environment(authorized=True, run_id="BM01")
 
     with override_settings(SIJARA_ENVIRONMENT="STAGING"):
         with pytest.raises(RuntimeError, match="fail-closed"):
-            assert_isolated_benchmark_environment(authorized=True)
+            assert_isolated_benchmark_environment(authorized=True, run_id="BM01")
 
     # Selective cleanup deletes ONLY tagged run-id records
     non_bm = Participant.objects.create(
@@ -237,7 +237,7 @@ def test_p0_3_benchmark_rejects_production_and_cleans_only_tagged_records():
         sijara_id="SJR-RUNXYZ-000001", full_name="Siswa Benchmark RUNXYZ",
         normalized_name=normalize_name("Siswa Benchmark RUNXYZ"),
     )
-    res = cleanup_run_records("RUNXYZ")
+    res = cleanup_run_records("RUNXYZ", confirm_cleanup=True)
     assert res["deleted_participants"] == 1
     assert Participant.objects.filter(id=non_bm.id).exists() is True
     assert Participant.objects.filter(id=bm_p.id).exists() is False
@@ -321,21 +321,25 @@ def test_p0_4_encrypted_backup_tamper_rotation_and_reconcile_deletions(tmp_path)
         screening_code="SCR-REC-001", participant=part, school=school, period=period,
         screening_date=datetime.date(2023, 3, 15), consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
     )
+    import json
+
+    from apps.retention.crypto import sha256_hex
+    pe = {"screenings": [str(scr.id)], "screening_results": [], "risk_indicators": []}
     DeletionManifest.objects.create(
-        purged_entities={"screenings": [str(scr.id)], "screening_results": [], "risk_indicators": []},
+        purged_entities=pe,
         total_purged_count=1,
-        manifest_sha256="0" * 64,
+        manifest_sha256=sha256_hex(json.dumps(pe, sort_keys=True).encode("utf-8")),
     )
 
     # Check-only mode MUST fail when purged screening is still present
     with pytest.raises(CommandError, match="RECONCILE FAILED"):
-        call_command("reconcile_deletions")
+        call_command("reconcile_deletions", "--allow-missing-ledger")
 
     # Apply mode MUST remove reintroduced screening cleanly
-    call_command("reconcile_deletions", "--apply")
+    call_command("reconcile_deletions", "--allow-missing-ledger", "--apply")
     assert ScreeningRecord.objects.filter(id=scr.id).exists() is False
     # Subsequent check-only passes
-    call_command("reconcile_deletions")
+    call_command("reconcile_deletions", "--allow-missing-ledger")
 
 
 # =============================================================================

@@ -1,4 +1,5 @@
-"""Base settings for SIJARA modular monolith (v0.8.1)."""
+"""Base settings for SIJARA modular monolith (v0.8.2)."""
+import json
 import os
 from pathlib import Path
 
@@ -121,6 +122,17 @@ STORAGES = {
 PRIVATE_STORAGE_ROOT = Path(os.environ.get("PRIVATE_STORAGE_ROOT", BASE_DIR / "private_storage"))
 ARCHIVE_ROOT = Path(os.environ.get("ARCHIVE_ROOT", BASE_DIR / "archives"))
 
+# External tamper-evident deletion ledger & independent checkpoint (stored outside DB snapshots)
+DELETION_LEDGER_PATH = Path(
+    os.environ.get("DELETION_LEDGER_PATH", PRIVATE_STORAGE_ROOT / "governance" / "deletion_ledger.jsonl")
+)
+DELETION_LEDGER_CHECKPOINT_PATH = Path(
+    os.environ.get(
+        "DELETION_LEDGER_CHECKPOINT_PATH",
+        PRIVATE_STORAGE_ROOT / "governance_checkpoints" / "deletion_ledger.checkpoint.json",
+    )
+)
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 LOGIN_URL = "accounts:login"
@@ -158,7 +170,7 @@ LOGGING = {
     "root": {"handlers": ["console"], "level": "INFO"},
 }
 
-# Cryptographic key separation (overridden with mandatory distinct env vars in staging/production)
+# Cryptographic key separation (5 mandatory distinct keys in staging/production)
 NIK_ENCRYPTION_KEY = os.environ.get("NIK_ENCRYPTION_KEY", SECRET_KEY)
 NIK_ENCRYPTION_KEY_ID = os.environ.get("NIK_ENCRYPTION_KEY_ID", "k1")
 NIK_ENCRYPTION_KEY_PREVIOUS = os.environ.get("NIK_ENCRYPTION_KEY_PREVIOUS", "")
@@ -175,7 +187,24 @@ MFA_ENCRYPTION_KEY_ID = os.environ.get("MFA_ENCRYPTION_KEY_ID", "mk1")
 MFA_ENCRYPTION_KEY_PREVIOUS = os.environ.get("MFA_ENCRYPTION_KEY_PREVIOUS", "")
 MFA_ISSUER_NAME = os.environ.get("MFA_ISSUER_NAME", "SIJARA Puskesmas Cilandak")
 
-# Encrypted Backup at Rest (strictly separate from NIK, Archive, and MFA keys)
+# Encrypted Backup at Rest (SIJARA_BKP_V1)
 BACKUP_ENCRYPTION_KEY = os.environ.get("BACKUP_ENCRYPTION_KEY", f"{SECRET_KEY}:backup-dev-separate")
 BACKUP_ENCRYPTION_KEY_ID = os.environ.get("BACKUP_ENCRYPTION_KEY_ID", "bk1")
 BACKUP_ENCRYPTION_KEY_PREVIOUS = os.environ.get("BACKUP_ENCRYPTION_KEY_PREVIOUS", "")
+
+# External Tamper-Evident Deletion Ledger HMAC-SHA256 Key (5th distinct key)
+DELETION_LEDGER_HMAC_KEY = os.environ.get("DELETION_LEDGER_HMAC_KEY", f"{SECRET_KEY}:ledger-dev-separate")
+DELETION_LEDGER_HMAC_KEY_ID = os.environ.get("DELETION_LEDGER_HMAC_KEY_ID", "lk1")
+DELETION_LEDGER_HMAC_KEY_PREVIOUS = os.environ.get("DELETION_LEDGER_HMAC_KEY_PREVIOUS", "")
+
+# Explicit Benchmark Database Allowlist (NEVER rely on DB name substrings alone)
+_DEFAULT_BENCHMARK_ALLOWLIST = [
+    {"engine": "postgresql", "host": "127.0.0.1", "name": "sijara_bench_isolated"},
+    {"engine": "postgresql", "host": "localhost", "name": "sijara_bench_isolated"},
+    {"engine": "postgresql", "host": "127.0.0.1", "name": "sijara_ci_bench"},
+    {"engine": "sqlite", "host": "", "name": ":memory:"},
+]
+_ENV_BENCH_ALLOWLIST = os.environ.get("BENCHMARK_ALLOWED_DATABASES", "").strip()
+BENCHMARK_ALLOWED_DATABASES = (
+    json.loads(_ENV_BENCH_ALLOWLIST) if _ENV_BENCH_ALLOWLIST else _DEFAULT_BENCHMARK_ALLOWLIST
+)
