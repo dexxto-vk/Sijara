@@ -22,6 +22,7 @@ from apps.retention.crypto import sha256_hex
 from apps.retention.deletion_ledger import (
     get_default_checkpoint_path,
     get_default_ledger_path,
+    sync_deletion_manifests_to_ledger,
     verify_deletion_ledger,
 )
 from apps.retention.models import DeletionManifest, LifecycleEvent
@@ -99,6 +100,11 @@ class Command(BaseCommand):
             help="Hapus otomatis catatan yang terdeteksi muncul kembali dari backup (default: check-only / fail jika ada temuan).",
         )
         parser.add_argument(
+            "--sync-ledger",
+            action="store_true",
+            help="Sinkronisasi idempoten DeletionManifest DB yang ter-commit ke external deletion ledger + checkpoint.",
+        )
+        parser.add_argument(
             "--json",
             action="store_true",
             dest="json_output",
@@ -108,6 +114,13 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         lpath = Path(options["ledger_path"]) if options["ledger_path"] else get_default_ledger_path()
         cpath = Path(options["checkpoint_path"]) if options["checkpoint_path"] else get_default_checkpoint_path()
+        if options["sync_ledger"]:
+            try:
+                sres = sync_deletion_manifests_to_ledger(ledger_path=lpath, checkpoint_path=cpath)
+            except ValidationError as exc:
+                raise CommandError(f"[SYNC LEDGER ERROR] {'; '.join(exc.messages)}") from exc
+            self.stdout.write(self.style.SUCCESS(f"[SYNC LEDGER OK] synced={sres['synced']}"))
+            return
 
         snapshot_dt = None
         if options["snapshot_timestamp"]:

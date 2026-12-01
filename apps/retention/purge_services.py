@@ -342,17 +342,17 @@ def execute_authorized_purge(
             action_url="/retensi/dashboard/",
             exclude_user=admin_user,
         )
-        ledger_res = {"appended": 0, "last_seq": 0}
         if ledger_items:
-            ledger_res = append_deletion_entries(items=ledger_items)
+            items_snapshot = list(ledger_items)
+            transaction.on_commit(lambda: append_deletion_entries(items=items_snapshot))
 
         return {
             "dry_run": False,
             "deleted_screenings": len(purged_screening_ids),
             "excluded_changed": len(excluded_changed),
             "deletion_manifest_code": del_manifest.manifest_code,
-            "ledger_entries_appended": ledger_res["appended"],
-            "ledger_last_seq": ledger_res["last_seq"],
+            "ledger_entries_scheduled": len(ledger_items),
+            "ledger_entries_appended": len(ledger_items),
         }
     finally:
         if batch.lock_active:

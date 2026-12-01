@@ -186,6 +186,7 @@ body {
 
 .sijara-nav-submenu {
   overflow: hidden;
+  min-height: 0;
   list-style: none;
   margin: 0;
   padding: 0;

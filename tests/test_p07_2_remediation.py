@@ -319,3 +319,83 @@ def test_p07_2_complementary_suppression_neutral_label_and_actual_mmys_privacy()
     assert analytics["anxiety_suppressed"]["BERAT"]["display"] == SUPPRESSED_LABEL
     assert analytics["anxiety_suppressed"]["NORMAL"]["display"] == COMPLEMENTARY_SUPPRESSED_LABEL
     assert "<5" not in analytics["anxiety_suppressed"]["NORMAL"]["display"]
+
+
+# =============================================================================
+# 5. CRASH CONSISTENCY: DB ROLLBACK vs LEDGER, POST-COMMIT CRASH & CHECKPOINT RECOVERY
+# =============================================================================
+
+def test_p07_2_deletion_ledger_crash_consistency_rollback_omission_and_checkpoint_recovery(tmp_path):
+    from django.db import transaction
+
+    from apps.retention.deletion_ledger import (
+        recover_checkpoint_from_committed_db,
+        sync_deletion_manifests_to_ledger,
+    )
+    from apps.retention.export_services import create_retention_export
+    from apps.retention.purge_services import (
+        create_retention_batch,
+        execute_authorized_purge,
+        generate_purge_preview,
+    )
+
+    lpath = tmp_path / "crash_ledger.jsonl"
+    cpath = tmp_path / "crash_ledger.cp.json"
+
+    admin = _make_user("admin_crash_p072@sijara.local", User.Role.ADMIN)
+    school = School.objects.create(npsn="20107277", name="SMPN Crash Test", kelurahan="Cilandak Barat")
+    period = ReportingPeriod.objects.create(
+        code="CR-2023", year=2023, label="2023",
+        start_date=datetime.date(2023, 1, 1), end_date=datetime.date(2023, 12, 31),
+    )
+    part = Participant.objects.create(sijara_id="SJR-CR-001", full_name="Siswa Crash", normalized_name="siswa crash")
+    scr = ScreeningRecord.objects.create(
+        screening_code="SCR-CR-001", participant=part, school=school, period=period,
+        screening_date=datetime.date(2023, 5, 1), created_by=admin,
+    )
+
+    with override_settings(
+        PRIVATE_STORAGE_ROOT=tmp_path,
+        SIJARA_ENVIRONMENT="SIMULATION",
+        DELETION_LEDGER_PATH=lpath,
+        DELETION_LEDGER_CHECKPOINT_PATH=cpath,
+        DELETION_LEDGER_HMAC_KEY="crash-consistency-key-001",
+    ):
+        batch = create_retention_batch(admin_user=admin, reference_year=2026, is_dry_run=False)
+        create_retention_export(actor=admin, batch=batch)
+        generate_purge_preview(admin_user=admin, batch=batch)
+
+        # Scenario A: DB transaction rolls back AFTER execute_authorized_purge() -> ZERO ghost entries in external ledger!
+        try:
+            with transaction.atomic():
+                execute_authorized_purge(admin_user=admin, batch=batch, justification="Rollback test", dry_run=False)
+                raise RuntimeError("Simulated DB crash before commit")
+        except RuntimeError:
+            pass
+        assert not lpath.exists(), "Rolled-back DB purge MUST NOT leave ghost entries in external ledger!"
+        assert ScreeningRecord.objects.filter(id=scr.id).exists()
+
+        # Scenario B: Committed DB DeletionManifest exists, but post-commit filesystem write crashed (ledger omitted)
+        # -> sync_deletion_manifests_to_ledger() recovers it idempotently!
+        pe = {"screenings": [str(scr.id)], "screening_results": [], "risk_indicators": []}
+        DeletionManifest.objects.create(
+            batch=batch,
+            purged_entities=pe,
+            total_purged_count=1,
+            manifest_sha256=sha256_hex(json.dumps(pe, sort_keys=True).encode("utf-8")),
+            authorized_by=admin,
+        )
+        sync1 = sync_deletion_manifests_to_ledger(ledger_path=lpath, checkpoint_path=cpath)
+        assert sync1["synced"] == 1
+        assert verify_deletion_ledger(ledger_path=lpath, checkpoint_path=cpath)["entry_count"] == 1
+        # Idempotent second sync appends 0 duplicates
+        sync2 = sync_deletion_manifests_to_ledger(ledger_path=lpath, checkpoint_path=cpath)
+        assert sync2["synced"] == 0 and sync2["already_in_sync"] is True
+
+        # Scenario C: Crash between JSONL append and checkpoint update -> fail-closed until DB-backed recovery runs
+        cpath.unlink()
+        with pytest.raises(ValidationError, match="Checkpoint independen"):
+            verify_deletion_ledger(ledger_path=lpath, checkpoint_path=cpath)
+        rec = recover_checkpoint_from_committed_db(ledger_path=lpath, checkpoint_path=cpath)
+        assert rec["recovered"] is True and rec["new_seq"] == 1
+        assert verify_deletion_ledger(ledger_path=lpath, checkpoint_path=cpath)["verified"] is True

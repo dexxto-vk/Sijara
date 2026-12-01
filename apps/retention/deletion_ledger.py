@@ -345,3 +345,126 @@ def append_deletion_entries(
         "entries": appended_entries,
         "checkpoint": cp,
     }
+
+
+def sync_deletion_manifests_to_ledger(
+    *,
+    ledger_path: Path | None = None,
+    checkpoint_path: Path | None = None,
+) -> dict:
+    """
+    Crash-consistent, idempotent outbox synchronizer (DB DeletionManifest -> External JSONL Ledger + Checkpoint).
+    Ensures a committed DB purge can NEVER be silently omitted from the external ledger even if a crash
+    occurred immediately after DB commit and before filesystem write.
+    """
+    from apps.retention.crypto import sha256_hex
+    from apps.retention.models import DeletionManifest
+
+    lpath = Path(ledger_path) if ledger_path is not None else get_default_ledger_path()
+    cpath = Path(checkpoint_path) if checkpoint_path is not None else get_default_checkpoint_path()
+
+    existing_keys: set[tuple[str, str]] = set()
+    if lpath.exists() and lpath.stat().st_size > 0:
+        state = verify_deletion_ledger(
+            ledger_path=lpath,
+            checkpoint_path=cpath,
+            require_checkpoint=cpath.exists(),
+        )
+        for e in state["entries"]:
+            existing_keys.add((str(e["entity_type"]).upper(), str(e["record_id"])))
+
+    missing_items: list[dict] = []
+    for dm in DeletionManifest.objects.all().order_by("created_at", "id"):
+        pe = dm.purged_entities or {}
+        expected_sha = sha256_hex(json.dumps(pe, sort_keys=True).encode("utf-8"))
+        if dm.manifest_sha256 != expected_sha:
+            raise ValidationError(
+                f"Sinkronisasi ledger diblokir: DeletionManifest {dm.manifest_code} memiliki SHA-256 tidak valid."
+            )
+        ref = dm.manifest_code
+        ts = dm.created_at.astimezone(datetime.UTC).isoformat()
+        for etype, field in (
+            ("SCREENING_RECORD", "screenings"),
+            ("SCREENING_RESULT", "screening_results"),
+            ("RISK_INDICATOR", "risk_indicators"),
+        ):
+            for rid in pe.get(field, []):
+                key = (etype, str(rid))
+                if key not in existing_keys:
+                    existing_keys.add(key)
+                    missing_items.append({
+                        "entity_type": etype,
+                        "record_id": str(rid),
+                        "event_type": "RETENTION_PURGE",
+                        "reason_ref": ref,
+                        "timestamp_utc": ts,
+                    })
+
+    if not missing_items:
+        return {"synced": 0, "already_in_sync": True}
+
+    res = append_deletion_entries(items=missing_items, ledger_path=lpath, checkpoint_path=cpath)
+    return {"synced": res["appended"], "last_seq": res["last_seq"], "already_in_sync": False}
+
+
+def recover_checkpoint_from_committed_db(
+    *,
+    ledger_path: Path | None = None,
+    checkpoint_path: Path | None = None,
+) -> dict:
+    """
+    Recover from a crash occurring AFTER JSONL ledger append and BEFORE checkpoint update.
+    NEVER trusts an unverified ledger: verifies every entry's HMAC + hash chain AND confirms every
+    uncheckpointed tail entry matches a committed, SHA-256-verified DB DeletionManifest before advancing checkpoint.
+    """
+    from apps.retention.crypto import sha256_hex
+    from apps.retention.models import DeletionManifest
+
+    lpath = Path(ledger_path) if ledger_path is not None else get_default_ledger_path()
+    cpath = Path(checkpoint_path) if checkpoint_path is not None else get_default_checkpoint_path()
+
+    # 1. Verify HMAC, sequence, and hash chain of entire ledger (without checkpoint match yet)
+    ledger_state = verify_deletion_ledger(ledger_path=lpath, checkpoint_path=cpath, require_checkpoint=False)
+    old_seq = 0
+    if cpath.exists():
+        cp = verify_checkpoint_file(cpath)
+        old_seq = int(cp["last_verified_seq"])
+        if ledger_state["last_seq"] < old_seq:
+            raise ValidationError(
+                "Pemulihan checkpoint ditolak: ledger lebih pendek dari checkpoint (indikasi truncation)."
+            )
+
+    # 2. Build authoritative set of committed DB DeletionManifest IDs
+    committed_ids: set[tuple[str, str]] = set()
+    for dm in DeletionManifest.objects.all():
+        pe = dm.purged_entities or {}
+        if dm.manifest_sha256 != sha256_hex(json.dumps(pe, sort_keys=True).encode("utf-8")):
+            raise ValidationError(f"DeletionManifest {dm.manifest_code} rusak; pemulihan dibatalkan.")
+        for etype, field in (
+            ("SCREENING_RECORD", "screenings"),
+            ("SCREENING_RESULT", "screening_results"),
+            ("RISK_INDICATOR", "risk_indicators"),
+        ):
+            for rid in pe.get(field, []):
+                committed_ids.add((etype, str(rid)))
+
+    # 3. Every tail entry beyond old_seq MUST be backed by a committed DB DeletionManifest
+    tail_entries = [e for e in ledger_state["entries"] if int(e["seq"]) > old_seq]
+    for e in tail_entries:
+        if (str(e["entity_type"]).upper(), str(e["record_id"])) not in committed_ids:
+            raise ValidationError(
+                f"Pemulihan checkpoint ditolak: entri seq={e['seq']} ({e['record_id']}) tidak didukung "
+                "oleh DeletionManifest yang ter-commit di database."
+            )
+
+    new_cp = _write_checkpoint(
+        checkpoint_path=cpath,
+        last_verified_seq=ledger_state["last_seq"],
+        last_verified_hash=ledger_state["last_hash"],
+    )
+    return {
+        "recovered": True,
+        "previous_seq": old_seq,
+        "new_seq": ledger_state["last_seq"],
+        "checkpoint": new_cp,
+    }
