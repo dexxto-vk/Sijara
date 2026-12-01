@@ -331,15 +331,25 @@ def test_p0_4_encrypted_backup_tamper_rotation_and_reconcile_deletions(tmp_path)
         manifest_sha256=sha256_hex(json.dumps(pe, sort_keys=True).encode("utf-8")),
     )
 
-    # Check-only mode MUST fail when purged screening is still present
-    with pytest.raises(CommandError, match="RECONCILE FAILED"):
+    # P07.3 hardened: --allow-missing-ledger MUST fail closed when DB already contains DeletionManifest!
+    with pytest.raises(CommandError, match="RECONCILE LEDGER ERROR"):
         call_command("reconcile_deletions", "--allow-missing-ledger")
 
-    # Apply mode MUST remove reintroduced screening cleanly
-    call_command("reconcile_deletions", "--allow-missing-ledger", "--apply")
+    # With verified external deletion ledger: check-only fails on reintroduction, --apply removes it cleanly
+    from apps.retention.deletion_ledger import append_deletion_entries
+    lpath = tmp_path / "p071_reconcile.jsonl"
+    cpath = tmp_path / "p071_reconcile.checkpoint.json"
+    append_deletion_entries(
+        items=[{"entity_type": "SCREENING_RECORD", "record_id": str(scr.id), "event_type": "RETENTION_PURGE", "reason_ref": "P071-TEST"}],
+        ledger_path=lpath,
+        checkpoint_path=cpath,
+    )
+    with pytest.raises(CommandError, match="RECONCILE FAILED"):
+        call_command("reconcile_deletions", "--ledger-path", str(lpath), "--checkpoint-path", str(cpath))
+
+    call_command("reconcile_deletions", "--ledger-path", str(lpath), "--checkpoint-path", str(cpath), "--apply")
     assert ScreeningRecord.objects.filter(id=scr.id).exists() is False
-    # Subsequent check-only passes
-    call_command("reconcile_deletions", "--allow-missing-ledger")
+    call_command("reconcile_deletions", "--ledger-path", str(lpath), "--checkpoint-path", str(cpath))
 
 
 # =============================================================================

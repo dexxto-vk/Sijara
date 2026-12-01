@@ -1,16 +1,17 @@
 #!/usr/bin/env sh
-# SIJARA Fail-Closed Verified Encrypted Restore Script (v0.8.2 — AES-256-GCM / SIJARA_BKP_V1)
+# SIJARA Fail-Closed Pre-Verified Isolated Restore Script (v0.8.3 — AES-256-GCM / SIJARA_BKP_V1)
+# Safety guarantees:
 # - NEVER defaults missing SIJARA_ENVIRONMENT (fail-closed)
-# - Case-insensitive normalization supporting ONLY: LOCAL, SIMULATION, TEST, STAGING, PRODUCTION
-# - Verifies target database host & name and displays them before execution
-# - Requires explicit --confirm-destructive-restore for ANY destructive restore
-# - Denies PRODUCTION by default; requires separately controlled signed approval file + override flag
-# - Verifies encrypted backup (SHA-256 + AES-256-GCM) AND external deletion ledger + checkpoint
-# - Removes ALL plaintext temporary files on exit or error
+# - Verifies target DB identity, authorization, encrypted package integrity, AND external deletion ledger
+#   + independent checkpoint BEFORE writing anything to target DB or target PRIVATE_STORAGE_ROOT
+# - Runs restoration, deletion reconciliation, and DB-attachment SHA-256 verification inside an
+#   ISOLATED staging database and isolated staging private_storage directory BEFORE promoting to target
+# - Rejects ledger/checkpoint paths residing inside PRIVATE_STORAGE_ROOT (unless --allow-legacy-ledger-path)
+# - Removes ALL plaintext temporary files and temporary staging DB on exit or error
 set -eu
 
 if [ "$#" -lt 2 ]; then
-    echo "Penggunaan: restore.sh <file.sijara.bkp.enc> <file.manifest.json> --confirm-destructive-restore [--ledger-path <path>] [--checkpoint-path <path>] [--expected-db-name <name>] [--expected-db-host <host>] [--allow-missing-ledger] [--allow-production-override --production-approval-file <path>]" >&2
+    echo "Penggunaan: restore.sh <file.sijara.bkp.enc> <file.manifest.json> --confirm-destructive-restore [--ledger-path <path>] [--checkpoint-path <path>] [--expected-db-name <name>] [--expected-db-host <host>] [--staging-database-url <url>] [--allow-missing-ledger] [--allow-legacy-ledger-path] [--allow-production-override --production-approval-file <path>]" >&2
     exit 1
 fi
 
@@ -22,8 +23,10 @@ LEDGER_PATH=""
 CHECKPOINT_PATH=""
 EXPECTED_DB_NAME=""
 EXPECTED_DB_HOST=""
+STAGING_DATABASE_URL=""
 CONFIRM_DESTRUCTIVE="0"
 ALLOW_MISSING_LEDGER="0"
+ALLOW_LEGACY_LEDGER="0"
 ALLOW_PROD_OVERRIDE="0"
 PROD_APPROVAL_FILE=""
 
@@ -45,12 +48,20 @@ while [ "$#" -gt 0 ]; do
             EXPECTED_DB_HOST="${2:?Host database target wajib diisi}"
             shift 2
             ;;
+        --staging-database-url)
+            STAGING_DATABASE_URL="${2:?URL database staging terisolasi wajib diisi}"
+            shift 2
+            ;;
         --confirm-destructive-restore)
             CONFIRM_DESTRUCTIVE="1"
             shift 1
             ;;
         --allow-missing-ledger)
             ALLOW_MISSING_LEDGER="1"
+            shift 1
+            ;;
+        --allow-legacy-ledger-path)
+            ALLOW_LEGACY_LEDGER="1"
             shift 1
             ;;
         --allow-production-override)
@@ -97,7 +108,7 @@ if [ -z "${BACKUP_ENCRYPTION_KEY:-}" ]; then
     exit 2
 fi
 
-# 2. Extract and verify target database identity (host & name) via Python URL parser
+# 2. Extract and verify target database identity (host & name)
 DB_IDENTITY="$("${PYTHON_BIN}" -c "import os, urllib.parse as u; p=u.urlparse(os.environ['DATABASE_URL']); print((p.hostname or '') + '|' + p.path.lstrip('/'))")"
 TARGET_DB_HOST="$(printf '%s' "${DB_IDENTITY}" | cut -d'|' -f1)"
 TARGET_DB_NAME="$(printf '%s' "${DB_IDENTITY}" | cut -d'|' -f2)"
@@ -125,7 +136,7 @@ if [ "${CONFIRM_DESTRUCTIVE}" != "1" ]; then
     exit 2
 fi
 
-# 4. Strict Production Restore Guard (NEVER relies on CLI flag alone; requires signed approval record)
+# 4. Strict Production Restore Guard (NEVER relies on CLI flag alone; requires HMAC-signed approval record)
 if [ "${ENV_NAME}" = "PRODUCTION" ]; then
     if [ "${ALLOW_PROD_OVERRIDE}" != "1" ] || [ -z "${PROD_APPROVAL_FILE}" ] || [ ! -f "${PROD_APPROVAL_FILE}" ]; then
         echo "[RESTORE] BLOCKED (fail-closed): Restorasi PRODUCTION ditolak secara default." >&2
@@ -165,13 +176,58 @@ print(f"[RESTORE] Production approval verified: {data['approval_id']} (ticket={d
 PYEOF
 fi
 
+# 5. Ensure ledger & checkpoint are OUTSIDE PRIVATE_STORAGE_ROOT (unless --allow-legacy-ledger-path)
+if [ "${ALLOW_LEGACY_LEDGER}" != "1" ]; then
+    "${PYTHON_BIN}" - "${PRIVATE_DIR}" "${LEDGER_PATH}" "${CHECKPOINT_PATH}" << 'PYEOF'
+import os, sys
+from pathlib import Path
+
+priv = Path(sys.argv[1]).resolve()
+lpath = Path(sys.argv[2] or os.environ.get("DELETION_LEDGER_PATH", "")).resolve() if (sys.argv[2] or os.environ.get("DELETION_LEDGER_PATH", "")) else None
+cpath = Path(sys.argv[3] or os.environ.get("DELETION_LEDGER_CHECKPOINT_PATH", "")).resolve() if (sys.argv[3] or os.environ.get("DELETION_LEDGER_CHECKPOINT_PATH", "")) else None
+
+for label, cand in (("DELETION_LEDGER_PATH", lpath), ("DELETION_LEDGER_CHECKPOINT_PATH", cpath)):
+    if cand is None:
+        continue
+    try:
+        cand.relative_to(priv)
+        print(f"[RESTORE] BLOCKED (fail-closed): {label} ({cand}) berada di dalam PRIVATE_STORAGE_ROOT ({priv}). Pindahkan ledger ke luar cakupan backup/restore.", file=sys.stderr)
+        sys.exit(2)
+    except ValueError:
+        pass
+PYEOF
+fi
+
+# Build common reconcile_deletions flags safely
+set --
+if [ -n "${LEDGER_PATH}" ]; then
+    set -- "$@" --ledger-path "${LEDGER_PATH}"
+fi
+if [ -n "${CHECKPOINT_PATH}" ]; then
+    set -- "$@" --checkpoint-path "${CHECKPOINT_PATH}"
+fi
+if [ "${ALLOW_MISSING_LEDGER}" = "1" ]; then
+    set -- "$@" --allow-missing-ledger
+fi
+
+# 6. PHASE 1 (ZERO TARGET MUTATION): Verify external Deletion Ledger & Independent Checkpoint BEFORE touching target!
+echo "[RESTORE] Phase 1: Verifying external Deletion Ledger & Independent Checkpoint BEFORE touching target..."
+"${PYTHON_BIN}" -m django reconcile_deletions --verify-only "$@"
+
 WORK_TMP="$(mktemp -d "${TMPDIR:-/tmp}/.sijara_restore_tmp_XXXXXX")"
+CREATED_STAGING_DB=""
+ADMIN_DB_URL=""
+
 cleanup() {
+    if [ -n "${CREATED_STAGING_DB}" ] && [ -n "${ADMIN_DB_URL}" ]; then
+        psql "${ADMIN_DB_URL}" -v ON_ERROR_STOP=0 -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${CREATED_STAGING_DB}' AND pid <> pg_backend_pid();" >/dev/null 2>&1 || true
+        psql "${ADMIN_DB_URL}" -v ON_ERROR_STOP=0 -c "DROP DATABASE IF EXISTS \"${CREATED_STAGING_DB}\";" >/dev/null 2>&1 || true
+    fi
     rm -rf "${WORK_TMP}"
 }
 trap cleanup EXIT INT TERM
 
-echo "[RESTORE] Verifying SHA-256 + AES-256-GCM integrity and decrypting ${PACKAGE_PATH}..."
+echo "[RESTORE] Phase 1b: Verifying SHA-256 + AES-256-GCM integrity and decrypting ${PACKAGE_PATH}..."
 "${PYTHON_BIN}" -m apps.retention.backup_crypto decrypt \
     --package "${PACKAGE_PATH}" \
     --manifest "${MANIFEST_PATH}" \
@@ -179,34 +235,86 @@ echo "[RESTORE] Verifying SHA-256 + AES-256-GCM integrity and decrypting ${PACKA
 
 SNAPSHOT_TS="$("${PYTHON_BIN}" -c "import json, sys; print(json.load(open(sys.argv[1], encoding='utf-8')).get('created_at_utc', ''))" "${MANIFEST_PATH}")"
 
-echo "[RESTORE] Restoring PostgreSQL database into ${TARGET_DB_NAME} (${ENV_NAME})..."
+# 7. PHASE 2 (ISOLATED STAGING): Extract private storage & restore + reconcile + verify attachments in ISOLATION!
+STAGED_PRIVATE_DIR="${WORK_TMP}/staged_private_storage"
+echo "[RESTORE] Phase 2a: Extracting private storage into isolated staging directory..."
+"${PYTHON_BIN}" -m apps.retention.backup_crypto extract-private \
+    --tar "${WORK_TMP}/private_storage.tar.gz" \
+    --dest "${STAGED_PRIVATE_DIR}"
+
+if [ -n "${STAGING_DATABASE_URL}" ]; then
+    EFFECTIVE_STAGING_DB_URL="${STAGING_DATABASE_URL}"
+    echo "[RESTORE] Phase 2b: Using caller-provided isolated staging database..."
+else
+    CREATED_STAGING_DB="sijara_stage_$$_$(date -u +%s)"
+    URLS_PAIR="$("${PYTHON_BIN}" - "${DATABASE_URL}" "${CREATED_STAGING_DB}" << 'PYEOF'
+import sys, urllib.parse as u
+p = u.urlparse(sys.argv[1])
+stage_db = sys.argv[2]
+admin_url = u.urlunparse(p._replace(path="/postgres"))
+stage_url = u.urlunparse(p._replace(path=f"/{stage_db}"))
+print(admin_url + "|" + stage_url)
+PYEOF
+)"
+    ADMIN_DB_URL="$(printf '%s' "${URLS_PAIR}" | cut -d'|' -f1)"
+    EFFECTIVE_STAGING_DB_URL="$(printf '%s' "${URLS_PAIR}" | cut -d'|' -f2)"
+    echo "[RESTORE] Phase 2b: Creating isolated staging database ${CREATED_STAGING_DB}..."
+    if ! psql "${ADMIN_DB_URL}" -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"${CREATED_STAGING_DB}\";" >/dev/null 2>&1; then
+        CREATED_STAGING_DB=""
+        echo "[RESTORE] BLOCKED (fail-closed): Tidak dapat membuat database staging terisolasi. Berikan --staging-database-url agar target tidak dimodifikasi sebelum verifikasi." >&2
+        exit 2
+    fi
+fi
+
+echo "[RESTORE] Phase 2c: Restoring dump into isolated staging database..."
 pg_restore --clean --if-exists --no-owner --no-privileges \
-    --dbname="${DATABASE_URL}" \
+    --dbname="${EFFECTIVE_STAGING_DB_URL}" \
     "${WORK_TMP}/database.dump"
 
-echo "[RESTORE] Restoring PRIVATE_STORAGE_ROOT (${PRIVATE_DIR})..."
-mkdir -p "${PRIVATE_DIR}"
-tar -xzf "${WORK_TMP}/private_storage.tar.gz" -C "${PRIVATE_DIR}"
-
-echo "[RESTORE] Running fail-closed external Deletion Ledger & Manifest reconciliation..."
-RECON_ARGS="--apply"
-if [ -n "${LEDGER_PATH}" ]; then
-    RECON_ARGS="${RECON_ARGS} --ledger-path ${LEDGER_PATH}"
-fi
-if [ -n "${CHECKPOINT_PATH}" ]; then
-    RECON_ARGS="${RECON_ARGS} --checkpoint-path ${CHECKPOINT_PATH}"
-fi
+echo "[RESTORE] Phase 2d: Running fail-closed reconciliation & DB-attachment SHA-256 verification in isolated staging..."
 if [ -n "${SNAPSHOT_TS}" ]; then
-    RECON_ARGS="${RECON_ARGS} --snapshot-timestamp ${SNAPSHOT_TS}"
-fi
-if [ "${ALLOW_MISSING_LEDGER}" = "1" ]; then
-    RECON_ARGS="${RECON_ARGS} --allow-missing-ledger"
+    DATABASE_URL="${EFFECTIVE_STAGING_DB_URL}" PRIVATE_STORAGE_ROOT="${STAGED_PRIVATE_DIR}" \
+        "${PYTHON_BIN}" -m django reconcile_deletions --apply --verify-attachments \
+        --private-storage-root "${STAGED_PRIVATE_DIR}" \
+        --snapshot-timestamp "${SNAPSHOT_TS}" "$@"
+else
+    DATABASE_URL="${EFFECTIVE_STAGING_DB_URL}" PRIVATE_STORAGE_ROOT="${STAGED_PRIVATE_DIR}" \
+        "${PYTHON_BIN}" -m django reconcile_deletions --apply --verify-attachments \
+        --private-storage-root "${STAGED_PRIVATE_DIR}" "$@"
 fi
 
-# shellcheck disable=SC2086
-"${PYTHON_BIN}" -m django reconcile_deletions ${RECON_ARGS}
+echo "[RESTORE] Phase 2e: Running Django system check in isolated staging..."
+DATABASE_URL="${EFFECTIVE_STAGING_DB_URL}" PRIVATE_STORAGE_ROOT="${STAGED_PRIVATE_DIR}" \
+    "${PYTHON_BIN}" -m django check
 
-echo "[RESTORE] Running Django system check..."
+# 8. PHASE 3 (PROMOTE TO TARGET): Only reached after 100% of isolated staging checks pass!
+echo "[RESTORE] Phase 3a: Dumping verified & reconciled staging database for promotion..."
+pg_dump --format=custom --no-owner --no-privileges "${EFFECTIVE_STAGING_DB_URL}" \
+    -f "${WORK_TMP}/verified_reconciled.dump"
+
+echo "[RESTORE] Phase 3b: Promoting reconciled database into target ${TARGET_DB_NAME} (${ENV_NAME})..."
+pg_restore --clean --if-exists --no-owner --no-privileges \
+    --dbname="${DATABASE_URL}" \
+    "${WORK_TMP}/verified_reconciled.dump"
+
+echo "[RESTORE] Phase 3c: Promoting verified private storage into ${PRIVATE_DIR}..."
+mkdir -p "$(dirname "${PRIVATE_DIR}")"
+PREV_PRIVATE_BAK="${PRIVATE_DIR}.prev_bak_$$"
+rm -rf "${PREV_PRIVATE_BAK}"
+if [ -d "${PRIVATE_DIR}" ]; then
+    mv "${PRIVATE_DIR}" "${PREV_PRIVATE_BAK}"
+fi
+if ! mv "${STAGED_PRIVATE_DIR}" "${PRIVATE_DIR}"; then
+    if [ -d "${PREV_PRIVATE_BAK}" ]; then
+        mv "${PREV_PRIVATE_BAK}" "${PRIVATE_DIR}"
+    fi
+    echo "[RESTORE] ERROR: Gagal mempromosikan direktori private storage; state sebelumnya dipulihkan." >&2
+    exit 1
+fi
+rm -rf "${PREV_PRIVATE_BAK}"
+
+echo "[RESTORE] Phase 3d: Final post-promotion verification on target..."
+"${PYTHON_BIN}" -m django reconcile_deletions --verify-attachments --private-storage-root "${PRIVATE_DIR}" "$@"
 "${PYTHON_BIN}" -m django check
 
-echo "[RESTORE] Verified restore completed cleanly in ${ENV_NAME} (${TARGET_DB_NAME}). Plaintext temp files removed."
+echo "[RESTORE] Verified isolated restore completed cleanly in ${ENV_NAME} (${TARGET_DB_NAME}). Plaintext temp files & staging DB removed."

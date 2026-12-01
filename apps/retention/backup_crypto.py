@@ -200,6 +200,53 @@ def rotate_backup_envelope(
     return encrypt_backup_bytes(plaintext)
 
 
+
+def _is_excluded_governance_relpath(rel_posix: str) -> bool:
+    """Exclude healthz probe and any legacy deletion ledger/checkpoint files from backup/restore scope."""
+    norm = rel_posix.lstrip("./")
+    parts = Path(norm).parts
+    if not parts:
+        return True
+    name = parts[-1]
+    if name == ".healthz_probe":
+        return True
+    if parts[0] in {"governance", "governance_checkpoints"}:
+        return True
+    if name.startswith("deletion_ledger.jsonl") or name.startswith("deletion_ledger.checkpoint.json"):
+        return True
+    if name.endswith(".ledger.lock"):
+        return True
+    return False
+
+
+def safe_extract_private_storage_tar(tar_path: Path, dest_dir: Path) -> int:
+    """Safely extract private_storage.tar.gz into dest_dir, blocking traversal/links and excluding governance files."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest_resolved = dest_dir.resolve()
+    extracted = 0
+    with tarfile.open(tar_path, mode="r:gz") as tf:
+        for m in tf.getmembers():
+            if m.issym() or m.islnk() or m.isdev():
+                raise ValidationError(f"Tipe berkas tidak diizinkan dalam arsip private_storage: {m.name}")
+            if m.name.startswith("/") or ".." in Path(m.name).parts:
+                raise ValidationError(f"Path tidak aman terdeteksi dalam arsip private_storage: {m.name}")
+            if not m.isfile():
+                continue
+            if _is_excluded_governance_relpath(m.name):
+                continue
+            target = (dest_dir / m.name).resolve()
+            if not str(target).startswith(str(dest_resolved) + os.sep) and target != dest_resolved:
+                raise ValidationError(f"Path keluar dari direktori tujuan: {m.name}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            src = tf.extractfile(m)
+            if src is None:
+                continue
+            with src, target.open("wb") as out_fh:
+                out_fh.write(src.read())
+            extracted += 1
+    return extracted
+
+
 def create_encrypted_backup_package(
     *,
     db_dump_path: Path,
@@ -224,8 +271,10 @@ def create_encrypted_backup_package(
     if private_storage_dir.exists():
         with tarfile.open(fileobj=tar_buf, mode="w:gz") as tf:
             for item in sorted(private_storage_dir.rglob("*")):
-                if item.is_file() and item.name != ".healthz_probe":
+                if item.is_file():
                     rel = item.relative_to(private_storage_dir).as_posix()
+                    if _is_excluded_governance_relpath(rel):
+                        continue
                     tf.add(item, arcname=rel)
                     file_count += 1
     else:
@@ -260,7 +309,7 @@ def create_encrypted_backup_package(
         "schema_version": BACKUP_SCHEMA_VERSION,
         "envelope_format": "SIJARA_BKP_V1",
         "cipher": "AES-256-GCM",
-        "app_version": "0.8.2",
+        "app_version": "0.8.3",
         "environment": (environment or _get_setting("SIJARA_ENVIRONMENT", "LOCAL")).upper(),
         "created_at_utc": datetime.datetime.now(datetime.UTC).isoformat(),
         "package_filename": output_package_path.name,
@@ -375,6 +424,10 @@ def _cli() -> int:
     p_dec.add_argument("--manifest", required=True, type=Path)
     p_dec.add_argument("--extract-dir", required=True, type=Path)
 
+    p_ext = sub.add_parser("extract-private", help="Safely extract private_storage.tar.gz excluding legacy governance files")
+    p_ext.add_argument("--tar", required=True, type=Path)
+    p_ext.add_argument("--dest", required=True, type=Path)
+
     args = parser.parse_args()
     try:
         if args.cmd == "encrypt":
@@ -400,6 +453,9 @@ def _cli() -> int:
                 extract_dir=args.extract_dir,
             )
             print(json.dumps(res, indent=2))
+        elif args.cmd == "extract-private":
+            cnt = safe_extract_private_storage_tar(args.tar, args.dest)
+            print(json.dumps({"extracted_files": cnt}, indent=2))
         return 0
     except Exception as exc:
         print(f"[BACKUP_CRYPTO ERROR] {exc}", file=sys.stderr)

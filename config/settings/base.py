@@ -122,14 +122,16 @@ STORAGES = {
 PRIVATE_STORAGE_ROOT = Path(os.environ.get("PRIVATE_STORAGE_ROOT", BASE_DIR / "private_storage"))
 ARCHIVE_ROOT = Path(os.environ.get("ARCHIVE_ROOT", BASE_DIR / "archives"))
 
-# External tamper-evident deletion ledger & independent checkpoint (stored outside DB snapshots)
+# External tamper-evident deletion ledger & independent checkpoint
+# Strictly stored OUTSIDE PRIVATE_STORAGE_ROOT and outside DB backup snapshots (SIJARA v0.8.3)
+DELETION_LEDGER_DIR = Path(os.environ.get("DELETION_LEDGER_DIR", BASE_DIR / "external_governance"))
 DELETION_LEDGER_PATH = Path(
-    os.environ.get("DELETION_LEDGER_PATH", PRIVATE_STORAGE_ROOT / "governance" / "deletion_ledger.jsonl")
+    os.environ.get("DELETION_LEDGER_PATH", DELETION_LEDGER_DIR / "deletion_ledger.jsonl")
 )
 DELETION_LEDGER_CHECKPOINT_PATH = Path(
     os.environ.get(
         "DELETION_LEDGER_CHECKPOINT_PATH",
-        PRIVATE_STORAGE_ROOT / "governance_checkpoints" / "deletion_ledger.checkpoint.json",
+        DELETION_LEDGER_DIR / "checkpoints" / "deletion_ledger.checkpoint.json",
     )
 )
 

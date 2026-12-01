@@ -137,6 +137,14 @@ def measure_op(fn, iterations: int = 5) -> dict:
     }
 
 
+def make_scale_run_id(base_run_id: str, scale_index: int, total_scales: int = 1) -> str:
+    """Derive collision-free benchmark run_id preserving the full validated run_id (never truncating to 5 chars)."""
+    cleaned = (base_run_id or "").strip()
+    if total_scales <= 1:
+        return cleaned
+    return f"{cleaned}S{scale_index}"
+
+
 def cleanup_run_records(run_id: str, *, confirm_cleanup: bool = False) -> dict:
     """Delete ONLY synthetic records tagged with this specific run_id; requires explicit confirm_cleanup=True."""
     if not confirm_cleanup:
@@ -443,7 +451,7 @@ def main():
         "runs": [],
     }
     for s_idx, n in enumerate(args.scales, start=1):
-        scale_run_id = f"{guard_info['run_id'][:5]}{s_idx}"
+        scale_run_id = make_scale_run_id(guard_info["run_id"], s_idx, len(args.scales))
         run_res = run_scale(
             n,
             args.encounters_per_participant,

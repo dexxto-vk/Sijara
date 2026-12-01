@@ -1,27 +1,38 @@
 #!/usr/bin/env python3
-"""Real Headless Chrome/Chromium + Selenium Browser E2E Verification for SIJARA P07.2 (v0.8.2).
+"""Real Headless Chrome/Chromium + Selenium Browser E2E Verification for SIJARA P07.3 (v0.8.3).
 
-Enforces exact browser viewports via CDP Emulation.setDeviceMetricsOverride and verifies actual
-window.innerWidth / window.innerHeight via JavaScript:
-- Desktop: 1366 x 768
-- Tablet:   768 x 1024
-- Mobile:   390 x 844
-
-Captures all 10 required synthetic Chromium screenshots + Tablet screenshot into OUT_DIR.
+Guarantees:
+- Uses real Django routes (/skrining/hasil/, /import/, /import/<batch_id>/, etc.) — never hardcoded 404 URLs.
+- Checks actual HTTP status (via in-browser fetch/status verification + anti-404 DOM guard), page-specific
+  DOM elements, and real interactive outcomes.
+- Includes explicit negative self-check proving a 404 page FAILS validation (never false-green).
+- Executes privileged login flow with MFA ENABLED (real TOTP verification via pyotp on /mfa/verifikasi/).
+- Verifies synthetic MMYS ScreeningResult (anxiety & depression) small-cell (<5) and complementary
+  suppression labels in the browser AND proves suppressed counts NEVER leak in chart JS data.
+- Enforces exact browser viewports via CDP Emulation.setDeviceMetricsOverride:
+  Desktop 1366x768, Tablet 768x1024, Mobile 390x844.
 """
+from __future__ import annotations
+
 import json
 import os
+import re
 import shutil
 import time
 from pathlib import Path
 
+import pyotp
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
 
 BASE_URL = os.environ.get("SIJARA_E2E_BASE_URL", "http://127.0.0.1:8765")
-OUT_DIR = Path(os.environ.get("SIJARA_E2E_OUT_DIR", "ci_artifacts/screenshots_p07_2"))
+OUT_DIR = Path(os.environ.get("SIJARA_E2E_OUT_DIR", "ci_artifacts/screenshots_p07_3"))
+ADMIN_TOTP_SECRET = os.environ.get("SIJARA_E2E_ADMIN_TOTP_SECRET", "").strip()
+PJ_TOTP_SECRET = os.environ.get("SIJARA_E2E_PJ_TOTP_SECRET", "").strip()
+ADMIN_RECOVERY_CODES = [c.strip() for c in os.environ.get("SIJARA_E2E_ADMIN_RECOVERY_CODES", "").split(",") if c.strip()]
+IMPORT_BATCH_ID = os.environ.get("SIJARA_E2E_IMPORT_BATCH_ID", "").strip()
 
 
 def build_driver(width: int, height: int, *, mobile: bool = False) -> webdriver.Chrome:
@@ -46,7 +57,6 @@ def build_driver(width: int, height: int, *, mobile: bool = False) -> webdriver.
         driver = webdriver.Chrome(options=opts)
     driver.set_page_load_timeout(25)
 
-    # Guarantee exact innerWidth/innerHeight (never 485px minimum Chrome window width on mobile!)
     driver.execute_cdp_cmd(
         "Emulation.setDeviceMetricsOverride",
         {
@@ -78,7 +88,71 @@ def inspect_viewport(driver: webdriver.Chrome, expected_w: int, expected_h: int)
     }
 
 
-def login_via_browser(driver: webdriver.Chrome, email: str, password: str) -> None:
+def fetch_http_status_in_browser(driver: webdriver.Chrome, path: str) -> int:
+    """Measure the real HTTP response status for path using the browser's authenticated session."""
+    status = driver.execute_async_script(
+        """
+        const path = arguments[0];
+        const done = arguments[arguments.length - 1];
+        fetch(path, { credentials: "same-origin", redirect: "follow" })
+          .then(resp => done(resp.status))
+          .catch(() => done(-1));
+        """,
+        path,
+    )
+    return int(status)
+
+
+def navigate_and_verify_page(
+    driver: webdriver.Chrome,
+    *,
+    path: str,
+    expected_w: int,
+    expected_h: int,
+    required_selectors: list[str],
+    required_texts: list[str],
+    expected_status: int = 200,
+) -> dict:
+    """
+    Navigate to path and strictly verify:
+    1. Actual HTTP status == expected_status (rejects 404/500 even if page HTML contains words).
+    2. Anti-404/500 title & template guard.
+    3. Exact viewport dimensions and zero horizontal overflow.
+    4. Presence of page-specific CSS selectors and known synthetic content texts.
+    """
+    driver.get(f"{BASE_URL}{path}")
+    time.sleep(0.45)
+    http_status = fetch_http_status_in_browser(driver, path)
+    if http_status != expected_status:
+        raise AssertionError(f"HTTP status mismatch on {path}: expected {expected_status}, got {http_status}")
+
+    title_low = (driver.title or "").lower()
+    src = driver.page_source
+    if expected_status == 200 and ("page not found" in title_low or "not found (404)" in src.lower()):
+        raise AssertionError(f"404 template detected on {path} despite checks")
+
+    vp = inspect_viewport(driver, expected_w, expected_h)
+
+    for sel in required_selectors:
+        els = driver.find_elements(By.CSS_SELECTOR, sel)
+        if not els:
+            raise AssertionError(f"Required DOM selector '{sel}' not found on {path}")
+
+    for txt in required_texts:
+        if txt not in src:
+            raise AssertionError(f"Required content '{txt}' missing on {path}")
+
+    return {"http_status": http_status, "viewport": vp}
+
+
+def login_via_browser(
+    driver: webdriver.Chrome,
+    email: str,
+    password: str,
+    *,
+    totp_secret: str = "",
+    mfa_token_override: str = "",
+) -> dict:
     driver.get(f"{BASE_URL}/masuk/")
     time.sleep(0.35)
     email_el = driver.find_element(By.NAME, "email")
@@ -90,6 +164,18 @@ def login_via_browser(driver: webdriver.Chrome, email: str, password: str) -> No
     driver.find_element(By.CSS_SELECTOR, "button[type='submit']").click()
     time.sleep(0.55)
 
+    mfa_challenged = "/mfa/verifikasi/" in driver.current_url
+    if totp_secret or mfa_token_override:
+        assert mfa_challenged, f"Expected privileged MFA redirect to /mfa/verifikasi/ for {email}, got {driver.current_url}"
+        token = mfa_token_override or pyotp.TOTP(totp_secret).now()
+        token_el = driver.find_element(By.NAME, "token")
+        token_el.clear()
+        token_el.send_keys(token)
+        driver.find_element(By.CSS_SELECTOR, "button[type='submit']").click()
+        time.sleep(0.55)
+        assert "/mfa/verifikasi/" not in driver.current_url, f"MFA TOTP verification failed for {email}"
+    return {"mfa_challenged": mfa_challenged, "landed_url": driver.current_url}
+
 
 def logout_via_browser(driver: webdriver.Chrome) -> None:
     driver.delete_all_cookies()
@@ -97,10 +183,18 @@ def logout_via_browser(driver: webdriver.Chrome) -> None:
     time.sleep(0.25)
 
 
+def extract_teacher_chart_payload(page_source: str) -> dict:
+    """Extract the teacher_chart_json object rendered in templates/portal_guru/module.html."""
+    match = re.search(r"const\s+d\s*=\s*(\{.*?\});", page_source, flags=re.DOTALL)
+    if not match:
+        raise AssertionError("teacher_chart_json ('const d = {...};') tidak ditemukan pada halaman Portal Guru.")
+    return json.loads(match.group(1))
+
+
 def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     report: dict = {
-        "browser": "Chrome/Chromium + Selenium (CDP exact viewport enforcement)",
+        "browser": "Chrome/Chromium + Selenium (CDP exact viewport enforcement + HTTP status verification)",
         "base_url": BASE_URL,
         "viewports_verified": {"desktop": "1366x768", "tablet": "768x1024", "mobile": "390x844"},
         "checks": [],
@@ -110,26 +204,127 @@ def main() -> int:
     # 1. DESKTOP (1366 x 768)
     d_desk = build_driver(1366, 768, mobile=False)
     try:
-        login_via_browser(d_desk, "admin_e2e@sijara.local", "SijaraPass123!")
+        # Privileged Admin login WITH active MFA (TOTP)
+        mfa_res = login_via_browser(
+            d_desk,
+            "admin_e2e@sijara.local",
+            "SijaraPass123!",
+            totp_secret=ADMIN_TOTP_SECRET,
+        )
+        report["checks"].append({
+            "name": "privileged_admin_mfa_login_desktop",
+            "passed": True,
+            "mfa_challenged": mfa_res["mfa_challenged"],
+            "landed_url": mfa_res["landed_url"],
+        })
+
+        # Negative self-check: prove that pointing navigate_and_verify_page at a 404 route FAILS closed!
+        detected_404_failure = False
+        try:
+            navigate_and_verify_page(
+                d_desk,
+                path="/rute-tidak-ada-404-uji/",
+                expected_w=1366,
+                expected_h=768,
+                required_selectors=["body"],
+                required_texts=["SIJARA"],
+            )
+        except AssertionError as exc:
+            detected_404_failure = "404" in str(exc)
+        assert detected_404_failure, "404 negative self-check MUST fail when pointed at a non-existent route!"
+        report["checks"].append({"name": "negative_404_guard_fails_closed", "passed": True})
+
+        # Verify navbar logo cleanup: Kemenkes removed, Puskesmas Cilandak & Trisakti logos preserved without text labels
+        d_desk.get(f"{BASE_URL}/dashboard/")
+        time.sleep(0.35)
+        nav_html = d_desk.find_element(By.CSS_SELECTOR, "header.sijara-navbar").get_attribute("innerHTML")
+        assert "logo_kemenkes.png" not in nav_html and "Kemenkes RI" not in nav_html
+        assert "logo_pkm_cilandak.png" in nav_html and "logo_trisakti.png" in nav_html
+        report["checks"].append({"name": "navbar_branding_logos_only", "passed": True})
+
         desktop_pages = [
-            ("admin_dashboard_desktop", "/dashboard/", "Dashboard", "01_admin_dashboard_desktop.png"),
-            ("screening_results_desktop", "/skrining/", "Skrining", "07_screening_results.png"),
-            ("analytics_page_desktop", "/analitik/dashboard/", "Analitik", "08_analytics_page.png"),
-            ("import_preview_desktop", "/impor/", "Impor", "09_import_preview.png"),
-            ("case_documentation_desktop", "/kasus/", "Kasus", "10_case_documentation.png"),
-            ("retention_dashboard_desktop", "/retensi/dashboard/", "Retensi", "12_retention_dashboard_desktop.png"),
-            ("archive_manager_desktop", "/retensi/arsip/", "Manajer Arsip", "13_archive_manager_desktop.png"),
+            (
+                "admin_dashboard_desktop",
+                "/dashboard/",
+                ["nav#sijaraSidebar", "main"],
+                ["Dashboard", "Portal Puskesmas"],
+                "01_admin_dashboard_desktop.png",
+            ),
+            (
+                "screening_results_desktop",
+                "/skrining/hasil/",
+                ["h1", "table"],
+                ["Hasil Skoring MMYS", "SJR-E2E-000", "SMPN Cilandak E2E"],
+                "07_screening_results.png",
+            ),
+            (
+                "analytics_page_desktop",
+                "/analitik/dashboard/",
+                ["main", "canvas"],
+                ["Analitik"],
+                "08_analytics_page.png",
+            ),
+            (
+                "import_center_desktop",
+                "/import/",
+                ["main", "table"],
+                ["Import", "SMPN Cilandak E2E"],
+                "09_import_center.png",
+            ),
+            (
+                "case_documentation_desktop",
+                "/kasus/",
+                ["main", "table"],
+                ["Kasus"],
+                "10_case_documentation.png",
+            ),
+            (
+                "retention_dashboard_desktop",
+                "/retensi/dashboard/",
+                ["main"],
+                ["Retensi"],
+                "12_retention_dashboard_desktop.png",
+            ),
+            (
+                "archive_manager_desktop",
+                "/retensi/arsip/",
+                ["main"],
+                ["Manajer Arsip"],
+                "13_archive_manager_desktop.png",
+            ),
         ]
-        for slug, path, marker, fname in desktop_pages:
-            d_desk.get(f"{BASE_URL}{path}")
-            time.sleep(0.45)
-            vp = inspect_viewport(d_desk, 1366, 768)
+
+        if IMPORT_BATCH_ID:
+            desktop_pages.insert(
+                4,
+                (
+                    "import_preview_batch_desktop",
+                    f"/import/{IMPORT_BATCH_ID}/",
+                    ["main", "table"],
+                    ["Siswa Impor E2E", "SMPN Cilandak E2E"],
+                    "09b_import_preview_batch.png",
+                ),
+            )
+
+        for slug, path, selectors, texts, fname in desktop_pages:
+            res = navigate_and_verify_page(
+                d_desk,
+                path=path,
+                expected_w=1366,
+                expected_h=768,
+                required_selectors=selectors,
+                required_texts=texts,
+            )
             out_p = OUT_DIR / fname
             d_desk.save_screenshot(str(out_p))
             report["screenshots"].append(str(out_p))
-            passed = marker.lower() in d_desk.page_source.lower()
-            report["checks"].append({"name": slug, "url": path, "passed": passed, "viewport": vp})
-            assert passed, f"Marker '{marker}' missing on {path}"
+            report["checks"].append({
+                "name": slug,
+                "url": path,
+                "http_status": res["http_status"],
+                "passed": True,
+                "viewport": res["viewport"],
+            })
 
         # Collapsible sidebar accordion click expand/collapse verification (Desktop 1366x768)
         d_desk.get(f"{BASE_URL}/dashboard/")
@@ -139,117 +334,213 @@ def main() -> int:
         grp_btn.click()
         time.sleep(0.25)
         assert grp_btn.get_attribute("aria-expanded") == "true"
-        d_desk.save_screenshot(str(OUT_DIR / "14_sidebar_accordion_expanded_desktop.png"))
+        p_acc = OUT_DIR / "14_sidebar_accordion_expanded_desktop.png"
+        d_desk.save_screenshot(str(p_acc))
+        report["screenshots"].append(str(p_acc))
         grp_btn.click()
         time.sleep(0.25)
         assert grp_btn.get_attribute("aria-expanded") == "false"
         report["checks"].append({"name": "sidebar_accordion_toggle_desktop", "passed": True})
 
-        # PJ Keswa dashboard check
+        # PJ Keswa login WITH active MFA (TOTP)
         logout_via_browser(d_desk)
-        login_via_browser(d_desk, "pj_e2e@sijara.local", "SijaraPass123!")
-        d_desk.get(f"{BASE_URL}/dashboard/")
-        time.sleep(0.4)
-        vp_pj = inspect_viewport(d_desk, 1366, 768)
-        report["checks"].append({"name": "pj_keswa_dashboard_desktop", "passed": "Dashboard" in d_desk.page_source, "viewport": vp_pj})
+        pj_mfa = login_via_browser(
+            d_desk,
+            "pj_e2e@sijara.local",
+            "SijaraPass123!",
+            totp_secret=PJ_TOTP_SECRET,
+        )
+        pj_res = navigate_and_verify_page(
+            d_desk,
+            path="/dashboard/",
+            expected_w=1366,
+            expected_h=768,
+            required_selectors=["nav#sijaraSidebar", "main"],
+            required_texts=["Dashboard"],
+        )
+        report["checks"].append({
+            "name": "pj_keswa_mfa_dashboard_desktop",
+            "passed": True,
+            "mfa_challenged": pj_mfa["mfa_challenged"],
+            "http_status": pj_res["http_status"],
+            "viewport": pj_res["viewport"],
+        })
 
-        # NAKES dashboard desktop + RBAC check (403 on retention dashboard, read-only on archive)
+        # NAKES dashboard desktop + RBAC check (403 on retention dashboard, 200 read-only on archive)
         logout_via_browser(d_desk)
         login_via_browser(d_desk, "nakes_e2e@sijara.local", "SijaraPass123!")
-        d_desk.get(f"{BASE_URL}/dashboard/")
-        time.sleep(0.45)
-        vp_nd = inspect_viewport(d_desk, 1366, 768)
+        nd_res = navigate_and_verify_page(
+            d_desk,
+            path="/dashboard/",
+            expected_w=1366,
+            expected_h=768,
+            required_selectors=["nav#sijaraSidebar", "main"],
+            required_texts=["Dashboard"],
+        )
         p_nd = OUT_DIR / "03_nakes_dashboard_desktop.png"
         d_desk.save_screenshot(str(p_nd))
         report["screenshots"].append(str(p_nd))
-        report["checks"].append({"name": "nakes_dashboard_desktop", "passed": "Dashboard" in d_desk.page_source, "viewport": vp_nd})
+        report["checks"].append({
+            "name": "nakes_dashboard_desktop",
+            "passed": True,
+            "http_status": nd_res["http_status"],
+            "viewport": nd_res["viewport"],
+        })
 
-        d_desk.get(f"{BASE_URL}/retensi/dashboard/")
-        time.sleep(0.3)
-        nakes_blocked = "403" in d_desk.title or "Forbidden" in d_desk.page_source or "tidak memiliki kewenangan" in d_desk.page_source.lower()
-        d_desk.get(f"{BASE_URL}/retensi/arsip/")
-        time.sleep(0.35)
-        nakes_ro = ("Manajer Arsip" in d_desk.page_source) and ('value="restore"' not in d_desk.page_source)
-        report["checks"].append({"name": "nakes_retention_rbac_desktop", "passed": nakes_blocked and nakes_ro})
-        assert nakes_blocked and nakes_ro
+        nakes_ret_status = fetch_http_status_in_browser(d_desk, "/retensi/dashboard/")
+        assert nakes_ret_status == 403, f"Expected NAKES 403 on /retensi/dashboard/, got {nakes_ret_status}"
+        ar_res = navigate_and_verify_page(
+            d_desk,
+            path="/retensi/arsip/",
+            expected_w=1366,
+            expected_h=768,
+            required_selectors=["main"],
+            required_texts=["Manajer Arsip"],
+        )
+        assert 'value="restore"' not in d_desk.page_source
+        report["checks"].append({
+            "name": "nakes_retention_rbac_desktop",
+            "passed": True,
+            "retention_dashboard_status": nakes_ret_status,
+            "archive_status": ar_res["http_status"],
+        })
 
-        # Teacher (GURU) dashboard desktop — verify n < 5 suppression rendered in DOM
+        # Teacher (GURU) dashboard desktop — verify MMYS anxiety & depression primary (<5) + complementary suppression
+        # AND prove suppressed values NEVER leak via chart JSON sent to the browser!
         logout_via_browser(d_desk)
         login_via_browser(d_desk, "guru_e2e@sijara.local", "SijaraPass123!")
-        d_desk.get(f"{BASE_URL}/guru/dashboard/")
-        time.sleep(0.45)
-        vp_gd = inspect_viewport(d_desk, 1366, 768)
+        gd_res = navigate_and_verify_page(
+            d_desk,
+            path="/guru/dashboard/",
+            expected_w=1366,
+            expected_h=768,
+            required_selectors=["main", "canvas"],
+            required_texts=[
+                "&lt;5 (disamarkan demi privasi)",
+                "Disamarkan demi privasi",
+            ],
+        )
+        chart_data = extract_teacher_chart_payload(d_desk.page_source)
+        # Seeded school has Anxiety={NORMAL:12, RINGAN:0, BERAT:2} and Depression={NORMAL:12, RINGAN:2, BERAT:0}
+        # Primary (2) -> None, Complementary (12) -> None, Zero (0) -> 0
+        assert chart_data["anxiety"] == [None, 0, None], f"Suppressed anxiety counts leaked to chart JSON: {chart_data}"
+        assert chart_data["depression"] == [None, None, 0], f"Suppressed depression counts leaked to chart JSON: {chart_data}"
+
         p_gd = OUT_DIR / "05_teacher_dashboard_desktop.png"
         d_desk.save_screenshot(str(p_gd))
         report["screenshots"].append(str(p_gd))
-        guru_src = d_desk.page_source
-        guru_ok = "&lt;5 (disamarkan demi privasi)" in guru_src and '<div class="fs-2 fw-bold text-warning">2</div>' not in guru_src
-        report["checks"].append({"name": "teacher_dashboard_desktop", "passed": guru_ok, "viewport": vp_gd})
-        assert guru_ok
+        report["checks"].append({
+            "name": "teacher_dashboard_mmys_suppression_and_chart_privacy_desktop",
+            "passed": True,
+            "http_status": gd_res["http_status"],
+            "chart_payload": chart_data,
+            "viewport": gd_res["viewport"],
+        })
     finally:
         d_desk.quit()
 
     # 2. TABLET (768 x 1024)
     d_tab = build_driver(768, 1024, mobile=True)
     try:
-        login_via_browser(d_tab, "admin_e2e@sijara.local", "SijaraPass123!")
-        d_tab.get(f"{BASE_URL}/dashboard/")
-        time.sleep(0.45)
-        vp_tab = inspect_viewport(d_tab, 768, 1024)
+        login_via_browser(d_tab, "admin_e2e@sijara.local", "SijaraPass123!", mfa_token_override=ADMIN_RECOVERY_CODES[0] if len(ADMIN_RECOVERY_CODES) >= 1 else "", totp_secret="" if ADMIN_RECOVERY_CODES else ADMIN_TOTP_SECRET)
+        tab_res = navigate_and_verify_page(
+            d_tab,
+            path="/dashboard/",
+            expected_w=768,
+            expected_h=1024,
+            required_selectors=["nav#sijaraSidebar", "main"],
+            required_texts=["Dashboard"],
+        )
+        assert tab_res["viewport"]["overflow_px"] <= 4
         p_tab = OUT_DIR / "11_admin_dashboard_tablet_768x1024.png"
         d_tab.save_screenshot(str(p_tab))
         report["screenshots"].append(str(p_tab))
-        report["checks"].append({"name": "admin_dashboard_tablet_768x1024", "passed": vp_tab["overflow_px"] <= 4, "viewport": vp_tab})
+        report["checks"].append({
+            "name": "admin_dashboard_tablet_768x1024",
+            "passed": True,
+            "http_status": tab_res["http_status"],
+            "viewport": tab_res["viewport"],
+        })
     finally:
         d_tab.quit()
 
     # 3. MOBILE (EXACT 390 x 844)
     d_mob = build_driver(390, 844, mobile=True)
     try:
-        # Admin dashboard mobile
-        login_via_browser(d_mob, "admin_e2e@sijara.local", "SijaraPass123!")
-        d_mob.get(f"{BASE_URL}/dashboard/")
-        time.sleep(0.45)
-        vp_am = inspect_viewport(d_mob, 390, 844)
+        login_via_browser(d_mob, "admin_e2e@sijara.local", "SijaraPass123!", mfa_token_override=ADMIN_RECOVERY_CODES[1] if len(ADMIN_RECOVERY_CODES) >= 2 else "", totp_secret="" if len(ADMIN_RECOVERY_CODES) >= 2 else ADMIN_TOTP_SECRET)
+        am_res = navigate_and_verify_page(
+            d_mob,
+            path="/dashboard/",
+            expected_w=390,
+            expected_h=844,
+            required_selectors=["#sijaraDrawerOpen", "main"],
+            required_texts=["Dashboard"],
+        )
+        assert am_res["viewport"]["overflow_px"] <= 4
         p_am = OUT_DIR / "02_admin_dashboard_mobile.png"
         d_mob.save_screenshot(str(p_am))
         report["screenshots"].append(str(p_am))
-        report["checks"].append({"name": "admin_dashboard_mobile_390x844", "passed": vp_am["overflow_px"] <= 4, "viewport": vp_am})
+        report["checks"].append({
+            "name": "admin_dashboard_mobile_390x844",
+            "passed": True,
+            "http_status": am_res["http_status"],
+            "viewport": am_res["viewport"],
+        })
 
         # Mobile drawer open/close verification (390x844)
         drawer_btn = d_mob.find_element(By.ID, "sijaraDrawerOpen")
         drawer_btn.click()
         time.sleep(0.3)
         assert drawer_btn.get_attribute("aria-expanded") == "true"
-        d_mob.save_screenshot(str(OUT_DIR / "15_sidebar_drawer_open_mobile.png"))
+        p_drw = OUT_DIR / "15_sidebar_drawer_open_mobile.png"
+        d_mob.save_screenshot(str(p_drw))
+        report["screenshots"].append(str(p_drw))
         d_mob.find_element(By.ID, "sijaraDrawerClose").click()
         time.sleep(0.25)
         assert drawer_btn.get_attribute("aria-expanded") == "false"
         report["checks"].append({"name": "sidebar_drawer_toggle_mobile_390x844", "passed": True})
 
-        # NAKES dashboard mobile
         logout_via_browser(d_mob)
         login_via_browser(d_mob, "nakes_e2e@sijara.local", "SijaraPass123!")
-        d_mob.get(f"{BASE_URL}/dashboard/")
-        time.sleep(0.45)
-        vp_nm = inspect_viewport(d_mob, 390, 844)
+        nm_res = navigate_and_verify_page(
+            d_mob,
+            path="/dashboard/",
+            expected_w=390,
+            expected_h=844,
+            required_selectors=["main"],
+            required_texts=["Dashboard"],
+        )
+        assert nm_res["viewport"]["overflow_px"] <= 4
         p_nm = OUT_DIR / "04_nakes_dashboard_mobile.png"
         d_mob.save_screenshot(str(p_nm))
         report["screenshots"].append(str(p_nm))
-        report["checks"].append({"name": "nakes_dashboard_mobile_390x844", "passed": vp_nm["overflow_px"] <= 4, "viewport": vp_nm})
+        report["checks"].append({
+            "name": "nakes_dashboard_mobile_390x844",
+            "passed": True,
+            "http_status": nm_res["http_status"],
+            "viewport": nm_res["viewport"],
+        })
 
-        # Teacher dashboard mobile
         logout_via_browser(d_mob)
         login_via_browser(d_mob, "guru_e2e@sijara.local", "SijaraPass123!")
-        d_mob.get(f"{BASE_URL}/guru/dashboard/")
-        time.sleep(0.45)
-        vp_gm = inspect_viewport(d_mob, 390, 844)
+        gm_res = navigate_and_verify_page(
+            d_mob,
+            path="/guru/dashboard/",
+            expected_w=390,
+            expected_h=844,
+            required_selectors=["main", "canvas"],
+            required_texts=["&lt;5 (disamarkan demi privasi)", "Disamarkan demi privasi"],
+        )
+        assert gm_res["viewport"]["overflow_px"] <= 4
         p_gm = OUT_DIR / "06_teacher_dashboard_mobile.png"
         d_mob.save_screenshot(str(p_gm))
         report["screenshots"].append(str(p_gm))
-        mob_guru_ok = ("&lt;5 (disamarkan demi privasi)" in d_mob.page_source) and vp_gm["overflow_px"] <= 4
-        report["checks"].append({"name": "teacher_dashboard_mobile_390x844", "passed": mob_guru_ok, "viewport": vp_gm})
-        assert mob_guru_ok
+        report["checks"].append({
+            "name": "teacher_dashboard_mobile_390x844",
+            "passed": True,
+            "http_status": gm_res["http_status"],
+            "viewport": gm_res["viewport"],
+        })
     finally:
         d_mob.quit()
 

@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   quality-security-and-tests:
     runs-on: ubuntu-24.04
@@ -42,7 +46,8 @@ jobs:
 
       - name: Install PostgreSQL 16 client & Python dependencies
         run: |
-          mkdir -p ci_artifacts/logs ci_artifacts/security ci_artifacts/screenshots_p07_2 ci_artifacts/benchmark
+          set -euo pipefail
+          mkdir -p ci_artifacts/logs ci_artifacts/security ci_artifacts/screenshots_p07_3 ci_artifacts/benchmark
           sudo apt-get update -qq
           sudo apt-get install -y -qq postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
@@ -53,20 +58,36 @@ jobs:
           pip install -r requirements.txt
           pip install ruff bandit pip-audit psutil selenium
 
+      - name: Verify shell pipefail propagation with tee
+        run: |
+          set -euo pipefail
+          if (set -o pipefail; python -c "import sys; sys.exit(7)" | tee /dev/null); then
+            echo "ERROR: pipefail did not propagate non-zero exit code through tee!" >&2
+            exit 1
+          fi
+          echo "Verified: set -euo pipefail propagates failing command exit codes through tee." | tee ci_artifacts/logs/pipefail_check.log
+
       - name: Lint & format check (Ruff)
-        run: ruff check apps config tests scripts | tee ci_artifacts/security/ruff.log
+        run: |
+          set -euo pipefail
+          ruff check apps config tests scripts | tee ci_artifacts/security/ruff.log
 
       - name: Static security analysis (Bandit)
-        run: bandit -r apps config -ll -x "*/migrations/*" | tee ci_artifacts/security/bandit.log
+        run: |
+          set -euo pipefail
+          bandit -r apps config -ll -x "*/migrations/*" | tee ci_artifacts/security/bandit.log
 
       - name: Dependency vulnerability audit (pip-audit)
-        run: pip-audit -r requirements.txt | tee ci_artifacts/security/pip_audit.log
+        run: |
+          set -euo pipefail
+          pip-audit -r requirements.txt | tee ci_artifacts/security/pip_audit.log
 
       - name: Django system & migration drift checks (PostgreSQL 16)
         env:
           DJANGO_SETTINGS_MODULE: config.settings.test
           TEST_DATABASE_URL: postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_ci
         run: |
+          set -euo pipefail
           PGPASSWORD=sijara_ci_password psql -h 127.0.0.1 -U sijara -d sijara_ci -t -c "SELECT version();" | tee ci_artifacts/logs/postgres_version.log
           python manage.py check | tee ci_artifacts/logs/django_check.log
           python manage.py makemigrations --check --dry-run | tee ci_artifacts/logs/migration_drift.log
@@ -84,15 +105,19 @@ jobs:
           MFA_ENCRYPTION_KEY: "ci-ephemeral-mfa-encryption-key-distinct-004"
           BACKUP_ENCRYPTION_KEY: "ci-ephemeral-backup-encryption-key-distinct-005"
           DELETION_LEDGER_HMAC_KEY: "ci-ephemeral-deletion-ledger-hmac-key-distinct-006"
-        run: python manage.py check --deploy --fail-level WARNING | tee ci_artifacts/security/check_deploy.log
+        run: |
+          set -euo pipefail
+          python manage.py check --deploy --fail-level WARNING | tee ci_artifacts/security/check_deploy.log
 
-      - name: Full automated regression, P07.2 & PostgreSQL 16 Concurrency Suite
+      - name: Full automated regression, P07.3 & PostgreSQL 16 Concurrency Suite
         env:
           DJANGO_SETTINGS_MODULE: config.settings.test
           TEST_DATABASE_URL: postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_ci
-        run: python -m pytest -vv | tee ci_artifacts/logs/pytest_pg16.log
+        run: |
+          set -euo pipefail
+          python -m pytest -vv | tee ci_artifacts/logs/pytest_pg16.log
 
-      - name: T0 -> T1 -> T2 Two-Database Old-Snapshot Restore & External Deletion Ledger DR Test (PostgreSQL 16)
+      - name: T0 -> T1 -> T2 Pre-Verified Isolated Restore & External Deletion Ledger DR Test (PostgreSQL 16)
         env:
           PGPASSWORD: sijara_ci_password
           DJANGO_SETTINGS_MODULE: config.settings.local
@@ -102,26 +127,28 @@ jobs:
           DELETION_LEDGER_PATH: /tmp/sijara_ci_ledger/deletion_ledger.jsonl
           DELETION_LEDGER_CHECKPOINT_PATH: /tmp/sijara_ci_checkpoints/deletion_ledger.checkpoint.json
         run: |
-          set -e
+          set -euo pipefail
           rm -rf /tmp/sijara_ci_priv_a /tmp/sijara_ci_priv_b /tmp/sijara_ci_backups /tmp/sijara_ci_ledger /tmp/sijara_ci_checkpoints
-          mkdir -p /tmp/sijara_ci_priv_a /tmp/sijara_ci_priv_b /tmp/sijara_ci_backups /tmp/sijara_ci_ledger /tmp/sijara_ci_checkpoints
-          echo "synthetic-private-artifact" > /tmp/sijara_ci_priv_a/sample.txt
+          mkdir -p /tmp/sijara_ci_priv_a/cases /tmp/sijara_ci_priv_b/cases /tmp/sijara_ci_backups /tmp/sijara_ci_ledger /tmp/sijara_ci_checkpoints
 
           psql -h 127.0.0.1 -U sijara -d sijara_ci -c "DROP DATABASE IF EXISTS sijara_dr_a;"
           psql -h 127.0.0.1 -U sijara -d sijara_ci -c "DROP DATABASE IF EXISTS sijara_dr_b;"
           psql -h 127.0.0.1 -U sijara -d sijara_ci -c "CREATE DATABASE sijara_dr_a OWNER sijara;"
           psql -h 127.0.0.1 -U sijara -d sijara_ci -c "CREATE DATABASE sijara_dr_b OWNER sijara;"
 
-          # T0: Seed DB A with 2 synthetic screenings & create encrypted backup snapshot
+          # T0: Seed DB A with 2 synthetic screenings + active CaseDocument attachment & create encrypted backup
           export DATABASE_URL="postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_dr_a"
           export PRIVATE_STORAGE_ROOT="/tmp/sijara_ci_priv_a"
           python manage.py migrate --noinput
           python - << 'EOF'
           import django; django.setup()
-          import datetime
+          import datetime, hashlib
+          from pathlib import Path
           from apps.accounts.models import User
           from apps.schools.models import School
           from apps.participants.models import Participant, ReportingPeriod, ScreeningRecord
+          from apps.cases.models import FollowUpCase
+          from apps.documentation.models import CaseDocument
           admin = User.objects.create_user(email="dr_admin@sijara.local", password="SijaraPass123!", full_name="DR Admin", role="ADMIN", approval_status="APPROVED", is_active=True, is_staff=True)
           s = School.objects.create(npsn="20109911", name="SMPN DR A", kelurahan="Cilandak Barat")
           p2023 = ReportingPeriod.objects.create(code="DR-2023", year=2023, label="2023", start_date=datetime.date(2023,1,1), end_date=datetime.date(2023,12,31))
@@ -129,13 +156,22 @@ jobs:
           part1 = Participant.objects.create(sijara_id="SJR-DR-001", full_name="Peserta Purge T1", normalized_name="peserta purge t1")
           part2 = Participant.objects.create(sijara_id="SJR-DR-002", full_name="Peserta Aktif Keep", normalized_name="peserta aktif keep")
           ScreeningRecord.objects.create(screening_code="SCR-DR-PURGE-T1", participant=part1, school=s, period=p2023, screening_date=datetime.date(2023,5,10), created_by=admin)
-          ScreeningRecord.objects.create(screening_code="SCR-DR-KEEP-2026", participant=part2, school=s, period=p2026, screening_date=datetime.date(2026,5,10), created_by=admin)
+          scr2 = ScreeningRecord.objects.create(screening_code="SCR-DR-KEEP-2026", participant=part2, school=s, period=p2026, screening_date=datetime.date(2026,5,10), created_by=admin)
+          case2 = FollowUpCase.objects.create(participant=part2, school=s, reporting_period=p2026, source_screening=scr2, status=FollowUpCase.Status.FOLLOW_UP_IN_PROGRESS, created_by=admin)
+          att_bytes = b"synthetic-case-attachment-dr-verified-v083"
+          att_path = Path("/tmp/sijara_ci_priv_a/cases/active_doc.txt")
+          att_path.write_bytes(att_bytes)
+          CaseDocument.objects.create(
+              case=case2, original_filename="active_doc.txt", stored_relative_path="cases/active_doc.txt",
+              file_extension=".txt", file_size=len(att_bytes), sha256_hash=hashlib.sha256(att_bytes).hexdigest(),
+              uploaded_by=admin,
+          )
           EOF
           sh deploy/scripts/backup.sh /tmp/sijara_ci_backups
           PKG=$(ls -1 /tmp/sijara_ci_backups/*.sijara.bkp.enc | head -n1)
           MAN=$(ls -1 /tmp/sijara_ci_backups/*.manifest.json | head -n1)
 
-          # T1: Permanently delete SCR-DR-PURGE-T1 via authorized retention workflow & record external deletion ledger + checkpoint
+          # T1: Permanently delete SCR-DR-PURGE-T1 via authorized retention workflow & drop origin DB A to prove snapshot-only restore!
           sleep 1
           python - << 'EOF'
           import django; django.setup()
@@ -151,10 +187,23 @@ jobs:
               res = execute_authorized_purge(admin_user=admin, batch=batch, justification="T1 authorized retention purge", dry_run=False)
           assert res["deleted_screenings"] == 1 and res["ledger_entries_appended"] >= 1
           EOF
+          psql -h 127.0.0.1 -U sijara -d sijara_ci -c "DROP DATABASE sijara_dr_a;"
 
-          # T2: Restore T0 snapshot into SEPARATE DB B + load external ledger & checkpoint + verify deleted record does NOT reappear!
+          # Pre-seed DB B & priv_b with sentinel data to prove failed restores NEVER mutate target!
           export DATABASE_URL="postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_dr_b"
           export PRIVATE_STORAGE_ROOT="/tmp/sijara_ci_priv_b"
+          python manage.py migrate --noinput
+          echo "sentinel-target-b" > /tmp/sijara_ci_priv_b/cases/sentinel.txt
+          SENTINEL_HASH=$(sha256sum /tmp/sijara_ci_priv_b/cases/sentinel.txt | awk '{print $1}')
+
+          # Negative check: missing ledger MUST fail non-zero and leave target DB B & sentinel file untouched
+          if sh deploy/scripts/restore.sh "$PKG" "$MAN" --confirm-destructive-restore --expected-db-name sijara_dr_b --expected-db-host 127.0.0.1 --ledger-path /tmp/does_not_exist.jsonl --checkpoint-path "$DELETION_LEDGER_CHECKPOINT_PATH"; then
+            echo "ERROR: restore.sh succeeded with missing ledger!" >&2
+            exit 1
+          fi
+          test "$(sha256sum /tmp/sijara_ci_priv_b/cases/sentinel.txt | awk '{print $1}')" = "$SENTINEL_HASH"
+
+          # T2: Valid isolated restore into DB B WITHOUT access to origin DB A (already dropped!)
           sh deploy/scripts/restore.sh "$PKG" "$MAN" \
             --confirm-destructive-restore \
             --expected-db-name sijara_dr_b \
@@ -164,52 +213,108 @@ jobs:
 
           python - << 'EOF'
           import django; django.setup()
+          import hashlib
+          from pathlib import Path
           from apps.participants.models import ScreeningRecord
+          from apps.documentation.models import CaseDocument
           assert not ScreeningRecord.objects.filter(screening_code="SCR-DR-PURGE-T1").exists(), "Purged T1 record reappeared!"
           assert ScreeningRecord.objects.filter(screening_code="SCR-DR-KEEP-2026").exists(), "Unrelated active record was lost!"
-          print("T0->T1->T2 DR VERIFIED ON POSTGRESQL 16: Purged record blocked from reappearing, active record preserved!")
+          doc = CaseDocument.objects.get(original_filename="active_doc.txt")
+          fbytes = Path("/tmp/sijara_ci_priv_b") / doc.stored_relative_path
+          assert fbytes.exists() and hashlib.sha256(fbytes.read_bytes()).hexdigest() == doc.sha256_hash
+          print("T0->T1->T2 ISOLATED DR VERIFIED ON POSTGRESQL 16 (origin DB dropped): Purged record blocked, active record & attachment hash preserved!")
           EOF
 
-      - name: Real Headless Chrome + Selenium Browser E2E (1366x768, 768x1024, 390x844 + 10 Screenshots)
+      - name: Real Headless Chrome + Selenium Browser E2E (MFA, Real Routes, MMYS Chart Privacy, 3 Viewports)
         env:
           DJANGO_SETTINGS_MODULE: config.settings.local
           DATABASE_URL: sqlite:////tmp/sijara_ci_e2e.sqlite3
           SIJARA_ENVIRONMENT: LOCAL
-          REQUIRE_PRIVILEGED_MFA: "False"
-          SIJARA_E2E_OUT_DIR: ci_artifacts/screenshots_p07_2
+          REQUIRE_PRIVILEGED_MFA: "True"
+          SIJARA_E2E_OUT_DIR: ci_artifacts/screenshots_p07_3
         run: |
+          set -euo pipefail
+          rm -f /tmp/sijara_ci_e2e.sqlite3
           python manage.py migrate --noinput
           python manage.py collectstatic --noinput
-          python - << 'EOF'
+          SEED_OUT=$(python - << 'EOF'
           import django; django.setup()
-          import datetime
+          import datetime, json, pyotp
           from apps.accounts.models import User
+          from apps.accounts.mfa import begin_mfa_enrollment, confirm_mfa_enrollment
           from apps.schools.models import School, SchoolMembership
           from apps.participants.models import Participant, Enrollment, ReportingPeriod, ScreeningRecord
+          from apps.screening.models import AlgorithmVersion, Instrument, ScreeningResult
           from apps.cases.models import FollowUpCase
+          from apps.imports.models import ImportBatch, ImportRow
+
           def mk(email, role, name):
               return User.objects.create_user(
                   email=email, password="SijaraPass123!", full_name=name, role=role,
                   approval_status=User.ApprovalStatus.APPROVED, is_active=True, is_staff=(role=="ADMIN"),
               )
           admin = mk("admin_e2e@sijara.local", User.Role.ADMIN, "Admin E2E")
-          mk("pj_e2e@sijara.local", User.Role.PJ_KESWA, "PJ Keswa E2E")
+          pj = mk("pj_e2e@sijara.local", User.Role.PJ_KESWA, "PJ Keswa E2E")
           mk("nakes_e2e@sijara.local", User.Role.NAKES, "Nakes E2E")
           guru = mk("guru_e2e@sijara.local", User.Role.GURU, "Guru BK E2E")
+
+          # Enroll active TOTP MFA for privileged users (ADMIN + PJ_KESWA) via real MFA service
+          a_enr = begin_mfa_enrollment(user=admin)
+          a_codes = confirm_mfa_enrollment(user=admin, otp_code=pyotp.TOTP(a_enr["secret_display"]).now())
+          a_enr["device"].refresh_from_db(); a_enr["device"].last_used_timestep = 0; a_enr["device"].save(update_fields=["last_used_timestep"])
+          p_enr = begin_mfa_enrollment(user=pj)
+          confirm_mfa_enrollment(user=pj, otp_code=pyotp.TOTP(p_enr["secret_display"]).now())
+          p_enr["device"].refresh_from_db(); p_enr["device"].last_used_timestep = 0; p_enr["device"].save(update_fields=["last_used_timestep"])
+
           sch = School.objects.create(npsn="20107199", name="SMPN Cilandak E2E", kelurahan="Cilandak Barat")
           SchoolMembership.objects.create(user=guru, school=sch)
           per = ReportingPeriod.objects.create(code="E2E-2026", year=2026, label="2026", start_date=datetime.date(2026,1,1), end_date=datetime.date(2026,12,31))
-          for i in range(2):
+          inst, _ = Instrument.objects.get_or_create(code="MMYS_10_18", defaults={"name": "MMYS 10-18", "min_age": 10, "max_age": 18, "created_by": admin})
+          algo = AlgorithmVersion.objects.create(
+              instrument=inst, version_number="1.0-e2e",
+              status=AlgorithmVersion.Status.ACTIVE_SIMULATION, created_by=admin,
+          )
+
+          # Seed 14 synthetic MMYS screenings: 12 NORMAL/NORMAL + 2 BERAT/RINGAN
+          # Produces Primary Suppression (<5) on 2 AND Complementary Suppression (neutral label) on 12!
+          for i in range(14):
               p = Participant.objects.create(sijara_id=f"SJR-E2E-{i:03d}", full_name=f"Siswa E2E {i}", normalized_name=f"siswa e2e {i}")
               Enrollment.objects.create(participant=p, school=sch, grade=8, school_year="2026/2027", is_current=True)
-              ScreeningRecord.objects.create(screening_code=f"SCR-E2E-{i:03d}", participant=p, school=sch, period=per, screening_date=datetime.date(2026,5,10), created_by=admin)
-              FollowUpCase.objects.create(participant=p, school=sch, reporting_period=per, status=FollowUpCase.Status.FOLLOW_UP_IN_PROGRESS, created_by=admin)
+              scr = ScreeningRecord.objects.create(screening_code=f"SCR-E2E-{i:03d}", participant=p, school=sch, period=per, screening_date=datetime.date(2026,5,10), created_by=admin)
+              is_high = i < 2
+              ScreeningResult.objects.create(
+                  screening=scr, algorithm_version=algo, is_latest=True,
+                  anxiety_category="BERAT" if is_high else "NORMAL",
+                  depression_category="RINGAN" if is_high else "NORMAL",
+              )
+              if is_high:
+                  FollowUpCase.objects.create(participant=p, school=sch, reporting_period=per, source_screening=scr, status=FollowUpCase.Status.FOLLOW_UP_IN_PROGRESS, created_by=admin)
+
+          # Seed synthetic ImportBatch + ImportRow for /import/<batch_id>/ preview verification
+          batch = ImportBatch.objects.create(
+              batch_code="IMP-E2E-001", file_name="synthetic_e2e_import.xlsx",
+              file_hash="a" * 64, dataset_type=ImportBatch.DatasetType.SCREENING_RESULTS,
+              period=per, status=ImportBatch.Status.NEEDS_REVIEW, uploaded_by=admin,
+              total_rows=1, valid_rows=1,
+          )
+          ImportRow.objects.create(
+              batch=batch, row_number=1, state=ImportRow.State.VALID,
+              raw_data={"nama": "Siswa Impor E2E", "sekolah": "SMPN Cilandak E2E"},
+              normalized_data={"full_name": "Siswa Impor E2E", "school_name": "SMPN Cilandak E2E"},
+          )
+          print(json.dumps({"admin_secret": a_enr["secret_display"], "admin_codes": ",".join(a_codes[:3]), "pj_secret": p_enr["secret_display"], "batch_id": str(batch.id)}))
           EOF
+          )
+          export SIJARA_E2E_ADMIN_TOTP_SECRET=$(python -c "import json,sys; print(json.loads(sys.argv[1])['admin_secret'])" "$SEED_OUT")
+          export SIJARA_E2E_ADMIN_RECOVERY_CODES=$(python -c "import json,sys; print(json.loads(sys.argv[1])['admin_codes'])" "$SEED_OUT")
+          export SIJARA_E2E_PJ_TOTP_SECRET=$(python -c "import json,sys; print(json.loads(sys.argv[1])['pj_secret'])" "$SEED_OUT")
+          export SIJARA_E2E_IMPORT_BATCH_ID=$(python -c "import json,sys; print(json.loads(sys.argv[1])['batch_id'])" "$SEED_OUT")
+
           python manage.py runserver 127.0.0.1:8765 --noreload &
           SRV_PID=$!
+          trap "kill $SRV_PID || true" EXIT
           sleep 3
           python scripts/browser_e2e_selenium.py | tee ci_artifacts/logs/browser_e2e.log
-          kill $SRV_PID || true
 
       - name: Allowlist-Guarded Synthetic Benchmark Smoke Test (PostgreSQL 16)
         env:
@@ -218,15 +323,16 @@ jobs:
           SIJARA_ENVIRONMENT: TEST
           TEST_DATABASE_URL: postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_ci_bench
         run: |
+          set -euo pipefail
           psql -h 127.0.0.1 -U sijara -d sijara_ci -c "DROP DATABASE IF EXISTS sijara_ci_bench;"
           psql -h 127.0.0.1 -U sijara -d sijara_ci -c "CREATE DATABASE sijara_ci_bench OWNER sijara;"
-          python scripts/benchmark_s7.py --authorize-benchmark --run-id CI082 --confirm-cleanup --scales 1000 --encounters-per-participant 2 > ci_artifacts/benchmark/benchmark_pg16_smoke.json
+          python scripts/benchmark_s7.py --authorize-benchmark --run-id CI083 --confirm-cleanup --scales 1000 --encounters-per-participant 2 > ci_artifacts/benchmark/benchmark_pg16_smoke.json
           cat ci_artifacts/benchmark/benchmark_pg16_smoke.json
 
       - name: Upload CI Verification Artifacts (Screenshots, Logs, Security & Benchmark)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sijara-v0.8.2-ci-verification-artifacts
+          name: sijara-v0.8.3-ci-verification-artifacts
           path: ci_artifacts/
           retention-days: 14
