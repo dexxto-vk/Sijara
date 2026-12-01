@@ -506,8 +506,9 @@ def _database_has_prior_purge_history() -> bool:
     """
     Detect whether the connected database already records prior permanent purge history
     (DeletionManifest rows or purge.completed / backup.reconciliation_applied LifecycleEvents).
+    Fails closed (raises ValidationError) if database history cannot be queried and proven empty.
     """
-    from django.db import OperationalError, ProgrammingError
+    from django.db import DatabaseError
 
     from apps.retention.models import DeletionManifest, LifecycleEvent
 
@@ -519,8 +520,12 @@ def _database_has_prior_purge_history() -> bool:
         ).exists():
             return True
         return False
-    except (OperationalError, ProgrammingError):
-        return False
+    except DatabaseError as exc:
+        raise ValidationError(
+            "Append deletion ledger diblokir (fail-closed): pemeriksaan riwayat purge pada database "
+            f"gagal ({type(exc).__name__}: {exc}). Menolak memulai rantai GENESIS baru karena "
+            "ketiadaan riwayat purge sebelumnya tidak dapat dibuktikan."
+        ) from exc
 
 
 def _append_entries_unlocked(

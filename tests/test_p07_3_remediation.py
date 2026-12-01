@@ -892,3 +892,49 @@ def test_p07_3_r3_fresh_install_vs_both_files_lost_with_prior_purge_history(tmp_
             execute_authorized_purge(admin_user=admin, batch=b2, justification="Blocked second purge", dry_run=False)
         assert ScreeningRecord.objects.filter(pk=scr2.pk).exists()
         assert not lpath.exists() and not cpath.exists()
+@pytest.mark.django_db
+def test_p07_3_r4_db_query_error_blocks_genesis_append_without_creating_files(tmp_path, monkeypatch):
+    """
+    Finding 1 (R3): When both ledger and checkpoint are missing, DB query failure
+    (OperationalError or ProgrammingError) MUST fail closed BEFORE creating either file
+    or starting GENESIS. Fresh-install initialization succeeds ONLY when DB check succeeds
+    and proves prior purge history is empty.
+    """
+    from django.db import OperationalError, ProgrammingError
+
+    from apps.retention.models import DeletionManifest, LifecycleEvent
+
+    lpath = tmp_path / "ext_r4" / "deletion_ledger.jsonl"
+    cpath = tmp_path / "ext_r4" / "deletion_ledger.checkpoint.json"
+    sample_item = [{
+        "entity_type": "SCREENING_RECORD",
+        "record_id": "11111111-2222-3333-4444-555555555555",
+        "event_type": EVENT_RETENTION_PURGE,
+        "reason_ref": "R4-DB-ERROR-CHECK",
+    }]
+
+    with override_settings(DELETION_LEDGER_HMAC_KEY="p073r4-db-error-key"):
+        # 1. OperationalError during DeletionManifest check -> fail closed, neither file created
+        def _raise_operational(*args, **kwargs):
+            raise OperationalError("simulated database connection failure")
+
+        with monkeypatch.context() as mp:
+            mp.setattr(DeletionManifest.objects, "exists", _raise_operational)
+            with pytest.raises(ValidationError, match="OperationalError.*GENESIS|GENESIS.*OperationalError"):
+                append_deletion_entries(items=sample_item, ledger_path=lpath, checkpoint_path=cpath)
+        assert not lpath.exists() and not cpath.exists()
+
+        # 2. ProgrammingError during LifecycleEvent check -> fail closed, neither file created
+        def _raise_programming(*args, **kwargs):
+            raise ProgrammingError("simulated missing retention_lifecycleevent table")
+
+        with monkeypatch.context() as mp:
+            mp.setattr(LifecycleEvent.objects, "filter", _raise_programming)
+            with pytest.raises(ValidationError, match="ProgrammingError.*GENESIS|GENESIS.*ProgrammingError"):
+                append_deletion_entries(items=sample_item, ledger_path=lpath, checkpoint_path=cpath)
+        assert not lpath.exists() and not cpath.exists()
+
+        # 3. Positive fresh-install control: DB check succeeds and proves empty history -> GENESIS allowed
+        res = append_deletion_entries(items=sample_item, ledger_path=lpath, checkpoint_path=cpath)
+        assert res["last_seq"] == 1
+        assert lpath.exists() and cpath.exists()
