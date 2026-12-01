@@ -296,7 +296,7 @@ def test_p07_3_two_phase_purge_crash_stages_and_rollback(tmp_path):
         assert ScreeningRecord.objects.filter(pk=scr1.pk).exists()
 
         # Case 2: Crash after DB commit before PURGE_COMMITTED
-        b2 = create_retention_batch(admin_user=admin, reference_year=2026, is_dry_run=False)
+        b2 = create_retention_batch(admin_user=admin, reference_year=2027, is_dry_run=False)
         create_retention_export(actor=admin, batch=b2)
         generate_purge_preview(admin_user=admin, batch=b2)
         with pytest.raises(RuntimeError, match="after DB commit"):
@@ -524,6 +524,7 @@ def test_p07_3_restore_sh_blocks_ledger_inside_private_storage(tmp_path):
     assert "berada di dalam PRIVATE_STORAGE_ROOT" in proc.stderr
 
 
+@pytest.mark.django_db
 def test_p07_3_r2_ledger_pair_verification_blocks_append_without_mutating_evidence(tmp_path):
     """
     Finding 1: append_deletion_entries MUST require verified (ledger, checkpoint) pair before append.
@@ -698,10 +699,10 @@ def test_p07_3_r2_outer_transaction_purge_rejected_and_internal_rollback_aborts_
 @pytest.mark.django_db
 def test_p07_3_r2_upgrade_from_authentic_v082_artifacts(tmp_path):
     """
-    Authentic upgrade verification from v0.8.2:
-    Uses genuine v0.8.2-format artifacts (schema 1.0 ledger + checkpoint inside PRIVATE_STORAGE_ROOT/governance*,
-    v0.8.2 DeletionManifest, active CaseDocument attachment, and v0.8.2 backup tar containing legacy governance files),
-    then verifies upgrade reconciliation, migration outside PRIVATE_STORAGE_ROOT, attachment hash, and chain continuation.
+    Unit-level schema 1.0 legacy compatibility test for v0.8.2-format artifacts
+    (schema 1.0 ledger + checkpoint inside PRIVATE_STORAGE_ROOT/governance*, DeletionManifest,
+    active CaseDocument attachment, and legacy backup tar). End-to-end upgrade using actual executed
+    tag v0.8.2 (commit 64d7e2d4) is verified separately in CI PostgreSQL 16 and the release harness.
     """
     import hmac as hmac_mod
     import tarfile
@@ -816,3 +817,78 @@ def test_p07_3_r2_upgrade_from_authentic_v082_artifacts(tmp_path):
         assert r2["entries"][0]["prev_hash"] == entry_hmac
         st = verify_deletion_ledger()
         assert st["verified"] is True and st["last_seq"] == 2
+
+
+@pytest.mark.django_db(transaction=True)
+def test_p07_3_r3_fresh_install_vs_both_files_lost_with_prior_purge_history(tmp_path):
+    """
+    Finding 1 (R2): Distinguish legitimate first initialization on a fresh install from
+    BOTH ledger & checkpoint missing on an installation that already has prior purge history.
+    """
+    lpath = tmp_path / "ext" / "deletion_ledger.jsonl"
+    cpath = tmp_path / "ext" / "deletion_ledger.checkpoint.json"
+    priv_dir = tmp_path / "priv"
+    priv_dir.mkdir(parents=True)
+
+    with override_settings(
+        SIJARA_ENVIRONMENT="SIMULATION",
+        PRIVATE_STORAGE_ROOT=priv_dir,
+        DELETION_LEDGER_PATH=lpath,
+        DELETION_LEDGER_CHECKPOINT_PATH=cpath,
+        DELETION_LEDGER_HMAC_KEY="p073r3-fresh-vs-history-key",
+    ):
+        admin = _mk_user("r3_adm@sijara.local", User.Role.ADMIN, "R3 Admin")
+        sch = School.objects.create(npsn="20107733", name="SMPN R3 History", kelurahan="Cilandak Barat")
+        p2022 = ReportingPeriod.objects.create(
+            code="R3-2022", year=2022, label="2022", start_date=datetime.date(2022, 1, 1), end_date=datetime.date(2022, 12, 31)
+        )
+        p2024 = ReportingPeriod.objects.create(
+            code="R3-2024", year=2024, label="2024", start_date=datetime.date(2024, 1, 1), end_date=datetime.date(2024, 12, 31)
+        )
+        part1 = Participant.objects.create(sijara_id="SJR-R3-001", full_name="Siswa R3 1", normalized_name="siswa r3 1")
+        part2 = Participant.objects.create(sijara_id="SJR-R3-002", full_name="Siswa R3 2", normalized_name="siswa r3 2")
+        scr1 = ScreeningRecord.objects.create(
+            screening_code="SCR-R3-001", participant=part1, school=sch, period=p2022,
+            screening_date=datetime.date(2022, 5, 10), created_by=admin,
+        )
+        scr2 = ScreeningRecord.objects.create(
+            screening_code="SCR-R3-002", participant=part2, school=sch, period=p2024,
+            screening_date=datetime.date(2024, 5, 10), created_by=admin,
+        )
+
+        # 1. Legitimate first initialization on fresh install (0 prior purge history in DB, neither file exists)
+        assert not lpath.exists() and not cpath.exists()
+        b1 = create_retention_batch(admin_user=admin, reference_year=2025, is_dry_run=False)
+        create_retention_export(actor=admin, batch=b1)
+        generate_purge_preview(admin_user=admin, batch=b1)
+        r1 = execute_authorized_purge(admin_user=admin, batch=b1, justification="First legit purge", dry_run=False)
+        assert r1["deleted_screenings"] == 1 and not ScreeningRecord.objects.filter(pk=scr1.pk).exists()
+        assert lpath.exists() and cpath.exists()
+
+        # 2. Simulate catastrophic loss of BOTH ledger AND checkpoint on an installation WITH prior purge history
+        lpath.unlink()
+        cpath.unlink()
+        assert not lpath.exists() and not cpath.exists()
+
+        # Direct append MUST fail closed BEFORE creating any file or starting GENESIS
+        with pytest.raises(ValidationError, match="GENESIS"):
+            append_deletion_entries(
+                items=[{
+                    "entity_type": "SCREENING_RECORD",
+                    "record_id": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+                    "event_type": EVENT_RETENTION_PURGE,
+                    "reason_ref": "ILLEGAL-NEW-GENESIS",
+                }],
+                ledger_path=lpath,
+                checkpoint_path=cpath,
+            )
+        assert not lpath.exists() and not cpath.exists()
+
+        # Second purge MUST ALSO fail closed BEFORE deleting scr2 or creating any ledger/checkpoint file
+        b2 = create_retention_batch(admin_user=admin, reference_year=2026, is_dry_run=False)
+        create_retention_export(actor=admin, batch=b2)
+        generate_purge_preview(admin_user=admin, batch=b2)
+        with pytest.raises(ValidationError, match="GENESIS"):
+            execute_authorized_purge(admin_user=admin, batch=b2, justification="Blocked second purge", dry_run=False)
+        assert ScreeningRecord.objects.filter(pk=scr2.pk).exists()
+        assert not lpath.exists() and not cpath.exists()

@@ -148,12 +148,9 @@ def test_p07_2_reconcile_deletions_rejects_dummy_manifest_hash_and_is_idempotent
 
     lpath = tmp_path / "deletion_ledger.jsonl"
     cpath = tmp_path / "deletion_ledger.checkpoint.json"
+    from apps.retention.deletion_ledger import sync_deletion_manifests_to_ledger
     with override_settings(DELETION_LEDGER_HMAC_KEY="reconcile-key-001", DELETION_LEDGER_HMAC_KEY_ID="lk1"):
-        append_deletion_entries(
-            items=[{"entity_type": "SCREENING_RECORD", "record_id": str(scr_purged.id), "event_type": "RETENTION_PURGE", "reason_ref": "RET-0001"}],
-            ledger_path=lpath,
-            checkpoint_path=cpath,
-        )
+        sync_deletion_manifests_to_ledger(ledger_path=lpath, checkpoint_path=cpath)
         # Apply reconciliation -> removes ONLY scr_purged, preserves scr_keep
         call_command("reconcile_deletions", "--ledger-path", str(lpath), "--checkpoint-path", str(cpath), "--apply")
         assert not ScreeningRecord.objects.filter(id=scr_purged.id).exists()

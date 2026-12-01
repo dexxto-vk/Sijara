@@ -203,42 +203,60 @@ jobs:
           School.objects.create(npsn="20100099", name="SMPN Target B Sentinel CI", kelurahan="Cilandak Barat")
           EOF
 
-          # Negative check 1: missing ledger MUST fail non-zero and leave target DB B & sentinel file untouched
-          if sh deploy/scripts/restore.sh "$PKG" "$MAN" --confirm-destructive-restore --expected-db-name sijara_dr_b --expected-db-host 127.0.0.1 --ledger-path /tmp/does_not_exist.jsonl --checkpoint-path "$DELETION_LEDGER_CHECKPOINT_PATH"; then
-            echo "ERROR: restore.sh succeeded with missing ledger!" >&2
-            exit 1
-          fi
-          test "$(sha256sum /tmp/sijara_ci_priv_b/cases/sentinel.txt | awk '{print $1}')" = "$SENTINEL_HASH"
-
-          # Negative check 2: wrong HMAC MUST fail non-zero and leave target DB B & sentinel file untouched
-          if DELETION_LEDGER_HMAC_KEY="wrong-ci-hmac-key" sh deploy/scripts/restore.sh "$PKG" "$MAN" --confirm-destructive-restore --expected-db-name sijara_dr_b --expected-db-host 127.0.0.1 --ledger-path "$DELETION_LEDGER_PATH" --checkpoint-path "$DELETION_LEDGER_CHECKPOINT_PATH"; then
-            echo "ERROR: restore.sh succeeded with wrong HMAC!" >&2
-            exit 1
-          fi
-          test "$(sha256sum /tmp/sijara_ci_priv_b/cases/sentinel.txt | awk '{print $1}')" = "$SENTINEL_HASH"
-
-          # Negative check 3: stale checkpoint MUST fail non-zero and leave target DB B & sentinel file untouched
-          cp "$DELETION_LEDGER_CHECKPOINT_PATH" /tmp/sijara_ci_checkpoints/cp_valid.bak
-          python -c "import json,pathlib; p=pathlib.Path('$DELETION_LEDGER_CHECKPOINT_PATH'); d=json.loads(p.read_text()); d['last_verified_seq']=0; p.write_text(json.dumps(d))"
-          if sh deploy/scripts/restore.sh "$PKG" "$MAN" --confirm-destructive-restore --expected-db-name sijara_dr_b --expected-db-host 127.0.0.1 --ledger-path "$DELETION_LEDGER_PATH" --checkpoint-path "$DELETION_LEDGER_CHECKPOINT_PATH"; then
-            echo "ERROR: restore.sh succeeded with stale checkpoint!" >&2
-            exit 1
-          fi
-          mv /tmp/sijara_ci_checkpoints/cp_valid.bak "$DELETION_LEDGER_CHECKPOINT_PATH"
-          test "$(sha256sum /tmp/sijara_ci_priv_b/cases/sentinel.txt | awk '{print $1}')" = "$SENTINEL_HASH"
-
-          # Negative check 4: --staging-database-url pointing to SAME target DB via DIFFERENT URL (localhost + query params) MUST fail non-zero!
-          if sh deploy/scripts/restore.sh "$PKG" "$MAN" --confirm-destructive-restore --expected-db-name sijara_dr_b --expected-db-host 127.0.0.1 --staging-database-url "postgres://sijara:sijara_ci_password@localhost:5432/sijara_dr_b?application_name=same_target_alias" --ledger-path "$DELETION_LEDGER_PATH" --checkpoint-path "$DELETION_LEDGER_CHECKPOINT_PATH"; then
-            echo "ERROR: restore.sh succeeded when staging DB pointed to same target DB via alias URL!" >&2
-            exit 1
-          fi
-          test "$(sha256sum /tmp/sijara_ci_priv_b/cases/sentinel.txt | awk '{print $1}')" = "$SENTINEL_HASH"
+          # Save a VALID HMAC-signed checkpoint at seq=3 BEFORE advancing ledger to seq=4 (for authentic stale-checkpoint test!)
+          cp "$DELETION_LEDGER_CHECKPOINT_PATH" /tmp/sijara_ci_checkpoints/cp_stale_valid_hmac.json
           python - << 'EOF'
           import django; django.setup()
-          from apps.schools.models import School
-          assert list(School.objects.values_list("name", flat=True)) == ["SMPN Target B Sentinel CI"], "Target DB B was mutated by failed restore!"
-          print("ALL 4 NEGATIVE RESTORE CHECKS PASSED (missing ledger, wrong HMAC, stale checkpoint, staging==target alias URL): target DB & sentinel hash 100% identical!")
+          from pathlib import Path
+          from apps.retention.deletion_ledger import append_deletion_entries, EVENT_RETENTION_PURGE
+          res = append_deletion_entries(
+              items=[{"entity_type": "SCREENING_RECORD", "record_id": "00000000-0000-0000-0000-000000000004", "event_type": EVENT_RETENTION_PURGE, "reason_ref": "CI-ADVANCE-SEQ4"}],
+              ledger_path=Path("/tmp/sijara_ci_ledger/deletion_ledger.jsonl"),
+              checkpoint_path=Path("/tmp/sijara_ci_checkpoints/deletion_ledger.checkpoint.json"),
+          )
+          assert res["last_seq"] == 4
           EOF
+
+          verify_target_unchanged() {
+            test "$(sha256sum /tmp/sijara_ci_priv_b/cases/sentinel.txt | awk '{print $1}')" = "$SENTINEL_HASH"
+            python -c "import django; django.setup(); from apps.schools.models import School; assert list(School.objects.values_list('name', flat=True)) == ['SMPN Target B Sentinel CI']"
+          }
+
+          # Negative check 1: missing ledger
+          ERR1=$(sh deploy/scripts/restore.sh "$PKG" "$MAN" --confirm-destructive-restore --expected-db-name sijara_dr_b --expected-db-host 127.0.0.1 --ledger-path /tmp/does_not_exist.jsonl --checkpoint-path "$DELETION_LEDGER_CHECKPOINT_PATH" 2>&1 >/dev/null || true)
+          if sh deploy/scripts/restore.sh "$PKG" "$MAN" --confirm-destructive-restore --expected-db-name sijara_dr_b --expected-db-host 127.0.0.1 --ledger-path /tmp/does_not_exist.jsonl --checkpoint-path "$DELETION_LEDGER_CHECKPOINT_PATH" >/dev/null 2>&1; then
+            echo "ERROR: restore.sh succeeded with missing ledger!" >&2; exit 1
+          fi
+          echo "$ERR1" | grep -q "External deletion ledger tidak ditemukan"
+          verify_target_unchanged
+
+          # Negative check 2: wrong HMAC
+          ERR2=$(DELETION_LEDGER_HMAC_KEY="wrong-ci-hmac-key" sh deploy/scripts/restore.sh "$PKG" "$MAN" --confirm-destructive-restore --expected-db-name sijara_dr_b --expected-db-host 127.0.0.1 --ledger-path "$DELETION_LEDGER_PATH" --checkpoint-path "$DELETION_LEDGER_CHECKPOINT_PATH" 2>&1 >/dev/null || true)
+          if DELETION_LEDGER_HMAC_KEY="wrong-ci-hmac-key" sh deploy/scripts/restore.sh "$PKG" "$MAN" --confirm-destructive-restore --expected-db-name sijara_dr_b --expected-db-host 127.0.0.1 --ledger-path "$DELETION_LEDGER_PATH" --checkpoint-path "$DELETION_LEDGER_CHECKPOINT_PATH" >/dev/null 2>&1; then
+            echo "ERROR: restore.sh succeeded with wrong HMAC!" >&2; exit 1
+          fi
+          echo "$ERR2" | grep -q "HMAC-SHA256"
+          verify_target_unchanged
+
+          # Negative check 3: authentic stale checkpoint (VALID HMAC at seq=3 vs ledger at seq=4)
+          ERR3=$(sh deploy/scripts/restore.sh "$PKG" "$MAN" --confirm-destructive-restore --expected-db-name sijara_dr_b --expected-db-host 127.0.0.1 --ledger-path "$DELETION_LEDGER_PATH" --checkpoint-path /tmp/sijara_ci_checkpoints/cp_stale_valid_hmac.json 2>&1 >/dev/null || true)
+          if sh deploy/scripts/restore.sh "$PKG" "$MAN" --confirm-destructive-restore --expected-db-name sijara_dr_b --expected-db-host 127.0.0.1 --ledger-path "$DELETION_LEDGER_PATH" --checkpoint-path /tmp/sijara_ci_checkpoints/cp_stale_valid_hmac.json >/dev/null 2>&1; then
+            echo "ERROR: restore.sh succeeded with valid-HMAC stale checkpoint!" >&2; exit 1
+          fi
+          echo "$ERR3" | grep -q "Inkonsistensi antara deletion ledger"
+          if echo "$ERR3" | grep -q "Verifikasi HMAC-SHA256"; then
+            echo "ERROR: stale checkpoint failed on HMAC instead of seq inconsistency!" >&2; exit 1
+          fi
+          verify_target_unchanged
+
+          # Negative check 4: --staging-database-url pointing to SAME target DB via DIFFERENT URL (localhost + query params)
+          ERR4=$(sh deploy/scripts/restore.sh "$PKG" "$MAN" --confirm-destructive-restore --expected-db-name sijara_dr_b --expected-db-host 127.0.0.1 --staging-database-url "postgres://sijara:sijara_ci_password@localhost:5432/sijara_dr_b?application_name=same_target_alias" --ledger-path "$DELETION_LEDGER_PATH" --checkpoint-path "$DELETION_LEDGER_CHECKPOINT_PATH" 2>&1 >/dev/null || true)
+          if sh deploy/scripts/restore.sh "$PKG" "$MAN" --confirm-destructive-restore --expected-db-name sijara_dr_b --expected-db-host 127.0.0.1 --staging-database-url "postgres://sijara:sijara_ci_password@localhost:5432/sijara_dr_b?application_name=same_target_alias" --ledger-path "$DELETION_LEDGER_PATH" --checkpoint-path "$DELETION_LEDGER_CHECKPOINT_PATH" >/dev/null 2>&1; then
+            echo "ERROR: restore.sh succeeded when staging DB pointed to same target DB via alias URL!" >&2; exit 1
+          fi
+          echo "$ERR4" | grep -q "mengarah ke database target yang sama"
+          verify_target_unchanged
+          echo "ALL 4 NEGATIVE RESTORE CHECKS PASSED (missing ledger, wrong HMAC, VALID-HMAC stale checkpoint, staging==target alias URL): exact reasons matched & target DB + sentinel hash 100% identical after each!"
 
           # T2: Valid isolated restore into DB B WITHOUT access to origin DB A (already dropped!)
           sh deploy/scripts/restore.sh "$PKG" "$MAN" \
@@ -261,6 +279,90 @@ jobs:
           assert fbytes.exists() and hashlib.sha256(fbytes.read_bytes()).hexdigest() == doc.sha256_hash
           print("T0->T1->T2 ISOLATED DR VERIFIED ON POSTGRESQL 16 (origin DB dropped): Purged record blocked, active record & attachment hash preserved!")
           EOF
+
+      - name: Authentic Tag v0.8.2 -> Candidate Upgrade & Reconciliation Verification (PostgreSQL 16)
+        env:
+          PGPASSWORD: sijara_ci_password
+          DJANGO_SETTINGS_MODULE: config.settings.local
+          BACKUP_ENCRYPTION_KEY: "ci-ephemeral-backup-encryption-key-distinct-005"
+          DELETION_LEDGER_HMAC_KEY: "ci-ephemeral-deletion-ledger-hmac-key-distinct-006"
+          SIJARA_ENVIRONMENT: SIMULATION
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin refs/tags/v0.8.2:refs/tags/v0.8.2
+          rm -rf /tmp/sijara_v082_src /tmp/sijara_upg_priv /tmp/sijara_upg_ext
+          git worktree add --detach /tmp/sijara_v082_src v0.8.2
+          trap 'git worktree remove --force /tmp/sijara_v082_src >/dev/null 2>&1 || true' EXIT
+
+          V082_SHA=$(git -C /tmp/sijara_v082_src rev-parse HEAD)
+          CAND_SHA=$(git rev-parse HEAD)
+          echo "v0.8.2 source commit: ${V082_SHA}" | tee ci_artifacts/logs/upgrade_v082_to_candidate.log
+          echo "Candidate commit    : ${CAND_SHA}" | tee -a ci_artifacts/logs/upgrade_v082_to_candidate.log
+
+          psql -h 127.0.0.1 -U sijara -d sijara_ci -c "DROP DATABASE IF EXISTS sijara_upgrade_v082;"
+          psql -h 127.0.0.1 -U sijara -d sijara_ci -c "CREATE DATABASE sijara_upgrade_v082 OWNER sijara;"
+          mkdir -p /tmp/sijara_upg_priv/cases /tmp/sijara_upg_ext
+
+          export DATABASE_URL="postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_upgrade_v082"
+          export PRIVATE_STORAGE_ROOT="/tmp/sijara_upg_priv"
+
+          # 1. Generate synthetic DB, DeletionManifest, legacy ledger, legacy checkpoint & attachment USING REAL TAG v0.8.2 CODE
+          (
+            cd /tmp/sijara_v082_src
+            python manage.py migrate --noinput
+            python - << 'EOF'
+          import django; django.setup()
+          import datetime, hashlib
+          from pathlib import Path
+          from apps.accounts.models import User
+          from apps.schools.models import School
+          from apps.participants.models import Participant, ReportingPeriod, ScreeningRecord
+          from apps.cases.models import FollowUpCase
+          from apps.documentation.models import CaseDocument
+          from apps.retention.export_services import create_retention_export
+          from apps.retention.purge_services import create_retention_batch, generate_purge_preview, execute_authorized_purge
+
+          admin = User.objects.create_user(email="v082_adm@sijara.local", password="SijaraPass123!", full_name="v0.8.2 Admin", role="ADMIN", approval_status="APPROVED", is_active=True, is_staff=True)
+          s = School.objects.create(npsn="20109982", name="SMPN Authentic v082", kelurahan="Cilandak Barat")
+          p2023 = ReportingPeriod.objects.create(code="V082-2023", year=2023, label="2023", start_date=datetime.date(2023,1,1), end_date=datetime.date(2023,12,31))
+          p2026 = ReportingPeriod.objects.create(code="V082-2026", year=2026, label="2026", start_date=datetime.date(2026,1,1), end_date=datetime.date(2026,12,31))
+          part1 = Participant.objects.create(sijara_id="SJR-V082-001", full_name="Peserta Purge v082", normalized_name="peserta purge v082")
+          part2 = Participant.objects.create(sijara_id="SJR-V082-002", full_name="Peserta Aktif v082", normalized_name="peserta aktif v082")
+          ScreeningRecord.objects.create(screening_code="SCR-V082-PURGE", participant=part1, school=s, period=p2023, screening_date=datetime.date(2023,5,10), created_by=admin)
+          scr2 = ScreeningRecord.objects.create(screening_code="SCR-V082-KEEP", participant=part2, school=s, period=p2026, screening_date=datetime.date(2026,5,10), created_by=admin)
+          case2 = FollowUpCase.objects.create(participant=part2, school=s, reporting_period=p2026, source_screening=scr2, status=FollowUpCase.Status.FOLLOW_UP_IN_PROGRESS, created_by=admin)
+          att = b"authentic-v082-generated-attachment-bytes"
+          (Path("/tmp/sijara_upg_priv/cases/v082_att.txt")).write_bytes(att)
+          CaseDocument.objects.create(
+              case=case2, original_filename="v082_att.txt", stored_relative_path="cases/v082_att.txt",
+              file_extension=".txt", file_size=len(att), sha256_hash=hashlib.sha256(att).hexdigest(), uploaded_by=admin,
+          )
+          batch = create_retention_batch(admin_user=admin, reference_year=2026, is_dry_run=False)
+          create_retention_export(actor=admin, batch=batch)
+          generate_purge_preview(admin_user=admin, batch=batch)
+          res = execute_authorized_purge(admin_user=admin, batch=batch, justification="Authentic v0.8.2 purge", dry_run=False)
+          assert res["deleted_screenings"] == 1
+          EOF
+          )
+
+          V082_LEDGER_SHA=$(sha256sum /tmp/sijara_upg_priv/governance/deletion_ledger.jsonl | awk '{print $1}')
+          V082_CP_SHA=$(sha256sum /tmp/sijara_upg_priv/governance_checkpoints/deletion_ledger.checkpoint.json | awk '{print $1}')
+          V082_ATT_SHA=$(sha256sum /tmp/sijara_upg_priv/cases/v082_att.txt | awk '{print $1}')
+          echo "v0.8.2 ledger sha256    : ${V082_LEDGER_SHA}" | tee -a ci_artifacts/logs/upgrade_v082_to_candidate.log
+          echo "v0.8.2 checkpoint sha256: ${V082_CP_SHA}" | tee -a ci_artifacts/logs/upgrade_v082_to_candidate.log
+          echo "v0.8.2 attachment sha256: ${V082_ATT_SHA}" | tee -a ci_artifacts/logs/upgrade_v082_to_candidate.log
+
+          # 2. Upgrade & reconcile USING CANDIDATE CODEBASE
+          export DELETION_LEDGER_DIR="/tmp/sijara_upg_ext"
+          export DELETION_LEDGER_PATH="/tmp/sijara_upg_ext/deletion_ledger.jsonl"
+          export DELETION_LEDGER_CHECKPOINT_PATH="/tmp/sijara_upg_ext/checkpoints/deletion_ledger.checkpoint.json"
+          python manage.py migrate --noinput | tee -a ci_artifacts/logs/upgrade_v082_to_candidate.log
+          python manage.py reconcile_deletions --migrate-legacy-ledger --verify-attachments --private-storage-root /tmp/sijara_upg_priv | tee -a ci_artifacts/logs/upgrade_v082_to_candidate.log
+          test "$(sha256sum "$DELETION_LEDGER_PATH" | awk '{print $1}')" = "$V082_LEDGER_SHA"
+          test "$(sha256sum "$DELETION_LEDGER_CHECKPOINT_PATH" | awk '{print $1}')" = "$V082_CP_SHA"
+          test "$(sha256sum /tmp/sijara_upg_priv/cases/v082_att.txt | awk '{print $1}')" = "$V082_ATT_SHA"
+          python manage.py reconcile_deletions --verify-attachments --private-storage-root /tmp/sijara_upg_priv | tee -a ci_artifacts/logs/upgrade_v082_to_candidate.log
+          echo "AUTHENTIC v0.8.2 -> CANDIDATE UPGRADE & MIGRATION VERIFIED ON POSTGRESQL 16!" | tee -a ci_artifacts/logs/upgrade_v082_to_candidate.log
 
       - name: Real Headless Chrome + Selenium Browser E2E (MFA, Real Routes, MMYS Chart Privacy, 3 Viewports)
         env:

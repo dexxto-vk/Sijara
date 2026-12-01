@@ -501,6 +501,28 @@ def verify_deletion_ledger(
     }
 
 
+
+def _database_has_prior_purge_history() -> bool:
+    """
+    Detect whether the connected database already records prior permanent purge history
+    (DeletionManifest rows or purge.completed / backup.reconciliation_applied LifecycleEvents).
+    """
+    from django.db import OperationalError, ProgrammingError
+
+    from apps.retention.models import DeletionManifest, LifecycleEvent
+
+    try:
+        if DeletionManifest.objects.exists():
+            return True
+        if LifecycleEvent.objects.filter(
+            event_type__in=["purge.completed", "backup.reconciliation_applied"]
+        ).exists():
+            return True
+        return False
+    except (OperationalError, ProgrammingError):
+        return False
+
+
 def _append_entries_unlocked(
     *,
     items: list[dict],
@@ -508,6 +530,7 @@ def _append_entries_unlocked(
     cpath: Path,
     update_checkpoint: bool = True,
     allow_open_intents: bool = True,
+    allow_reconstruct_from_db: bool = False,
 ) -> dict:
     """Internal append helper — MUST ONLY be called while holding ledger_file_lock(lpath)."""
     if not items:
@@ -519,7 +542,14 @@ def _append_entries_unlocked(
     checkpoint_exists = cpath.exists()
 
     if not ledger_exists and not checkpoint_exists:
-        # Legitimate first initialization ONLY when neither ledger nor checkpoint exists yet
+        if not allow_reconstruct_from_db and _database_has_prior_purge_history():
+            raise ValidationError(
+                "Append deletion ledger diblokir (fail-closed): berkas ledger dan checkpoint "
+                "keduanya hilang, namun database mencatat riwayat purge sebelumnya. "
+                "Menolak memulai rantai GENESIS baru karena kelengkapan riwayat penghapusan "
+                "tidak dapat dibuktikan; lakukan pemulihan terverifikasi terlebih dahulu."
+            )
+        # Legitimate first initialization ONLY on a fresh installation with zero prior purge history
         lpath.parent.mkdir(parents=True, exist_ok=True)
         next_seq = 1
         prev_hash = GENESIS_HASH
@@ -863,6 +893,7 @@ def sync_deletion_manifests_to_ledger(
             cpath=cpath,
             update_checkpoint=True,
             allow_open_intents=True,
+            allow_reconstruct_from_db=True,
         )
         return {
             "synced": res["appended"],
