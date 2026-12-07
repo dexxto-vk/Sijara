@@ -83,7 +83,7 @@ def test_p2_rollback_scored_screening_batch_succeeds_and_case_blocks_cleanly():
     csv_content = (
         "Nama Lengkap,NIK,Sekolah,Kelas,Tanggal Skrining,Persetujuan,Q1,Q2,Q3,Q4,Q5,Q6,Q8\n"
         f"Siswa Rollback 1,3174061111120091,{school.name},8,15/05/2026,Bersedia,Ya,Ya,Ya,Ya,Ya,Ya,Ya\n"
-    ).encode("utf-8")
+    ).encode()
 
     batch = stage_import_batch(
         actor=admin,
@@ -130,7 +130,7 @@ def test_p2_in_file_duplicate_nik_in_screening_results_does_not_crash():
         "Nama Lengkap,NIK,Sekolah,Kelas,Tanggal Skrining,Persetujuan,Q1,Q2,Q3,Q4,Q5,Q6\n"
         f"Siswa Dobel,3174061111120092,{school.name},7,10/05/2026,Bersedia,Tidak,Tidak,Tidak,Tidak,Tidak,Tidak\n"
         f"Siswa Dobel,3174061111120092,{school.name},7,20/05/2026,Bersedia,Ya,Tidak,Tidak,Tidak,Tidak,Tidak\n"
-    ).encode("utf-8")
+    ).encode()
 
     batch = stage_import_batch(
         actor=admin,

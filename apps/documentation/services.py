@@ -152,7 +152,7 @@ def _encrypt_document_bytes(plain_bytes: bytes) -> bytes:
     key_id = (getattr(settings, "ARCHIVE_ENCRYPTION_KEY_ID", "ak1") or "ak1").strip()
     raw_key = getattr(settings, "ARCHIVE_ENCRYPTION_KEY", "") or settings.SECRET_KEY
     nonce = os.urandom(12)
-    aad = f"SIJARA_DOC_V1:{key_id}".encode("utf-8")
+    aad = f"SIJARA_DOC_V1:{key_id}".encode()
     ct = AESGCM(_derive_doc_key(raw_key)).encrypt(nonce, plain_bytes, aad)
     return DOC_ENVELOPE_PREFIX + key_id.encode("ascii") + b":" + nonce + ct
 
@@ -168,7 +168,7 @@ def _decrypt_document_bytes(stored_bytes: bytes) -> bytes:
     key_id = rest[:sep_idx].decode("ascii", errors="strict")
     body = rest[sep_idx + 1:]
     nonce, ct = body[:12], body[12:]
-    aad = f"SIJARA_DOC_V1:{key_id}".encode("utf-8")
+    aad = f"SIJARA_DOC_V1:{key_id}".encode()
 
     candidates = [getattr(settings, "ARCHIVE_ENCRYPTION_KEY", "") or settings.SECRET_KEY]
     prev_raw = getattr(settings, "ARCHIVE_ENCRYPTION_KEY_PREVIOUS", "") or ""
