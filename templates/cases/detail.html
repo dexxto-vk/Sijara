@@ -72,6 +72,76 @@
       </div>
       <div class="mt-2"><a href="{% url 'cases:referrals' %}" class="btn btn-outline-secondary btn-sm">Kelola Rujukan</a></div>
     </div>
+    <div class="sijara-card p-3 mt-3">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <h2 class="h6 fw-bold mb-0">Catatan Tindak Lanjut ({{ case.follow_ups.count }})</h2>
+        <a href="{% url 'documentation:case_followups' case.id %}" class="small text-decoration-none">Lihat Halaman Penuh</a>
+      </div>
+      {% if case.follow_ups.all %}
+      <div class="vstack gap-2 mb-3">
+        {% for fu in case.follow_ups.all|slice:":5" %}
+        <div class="border rounded p-2 small">
+          <div class="d-flex justify-content-between">
+            <strong>{{ fu.follow_up_code }} · {{ fu.get_activity_type_display }}</strong>
+            <span class="text-muted">{{ fu.activity_date|date:"d/m/Y" }}</span>
+          </div>
+          <div class="mt-1">{{ fu.description }}</div>
+          {% if fu.outcome %}<div class="text-muted mt-1">Hasil: {{ fu.outcome }}</div>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+      {% if case.status != 'COMPLETED' and case.status != 'CLOSED' and case.status != 'CANCELLED' %}
+      <form method="post" class="row g-2">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="add_follow_up">
+        <div class="col-sm-4">
+          <label class="form-label small fw-semibold mb-1">Tanggal</label>
+          <input type="date" name="activity_date" value="{{ today_str }}" class="form-control form-control-sm" required>
+        </div>
+        <div class="col-sm-4">
+          <label class="form-label small fw-semibold mb-1">Jenis Aktivitas</label>
+          <select name="activity_type" class="form-select form-select-sm">
+            {% for val, lbl in activity_choices %}
+              <option value="{{ val }}">{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-sm-4">
+          <label class="form-label small fw-semibold mb-1">Visibilitas</label>
+          <select name="visibility" class="form-select form-select-sm">
+            {% for val, lbl in visibility_choices %}
+              <option value="{{ val }}">{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-12">
+          <textarea name="description" rows="2" class="form-control form-control-sm" placeholder="Catatan tindak lanjut / konseling awal..." required></textarea>
+        </div>
+        <div class="col-sm-6">
+          <input type="text" name="outcome" class="form-control form-control-sm" placeholder="Hasil tindak lanjut (opsional)">
+        </div>
+        <div class="col-sm-6">
+          <input type="text" name="next_action" class="form-control form-control-sm" placeholder="Rencana berikutnya (opsional)">
+        </div>
+        {% if closable_statuses %}
+        <div class="col-12 d-flex flex-wrap gap-2 align-items-center">
+          <label class="small fw-semibold">
+            <input type="checkbox" name="close_after_save" value="yes"> Simpan catatan &amp; langsung ubah status ke
+          </label>
+          <select name="close_status" class="form-select form-select-sm" style="width:auto;">
+            {% for code, lbl in closable_statuses %}
+              <option value="{{ code }}">{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        {% endif %}
+        <div class="col-12">
+          <button type="submit" class="btn btn-sijara btn-sm">Simpan Catatan Tindak Lanjut</button>
+        </div>
+      </form>
+      {% endif %}
+    </div>
   </div>
 
   <div class="col-lg-5">

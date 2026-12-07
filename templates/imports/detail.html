@@ -40,6 +40,46 @@
 </div>
 {% endif %}
 
+{% if unregistered_schools %}
+<div class="sijara-card p-3 mb-3 border-warning">
+  <h2 class="h6 fw-bold mb-1">Sekolah Belum Terdaftar Ditemukan ({{ unregistered_schools|length }})</h2>
+  <p class="small text-muted mb-2">Daftarkan sekolah baru atau tautkan sebagai alias ke sekolah yang sudah ada agar batch langsung divalidasi ulang.</p>
+  <div class="vstack gap-2">
+    {% for sch_name in unregistered_schools %}
+    <div class="border rounded p-2 d-flex flex-wrap gap-2 align-items-center justify-content-between">
+      <div class="fw-semibold small">{{ sch_name }}</div>
+      <div class="d-flex flex-wrap gap-2 align-items-center">
+        <form method="post" class="d-flex gap-1 align-items-center">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="quick_add_school">
+          <input type="hidden" name="school_name" value="{{ sch_name }}">
+          <select name="level" class="form-select form-select-sm" style="width:auto;">
+            {% for val, lbl in school_levels %}
+              <option value="{{ val }}" {% if val == 'SMA' %}selected{% endif %}>{{ lbl }}</option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="btn btn-sijara btn-sm">Daftarkan Sekolah Baru</button>
+        </form>
+        {% if existing_schools %}
+        <form method="post" class="d-flex gap-1 align-items-center">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="quick_add_alias">
+          <input type="hidden" name="alias_name" value="{{ sch_name }}">
+          <select name="school_id" class="form-select form-select-sm" style="width:auto;">
+            {% for ex in existing_schools %}
+              <option value="{{ ex.id }}">{{ ex.name }}</option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="btn btn-outline-secondary btn-sm">Jadikan Alias</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
 <div class="sijara-card p-3">
   <div class="table-responsive">
     <table class="table table-sm align-middle mb-0">

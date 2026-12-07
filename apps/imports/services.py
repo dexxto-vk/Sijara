@@ -343,6 +343,26 @@ def _sanitize_raw_row_for_staging(raw: dict, nik_col: str | None) -> dict:
 
 
 @transaction.atomic
+def _looks_like_data_row_not_header(headers: list[str], suggested_map: dict[str, str]) -> bool:
+    import re
+    if len(suggested_map) >= 3:
+        return False
+    ts_or_date = re.compile(r"^(20\d{2}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/20\d{2})")
+    nik_re = re.compile(r"^\d{16}$")
+    data_signals = 0
+    yes_no_count = 0
+    for cell in headers:
+        s = (cell or "").strip()
+        if not s:
+            continue
+        low = s.lower()
+        if ts_or_date.match(s) or nik_re.match(s) or "bersedia mengisi kuesioner" in low:
+            data_signals += 1
+        if low in {"ya", "tidak", "iya", "tdk"}:
+            yes_no_count += 1
+    return data_signals >= 1 or yes_no_count >= 3
+
+
 def stage_import_batch(
     *,
     actor,
@@ -352,16 +372,27 @@ def stage_import_batch(
     instrument_code: str = "MMYS_10_18",
     period: ReportingPeriod | None = None,
     sheet_name: str = "",
-    has_header: bool = True,
+    has_header: bool | str = "auto",
     header_row: int = 1,
     column_map: dict[str, str] | None = None,
 ) -> ImportBatch:
     t0 = time.monotonic()
     sheets_meta = inspect_workbook_sheets(file_bytes, file_name)
+    effective_has_header = True if has_header == "auto" else bool(has_header)
     headers, rows, _, chosen_sheet = parse_tabular_file(
-        file_bytes, file_name, sheet_name=sheet_name, has_header=has_header, header_row=header_row
+        file_bytes, file_name, sheet_name=sheet_name, has_header=effective_has_header, header_row=header_row
     )
     suggested_map, conf_map = suggest_column_mapping(headers)
+    if has_header == "auto" and column_map is None and _looks_like_data_row_not_header(headers, suggested_map):
+        headers_nh, rows_nh, _, chosen_sheet_nh = parse_tabular_file(
+            file_bytes, file_name, sheet_name=sheet_name, has_header=False, header_row=1
+        )
+        map_nh, conf_nh = suggest_column_mapping(headers_nh)
+        if len(map_nh) > len(suggested_map):
+            effective_has_header = False
+            header_row = 1
+            headers, rows, chosen_sheet = headers_nh, rows_nh, chosen_sheet_nh
+            suggested_map, conf_map = map_nh, conf_nh
     effective_map = column_map if column_map is not None else suggested_map
     file_hash = hashlib.sha256(file_bytes).hexdigest()
 
@@ -382,7 +413,7 @@ def stage_import_batch(
         file_hash=file_hash,
         sheet_name=chosen_sheet,
         available_sheets=sheets_meta,
-        has_header=has_header,
+        has_header=effective_has_header,
         header_row=header_row,
         detected_headers=headers,
         column_map=effective_map,

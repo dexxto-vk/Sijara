@@ -2,8 +2,10 @@
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.accounts.permissions import require_roles
@@ -21,6 +23,8 @@ from apps.cases.services import (
     transition_case_status,
     update_referral_status,
 )
+from apps.documentation.models import FollowUpRecord, Visibility
+from apps.documentation.services import create_follow_up_record
 from apps.participants.models import Participant, ReportingPeriod, ScreeningRecord
 from apps.participants.normalizers import parse_flexible_date
 from apps.schools.models import School
@@ -203,6 +207,44 @@ def case_detail(request, case_id):
                     reason=request.POST.get("status_reason", ""),
                 )
                 messages.success(request, f"Status kasus {case.case_code} berhasil diubah.")
+            elif action == "add_follow_up":
+                act_date, _ = parse_flexible_date(request.POST.get("activity_date"))
+                next_date, _ = parse_flexible_date(request.POST.get("next_follow_up_date"))
+                close_after = request.POST.get("close_after_save") == "yes"
+                close_status = request.POST.get("close_status") or FollowUpCase.Status.COMPLETED
+                with transaction.atomic():
+                    fu = create_follow_up_record(
+                        actor=request.user,
+                        case=case,
+                        activity_date=act_date,
+                        activity_type=request.POST.get("activity_type") or FollowUpRecord.ActivityType.INITIAL_REVIEW,
+                        description=request.POST.get("description", ""),
+                        outcome=request.POST.get("outcome", ""),
+                        next_action=request.POST.get("next_action", ""),
+                        next_follow_up_date=next_date,
+                        visibility=request.POST.get("visibility") or Visibility.HEALTHCARE_ONLY,
+                        school_summary=request.POST.get("school_summary", ""),
+                    )
+                    if close_after:
+                        close_reason = (
+                            (request.POST.get("status_reason") or "").strip()
+                            or (request.POST.get("outcome") or "").strip()
+                            or (request.POST.get("description") or "").strip()
+                        )
+                        transition_case_status(
+                            actor=request.user,
+                            case=case,
+                            new_status=close_status,
+                            reason=close_reason,
+                            related_follow_up_code=fu.follow_up_code,
+                        )
+                if close_after:
+                    messages.success(
+                        request,
+                        f"Catatan tindak lanjut {fu.follow_up_code} disimpan dan kasus {case.case_code} ditandai {case.get_status_display()}.",
+                    )
+                else:
+                    messages.success(request, f"Dokumentasi tindak lanjut {fu.follow_up_code} berhasil dicatat.")
             elif action == "reopen_case":
                 reopen_closed_case(
                     actor=request.user,
@@ -226,6 +268,12 @@ def case_detail(request, case_id):
         {
             "case": case,
             "allowed_next_statuses": allowed_next,
+            "closable_statuses": [
+                (c, lbl) for c, lbl in allowed_next if c in {FollowUpCase.Status.COMPLETED, FollowUpCase.Status.CLOSED}
+            ],
+            "activity_choices": FollowUpRecord.ActivityType.choices,
+            "visibility_choices": Visibility.choices,
+            "today_str": timezone.localdate().strftime("%Y-%m-%d"),
             "staff_list": _approved_staff_qs(),
             "priority_options": [
                 (FollowUpCase.Priority.ROUTINE, "Rutin"),
