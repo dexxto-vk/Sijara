@@ -65,13 +65,14 @@ def _claim_next_queued_job() -> ImportJob | None:
             qs = qs.select_for_update(skip_locked=True)
         else:
             qs = qs.select_for_update()
-        job = qs.select_related("batch", "requested_by").first()
+        # Lock ImportJob table alone (no nullable LEFT OUTER JOIN in FOR UPDATE on PostgreSQL)
+        job = qs.first()
         if job is None:
             return None
         job.status = ImportJob.Status.RUNNING
         job.started_at = timezone.now()
         job.save(update_fields=["status", "started_at", "updated_at"])
-        return job
+        return ImportJob.objects.select_related("batch", "requested_by").get(pk=job.pk)
 
 
 def process_import_job(job: ImportJob) -> ImportJob:

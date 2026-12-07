@@ -2,7 +2,7 @@
 import time
 
 from django.core.management.base import BaseCommand
-from django.db import close_old_connections
+from django.db import close_old_connections, connection
 
 from apps.imports.services.jobs import process_next_import_job
 
@@ -37,7 +37,8 @@ class Command(BaseCommand):
 
         self.stdout.write(self.style.SUCCESS("[SIJARA-WORKER] Worker antrean impor aktif."))
         while True:
-            close_old_connections()
+            if not connection.in_atomic_block:
+                close_old_connections()
             job = process_next_import_job()
             if job is not None:
                 processed += 1
