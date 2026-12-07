@@ -209,6 +209,7 @@ DELETION_LEDGER_HMAC_KEY_PREVIOUS = os.environ.get("DELETION_LEDGER_HMAC_KEY_PRE
 IMPORT_ASYNC_ROW_THRESHOLD = int(os.environ.get("IMPORT_ASYNC_ROW_THRESHOLD", "500"))
 IMPORT_ASYNC_STAGING_BYTES = int(os.environ.get("IMPORT_ASYNC_STAGING_BYTES", str(1024 * 1024)))
 ENABLE_DJANGO_ADMIN = os.environ.get("ENABLE_DJANGO_ADMIN", "True").lower() == "true"
+HEALTH_DIAGNOSTICS_TOKEN = os.environ.get("HEALTH_DIAGNOSTICS_TOKEN", "")
 
 # Explicit Benchmark Database Allowlist (NEVER rely on DB name substrings alone)
 _DEFAULT_BENCHMARK_ALLOWLIST = [

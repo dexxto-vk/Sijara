@@ -1,6 +1,6 @@
 """Single authoritative version and format metadata for SIJARA."""
 
-SIJARA_VERSION = "0.9.2"
+SIJARA_VERSION = "0.9.3"
 
 # Separate format/schema versions so application upgrades NEVER break historical decryption or verification
 DOC_ENVELOPE_FORMAT = "SIJARA_DOC_V1"

@@ -1,25 +1,29 @@
-# Daftar Periksa Kesiapan Produksi (Production Readiness Checklist) — SIJARA v0.8.0
+# Daftar Periksa Kesiapan Produksi (`PRODUCTION_READINESS_CHECKLIST.md`) — SIJARA `v1.0.0-rc.1`
 
-Dokumen ini memisahkan secara tegas **A. Kesiapan Deployment Teknis** dan **B. Otorisasi Produksi Klinis**.
-
----
-
-## A. Gerbang Kesiapan Deployment Teknis
-
-- [ ] **PostgreSQL 16 Terverifikasi:** Menjalankan migrasi dan `python -m pytest -vv` (68/68 tes) langsung di atas **PostgreSQL 16** (melalui GitHub Actions CI `.github/workflows/ci.yml` atau Docker Compose target).
-- [ ] **Audit Dependensi (`pip-audit`):** Menjalankan `pip-audit -r requirements.txt` di jaringan non-sandbox / CI dengan 0 kerentanan kritis/tinggi terbuka.
-- [ ] **Konfigurasi Lingkungan `production`:** `DJANGO_SETTINGS_MODULE=config.settings.production`, `DEBUG=False`, `ALLOWED_HOSTS` & `CSRF_TRUSTED_ORIGINS` ketat, reverse proxy HTTPS aktif, `python manage.py check --deploy --fail-level WARNING` = 0 peringatan.
-- [ ] **Pemisahan 3 Kunci Kriptografi di Secret Manager:** `NIK_ENCRYPTION_KEY`, `ARCHIVE_ENCRYPTION_KEY`, dan `MFA_ENCRYPTION_KEY` (plus `NIK_HASH_PEPPER` & `SECRET_KEY`) unik, berbeda satu sama lain, tidak pernah masuk Git atau paket backup.
-- [ ] **MFA Privileged Aktif:** `REQUIRE_PRIVILEGED_MFA=True`, seluruh akun `ADMIN` dan `PJ_KESWA` telah mendaftar TOTP MFA dan menyimpan 8 kode pemulihan secara aman.
-- [ ] **Penyimpanan Privat Persisten:** Volume `PRIVATE_STORAGE_ROOT` terisolasi dari WhiteNoise/static publik dan `/healthz/` mengembalikan HTTP 200.
-- [ ] **Jadwal Backup & Uji Restore Staging:** Cron `deploy/scripts/backup.sh` aktif harian dan SOP rekonsiliasi `DeletionManifest` telah diuji tim operasional.
+Dokumen ini memisahkan secara tegas **A. Gerbang Kesiapan Teknis**, **B. Gerbang Kesiapan Operasional & Infrastruktur**, dan **C. Gerbang Otorisasi Klinis & Hukum Institusi**.
 
 ---
 
-## B. Gerbang Otorisasi Produksi Klinis (Terpisah dari Deployment Teknis)
+## A. Gerbang Kesiapan Teknis (Remediasi P08.1–P08.3)
 
-- [ ] **Verifikasi Referensi Klinis 2026:** Buku pedoman skrining 2026 dan aturan skoring MMYS 10–18 telah ditinjau resmi.
-- [ ] **Sign-off Klinis PJ Keswa:** PJ Kesehatan Jiwa memberikan *sign-off* klinis terdokumentasi di sistem.
-- [ ] **Aktivasi Produksi Algoritma oleh ADMIN:** Administrator melakukan aktivasi produksi (`ACTIVE_PRODUCTION`) secara terpisah setelah *sign-off* PJ Keswa.
-- [ ] **Persetujuan Formal Production Purge:** `RetentionPolicy.production_purge_approved` tetap `False` hingga persetujuan formal pimpinan & tim tata kelola Puskesmas Kecamatan Cilandak.
-- [ ] **Basis Data Bersih:** Seluruh data sintetis dihapus sehingga produksi dimulai dari basis data kosong yang bersih.
+- [x] **Encrypted `CaseDocument` DR Recovery (`P08-CRIT-01`):** `verify_stored_case_document()`, `reconcile_deletions --verify-attachments`, `restore.sh`, dan `archive_services.py` terverifikasi konsisten pada dokumen terenkripsi `SIJARA_DOC_V1` + dukungan rotasi kunci sebelumnya + anti-downgrade plaintext.
+- [x] **Kontrak Kunci Kriptografi Terpadu (`P08-CRIT-02`):** `config/settings/crypto_keys.py` mewajibkan 4 rahasia independen (`SECRET_KEY`, `SIJARA_MASTER_KEY`, `BACKUP_ENCRYPTION_KEY`, `DELETION_LEDGER_HMAC_KEY`) di `STAGING`/`PRODUCTION` dan konsisten di Django, `backup_crypto`, `backup.sh`, dan `restore.sh`.
+- [x] **Isolasi Algoritma Produksi (`P08-CRIT-03`):** `assert_algorithm_authorized_for_scoring()` memblokir `ACTIVE_SIMULATION`, `DRAFT`, `DEACTIVATED`, dan ketidaksesuaian instrumen pada `PRODUCTION`.
+- [x] **Integritas Arsip & Anti-Silent Loss (`P08-CRIT-04`):** Lampiran hilang, ZIP slip, anggota duplikat, atau kegagalan I/O menggagalkan arsip/restorasi secara atomik (`is_restored` tetap `False`).
+- [x] **Consent & Validasi Usia Klinis:** `DECLINED` menyensor jawaban sejak staging; `UNKNOWN` ditahan; usia `10–18 tahun` divalidasi berdasarkan `Participant.dob` & tanggal skrining.
+- [x] **Verify-Before-Delete & Worker Reliability:** `run_maintenance` memverifikasi ledger sebelum menghapus file; `ImportJob` memiliki lease/heartbeat/fencing & pemulihan stale job; staging berkas besar (>1 MB) berjalan asinkron.
+- [x] **Keamanan, Privasi, & AuditLog:** Kasus terarsip *immutable*; unduh arsip dibatasi `ADMIN`/`PJ_KESWA` (POST + justifikasi + audit); `/guru/indikator-risiko/` terbatas pada `SchoolCopy`; `AuditEvent` *append-only*; `/healthz/` tanpa tulis disk.
+- [ ] **Verifikasi Akhir GitHub Actions PostgreSQL 16 & Selenium E2E pada SHA Kandidat Final (`PENDING CI`).**
+
+## B. Gerbang Kesiapan Operasional & Infrastruktur
+
+- [ ] Server produksi berlokasi di Indonesia dengan TLS 1.2/1.3 reverse proxy & 4 volume persisten terpisah (`pgdata`, `private_storage`, `archives`, `external_governance`).
+- [ ] Jadwal backup harian (`deploy/scripts/backup.sh`) + replikasi independen `deletion_ledger.jsonl` & checkpoint aktif serta teruji latihan restore di Staging.
+- [ ] Monitoring `/healthz/` dan `/healthz/ready/` (dengan `HEALTH_DIAGNOSTICS_TOKEN`) + alerting disk/worker/backup aktif.
+- [ ] Akun `ADMIN` & `PJ_KESWA` nyata telah mengaktifkan MFA TOTP (`REQUIRE_PRIVILEGED_MFA=True`) pada basis data produksi yang 100% kosong dari data sintetis.
+
+## C. Gerbang Otorisasi Klinis & Hukum Institusi (Wajib Keputusan Pimpinan)
+
+- [ ] Verifikasi resmi Buku Saku Skrining Kesehatan Jiwa 2026 oleh PJ Kesehatan Jiwa (`docs/CLINICAL_VALIDATION_CHECKLIST.md`).
+- [ ] `clinical_sign_off` oleh akun `PJ_KESWA` dan aktivasi terpisah `ACTIVE_PRODUCTION` oleh `ADMIN`.
+- [ ] Pengesahan DPIA UU PDP (`docs/DPIA_TEMPLATE.md`), SOP insiden 3x24 jam (`docs/INCIDENT_RESPONSE_PLAN.md`), dan ketetapan hukum masa retensi RME 25 tahun (`RetentionPolicy.production_purge_approved` tetap `False`).

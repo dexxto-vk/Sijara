@@ -1,8 +1,8 @@
-# SIJARA — Sistem Informasi Kesehatan Jiwa (`v0.9.0`)
+# SIJARA — Sistem Informasi Kesehatan Jiwa (`v1.0.0-rc.1`)
 
 **Instansi:** Puskesmas Kecamatan Cilandak  
 **Arsitektur:** Django 5.2 LTS Modular Monolith · PostgreSQL 16 · Gunicorn · DB-Backed Import Worker · WhiteNoise (Static Only)  
-**Status Rilis `v0.9.0`:** **ACCEPTED FOR SYNTHETIC PROTOTYPE** (siap untuk prototipe data sintetis; aktivasi produksi klinis MMYS dan *production purge* tetap diblokir sampai persetujuan resmi).
+**Status Kandidat `v1.0.0-rc.1`:** **Kandidat Pra-Produksi untuk Audit Independen Final** (seluruh remediasi teknis P08.1–P08.3 selesai; aktivasi produksi klinis MMYS, *production purge*, dan DPIA tetap menunggu verifikasi auditor independen & persetujuan resmi institusi).
 
 ---
 
@@ -15,7 +15,7 @@
 * **S5 (`v0.6.0`) — Analytics & Reporting:** Dashboard Puskesmas & Guru, Chart.js 4.4.7 lokal, proteksi `n < 5` + *complementary suppression* backend, 3 mode denominator cakupan, Custom Report Builder, `ReportRun` *immutable*.
 * **S6 (`v0.7.0`) — Data Retention & Archive:** Retensi 2 tahun kalender, arsip kasus *unresolved* terenkripsi AES-256-GCM terpisah (`ARCHIVE_ENCRYPTION_KEY` + rotasi), purge 2 lapis (`production_purge_approved=False`), `DeletionManifest`, retensi file `ReportRun` (7 hari sensitif / 90 hari non-sensitif).
 * **S7 (`v0.8.2`–`v0.8.3`) — Security, QA & Deployment:** Privileged TOTP MFA RFC 6238 (`ADMIN`/`PJ_KESWA`, `MFA_ENCRYPTION_KEY` AES-256-GCM, 8 recovery codes sekali pakai, anti-replay, rate limit), CSP ketat berbasis nonce tanpa CDN eksternal (Bootstrap 5.3.3, HTMX 2.0.4, Chart.js 4.4.7 lokal), pemisahan 6 konfigurasi lingkungan (`local/simulation/staging/production/test`), shared `DatabaseCache`, `/healthz/`, Docker + Docker Compose PostgreSQL 16, skrip backup/restore terverifikasi SHA-256, external deletion ledger, dan CI/CD GitHub Actions.
-* **Hardening & Scale (`v0.9.0`):** Perbaikan parser consent & blokir skoring `DECLINED`, proteksi brute-force MFA/login lintas IP, isolasi privasi penuh Portal Guru & anti-XSS `json_script`, enkripsi AES-256-GCM dokumen kasus di disk + audit unduhan, paket impor modular + bulk ORM + `IdSequence.next_range`, worker antrean impor DB-backed + HTMX progress polling, Hybrid HKDF Master Key (`SIJARA_MASTER_KEY`), dan pemeliharaan rutin `run_maintenance`.
+* **Remediasi Pra-Produksi (`v0.9.1`–`v1.0.0-rc.1`):** Pemulihan DR terenkripsi `CaseDocument` (`SIJARA_DOC_V1` + anti-downgrade), kontrak 4 kunci independen seragam (`crypto_keys.py`/`backup.sh`/`restore.sh`), isolasi penuh algoritma klinis `PRODUCTION`, integritas arsip anti-silent-loss & konsistensi `ARCHIVE_ROOT`, perlindungan consent `DECLINED`/`UNKNOWN` & validasi usia klinis `10–18` tahun, *verify-before-delete* `run_maintenance`, rotasi kunci menyeluruh `rotate_crypto_keys`, keandalan worker (lease/heartbeat/fencing/async staging), immutabilitas kasus terarsip & `AuditEvent`, RBAC unduh arsip, privasi `/guru/indikator-risiko/` berbasis `SchoolCopy`, `/healthz/` bebas tulis disk + `/healthz/ready/`, dan dokumentasi operasional lengkap.
 
 ---
 

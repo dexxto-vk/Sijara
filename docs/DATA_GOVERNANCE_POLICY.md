@@ -1,4 +1,4 @@
-# Kebijakan Tata Kelola Siklus Hidup Data — SIJARA v0.7.0
+# Kebijakan Tata Kelola Siklus Hidup Data — SIJARA `v1.0.0-rc.1`
 
 Dokumen ini mendefinisikan batas tanggung jawab, istilah resmi, hak akses, dan aturan tata kelola data pada **SIJARA (Sistem Informasi Kesehatan Jiwa — Puskesmas Kecamatan Cilandak)** mulai versi `v0.7.0`.
 
@@ -13,7 +13,7 @@ SIJARA memisahkan secara eksplisit empat proses yang tidak boleh dicampuradukkan
 | Konsep | Tujuan | Dampak pada Basis Data Operasional | Sifat |
 |---|---|---|---|
 | **1. Retensi Operasional** | Menjaga basis data aktif tetap ringkas pada **tahun kalender berjalan + 1 tahun kalender sebelumnya** (mis. pada tahun 2026: 2026 & 2025 aktif; ≤ 2024 kedaluwarsa). | Data tetap aktif untuk skrining, kasus, dan dashboard operasional. | Terjadwal & otomatis dievaluasi. |
-| **2. Pengarsipan Historis (*Historical Archiving*)** | Menyimpan kasus tindak lanjut *unresolved* atau paket historis secara aman di luar beban kerja operasional. | Kasus ditandai `is_archived=True` (dikeluarkan dari antrean kasus aktif & analitik operasional); paket disimpan terenkripsi **AES-256-GCM** di `PRIVATE_STORAGE_ROOT/archives/`. | Dapat dipulihkan terkendali oleh `ADMIN` / `PJ_KESWA`. |
+| **2. Pengarsipan Historis (*Historical Archiving*)** | Menyimpan kasus tindak lanjut *unresolved* atau paket historis secara aman di luar beban kerja operasional. | Kasus ditandai `is_archived=True` (*read-only/immutable*, dikeluarkan dari antrean kasus aktif & analitik operasional); paket disimpan terenkripsi **AES-256-GCM** di `ARCHIVE_ROOT` (dengan kompatibilitas baca arsip legacy). | Dapat dipulihkan terkendali oleh `ADMIN` / `PJ_KESWA`. |
 | **3. Penghapusan Permanen (*Permanent Purge*)** | Menghapus data operasional kedaluwarsa setelah ekspor terverifikasi, arsip kasus *unresolved* lengkap, dan bebas *Legal Hold*. | Rekaman kedaluwarsa dihapus permanen dari tabel operasional; jejak audit (`LifecycleEvent`) dan `DeletionManifest` tetap disimpan (*append-only*). | **Tidak dapat dibatalkan**; terkunci 2 lapis. |
 | **4. Retensi Backup (*Backup Retention*)** | Melindungi infrastruktur dari kegagalan perangkat keras atau kesalahan operasional jangka pendek. | Diatur pada lapisan infrastruktur backup terpisah + wajib rekonsiliasi `DeletionManifest` saat restore. | Sementara & berotasi. |
 
@@ -35,7 +35,7 @@ Evaluasi eligibilitas (`evaluate_retention_eligibility`) menggunakan logika **ta
 |---|---|---|---|---|---|---|
 | **ADMIN** | Baca & Kelola | Ya | Ya | Ya (dengan justifikasi tertulis) | Ya (2 lapis + justifikasi) | Ya |
 | **PJ_KESWA** | Baca & Kelola | Ya | Ya | Ya (dengan justifikasi tertulis) | Tidak (hanya `ADMIN`) | Baca saja |
-| **NAKES** | Baca saja | Tidak | Tidak | Tidak | Tidak | Tidak |
+| **NAKES** | Baca saja | Tidak | Tidak | Tidak (unduh arsip penuh diblokir 403) | Tidak | Tidak |
 | **GURU** | **Blokir (HTTP 403)** | **Blokir (HTTP 403)** | **Blokir (HTTP 403)** | **Blokir (HTTP 403)** | **Blokir (HTTP 403)** | **Blokir (HTTP 403)** |
 
 ---

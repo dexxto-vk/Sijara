@@ -91,17 +91,14 @@ jobs:
           python manage.py check | tee ci_artifacts/logs/django_check.log
           python manage.py makemigrations --check --dry-run | tee ci_artifacts/logs/migration_drift.log
 
-      - name: Django deployment security check (production profile, 5 distinct keys)
+      - name: Django deployment security check (production profile, 4 independent secrets)
         env:
           DJANGO_SETTINGS_MODULE: config.settings.production
           SECRET_KEY: "ci-ephemeral-secret-key-at-least-fifty-characters-long-0123456789"
           ALLOWED_HOSTS: "sijara.example.go.id"
           CSRF_TRUSTED_ORIGINS: "https://sijara.example.go.id"
           DATABASE_URL: "postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_ci"
-          NIK_ENCRYPTION_KEY: "ci-ephemeral-nik-encryption-key-distinct-001"
-          NIK_HASH_PEPPER: "ci-ephemeral-nik-hash-pepper-distinct-002"
-          ARCHIVE_ENCRYPTION_KEY: "ci-ephemeral-archive-encryption-key-distinct-003"
-          MFA_ENCRYPTION_KEY: "ci-ephemeral-mfa-encryption-key-distinct-004"
+          SIJARA_MASTER_KEY: "ci-ephemeral-app-master-key-independent-entropy-0123456789"
           BACKUP_ENCRYPTION_KEY: "ci-ephemeral-backup-encryption-key-distinct-005"
           DELETION_LEDGER_HMAC_KEY: "ci-ephemeral-deletion-ledger-hmac-key-distinct-006"
         run: |
@@ -148,22 +145,29 @@ jobs:
           from apps.participants.models import Participant, ReportingPeriod, ScreeningRecord
           from apps.cases.models import FollowUpCase
           from apps.documentation.models import CaseDocument
+          from apps.documentation.services import upload_case_document
+          from reportlab.lib.pagesizes import A4
+          from reportlab.pdfgen import canvas
+          import io
+
           admin = User.objects.create_user(email="dr_admin@sijara.local", password="SijaraPass123!", full_name="DR Admin", role="ADMIN", approval_status="APPROVED", is_active=True, is_staff=True)
           s = School.objects.create(npsn="20109911", name="SMPN DR A", kelurahan="Cilandak Barat")
           p2023 = ReportingPeriod.objects.create(code="DR-2023", year=2023, label="2023", start_date=datetime.date(2023,1,1), end_date=datetime.date(2023,12,31))
           p2026 = ReportingPeriod.objects.create(code="DR-2026", year=2026, label="2026", start_date=datetime.date(2026,1,1), end_date=datetime.date(2026,12,31))
-          part1 = Participant.objects.create(sijara_id="SJR-DR-001", full_name="Peserta Purge T1", normalized_name="peserta purge t1")
-          part2 = Participant.objects.create(sijara_id="SJR-DR-002", full_name="Peserta Aktif Keep", normalized_name="peserta aktif keep")
+          part1 = Participant.objects.create(sijara_id="SJR-DR-001", full_name="Peserta Purge T1", normalized_name="peserta purge t1", dob=datetime.date(2010,5,10))
+          part2 = Participant.objects.create(sijara_id="SJR-DR-002", full_name="Peserta Aktif Keep", normalized_name="peserta aktif keep", dob=datetime.date(2012,5,10))
           ScreeningRecord.objects.create(screening_code="SCR-DR-PURGE-T1", participant=part1, school=s, period=p2023, screening_date=datetime.date(2023,5,10), created_by=admin)
           scr2 = ScreeningRecord.objects.create(screening_code="SCR-DR-KEEP-2026", participant=part2, school=s, period=p2026, screening_date=datetime.date(2026,5,10), created_by=admin)
           case2 = FollowUpCase.objects.create(participant=part2, school=s, reporting_period=p2026, source_screening=scr2, status=FollowUpCase.Status.FOLLOW_UP_IN_PROGRESS, created_by=admin)
-          att_bytes = b"synthetic-case-attachment-dr-verified-v083"
-          att_path = Path("/tmp/sijara_ci_priv_a/cases/active_doc.txt")
-          att_path.write_bytes(att_bytes)
-          CaseDocument.objects.create(
-              case=case2, original_filename="active_doc.txt", stored_relative_path="cases/active_doc.txt",
-              file_extension=".txt", file_size=len(att_bytes), sha256_hash=hashlib.sha256(att_bytes).hexdigest(),
-              uploaded_by=admin,
+          pdf_buf = io.BytesIO()
+          c = canvas.Canvas(pdf_buf, pagesize=A4)
+          c.drawString(50, 750, "synthetic-encrypted-case-attachment-dr-verified")
+          c.save()
+          upload_case_document(
+              actor=admin,
+              case=case2,
+              file_bytes=pdf_buf.getvalue(),
+              original_filename="active_doc.pdf",
           )
           EOF
           sh deploy/scripts/backup.sh /tmp/sijara_ci_backups
@@ -270,13 +274,18 @@ jobs:
           import hashlib
           from pathlib import Path
           from apps.participants.models import ScreeningRecord
+          from apps.accounts.models import User
           from apps.documentation.models import CaseDocument
+          from apps.documentation.services import DOC_ENVELOPE_PREFIX, read_private_document_bytes
           assert not ScreeningRecord.objects.filter(screening_code="SCR-DR-PURGE-T1").exists(), "Purged T1 record reappeared!"
           assert ScreeningRecord.objects.filter(screening_code="SCR-DR-KEEP-2026").exists(), "Unrelated active record was lost!"
-          doc = CaseDocument.objects.get(original_filename="active_doc.txt")
+          doc = CaseDocument.objects.get(original_filename="active_doc.pdf")
           fbytes = Path("/tmp/sijara_ci_priv_b") / doc.stored_relative_path
-          assert fbytes.exists() and hashlib.sha256(fbytes.read_bytes()).hexdigest() == doc.sha256_hash
-          print("T0->T1->T2 ISOLATED DR VERIFIED ON POSTGRESQL 16 (origin DB dropped): Purged record blocked, active record & attachment hash preserved!")
+          assert fbytes.exists() and fbytes.read_bytes().startswith(DOC_ENVELOPE_PREFIX)
+          admin_user = User.objects.get(email="dr_admin@sijara.local")
+          decrypted = read_private_document_bytes(user=admin_user, doc=doc)
+          assert decrypted.startswith(b"%PDF-") and hashlib.sha256(decrypted).hexdigest() == doc.sha256_hash
+          print("T0->T1->T2 ISOLATED DR VERIFIED ON POSTGRESQL 16 (encrypted CaseDocument + origin DB dropped)!")
           EOF
 
       - name: Authentic Tag v0.8.2 -> Candidate Upgrade & Reconciliation Verification (PostgreSQL 16)
@@ -471,6 +480,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sijara-v0.8.3-ci-verification-artifacts
+          name: sijara-ci-verification-artifacts
           path: ci_artifacts/
           retention-days: 14
