@@ -13,7 +13,13 @@ from apps.participants.models import Participant, ReportingPeriod, ScreeningReco
 from apps.participants.normalizers import parse_flexible_date
 from apps.participants.services import record_screening_encounter
 from apps.schools.models import School
-from apps.screening.mmys_reference import MMYS_10_18_QUESTIONS, MMYS_10_18_SCORING_RULES
+from apps.screening.mmys_reference import (
+    MMYS_10_18_QUESTIONS,
+    MMYS_10_18_SCORING_RULES,
+    MMYS_NON_DIAGNOSTIC_DISCLAIMER,
+    MMYS_V1_CORE_QUESTIONS,
+    SIJARA_SUPPLEMENTAL_SAFETY_QUESTIONS,
+)
 from apps.screening.models import AlgorithmVersion, Instrument
 from apps.screening.selectors import visible_screening_results
 from apps.screening.services import (
@@ -152,6 +158,10 @@ def scoring_results_list(request):
                     raw_responses=raw_responses,
                     consent_status=consent_status,
                     consent_source=request.POST.get("consent_source", "Formulir Skrining MMYS Manual"),
+                    respondent_type=request.POST.get("respondent_type") or None,
+                    respondent_relationship=request.POST.get("respondent_relationship", ""),
+                    screening_purpose=request.POST.get("screening_purpose", ScreeningRecord.ScreeningPurpose.ANNUAL_ROUTINE),
+                    rescreening_reason=request.POST.get("rescreening_reason", ""),
                     source=ScreeningRecord.Source.MANUAL,
                 )
                 if rec.consent_status == ScreeningRecord.ConsentStatus.DECLINED:
@@ -161,7 +171,7 @@ def scoring_results_list(request):
                 else:
                     messages.warning(
                         request,
-                        f"Skrining {rec.screening_code} disimpan dengan status ditahan (periksa persetujuan OBTAINED, batas usia 10-18 tahun, atau ketersediaan algoritma aktif).",
+                        f"Skrining {rec.screening_code} disimpan dengan status ditahan (periksa persetujuan OBTAINED, batas usia 7-18 tahun & kesesuaian responden, atau ketersediaan algoritma aktif).",
                     )
             except (ValidationError, PermissionDenied) as exc:
                 msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
@@ -192,7 +202,12 @@ def scoring_results_list(request):
             "participants": participants_qs,
             "participant_q": participant_q,
             "questions": MMYS_10_18_QUESTIONS,
+            "core_questions": MMYS_V1_CORE_QUESTIONS,
+            "supplemental_questions": SIJARA_SUPPLEMENTAL_SAFETY_QUESTIONS,
+            "non_diagnostic_disclaimer": MMYS_NON_DIAGNOSTIC_DISCLAIMER,
             "consent_choices": ScreeningRecord.ConsentStatus.choices,
+            "respondent_choices": ScreeningRecord.RespondentType.choices,
+            "purpose_choices": ScreeningRecord.ScreeningPurpose.choices,
             "selected_school": school_id,
             "selected_period": period_id,
             "selected_completion": completion,

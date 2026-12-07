@@ -1,7 +1,11 @@
 # Changelog — SIJARA (Sistem Informasi Kesehatan Jiwa)
 
-## [v1.0.0-rc.1] — 2026-12-07 (Final Pre-Production Remediation & Audit Handover Candidate)
+## [v1.0.0-rc.1] — 2026-12-07 (Final Pre-Production Remediation, Kemenkes 2026 Clinical Reference Alignment & Audit Handover Candidate)
 - Konsolidasi penuh remediasi **P08.1 (`v0.9.1`)**, **P08.2 (`v0.9.2`)**, dan **P08.3 (`v0.9.3`)** pada satu sumber versi tunggal (`config/version.py`).
+- **Addendum Keselarasan Referensi Klinis Kemenkes RI 2026 (`docs/CLINICAL_REFERENCE_VALIDATION_MMYS_2026.md`):**
+  - Verifikasi redaksi verbatim 6 pertanyaan inti MMYS V.1 (hal. cetak 11 / PDF 15) dan 3 interpretasi non-diagnostik (hal. cetak 12 / PDF 16).
+  - Integrasi fixture independen 64 kombinasi (`tests/fixtures/SIJARA-MMYS-V1-64-kasus-uji.json`) dan uji regresi lintas pure scoring, input manual + DB, impor + bulk commit, background worker, rekalkulasi, dashboard analitik, dan ekspor CSV/XLSX/PDF (`tests/test_p08_addendum_mmys_2026.py`).
+  - Penyesuaian kelompok usia 7–18 tahun (`7–9` perwakilan orang tua/wali, `10–18` mandiri, `<7` & `>18` di luar cakupan), pemisahan konseptual & teknis indikator lokal Q7–Q11, penambahan jenis tindak lanjut Paket I/II/Konseling Awal/Pemeriksaan Lanjutan/Rujukan FKTP-FKTL/Kegawatdaruratan, riwayat skrining ulang longitudinal, otorisasi pendampingan Guru BK (`SchoolSupportAuthorization`), stub backlog `ASSIST` & `SDQ`, serta pemisahan 5 tahap otorisasi klinis (`REFERENCE_AVAILABLE` → `PRODUCTION_ACTIVATED`).
 - Penyusunan paket serah terima kandidat audit independen (`sijara_v1.0.0-rc.1_source.zip`, `sijara_v1.0.0-rc.1_verification_artifacts.zip`, `sijara_v1.0.0-rc.1_documentation.zip`, `SHA256SUMS.txt`, `RELEASE_MANIFEST.json`, `FINAL_AUDIT_HANDOVER.md`).
 
 ## [v0.9.3] — 2026-12-07 (P08.3 — Operational & Infrastructure Readiness)

@@ -124,25 +124,26 @@ def evaluate_clinical_age_eligibility(
     *,
     dob: datetime.date | None,
     screening_date: datetime.date | None,
-    min_age: int = 10,
+    min_age: int = 7,
     max_age: int = 18,
     explicit_age: int | None = None,
+    respondent_type: str | None = None,
+    enforce_respondent_mechanism: bool = True,
 ) -> dict:
     """
-    Strict clinical age eligibility evaluation based on Participant.dob and screening service date.
-    Never guesses clinical age eligibility from school level when DOB cannot be verified.
-    Handles:
-      - Missing DOB -> ineligible (MISSING_DOB)
-      - Missing screening date -> ineligible (MISSING_SCREENING_DATE)
-      - DOB > screening_date or implausible -> ineligible (INVALID_DOB)
-      - Conflicting explicit_age vs DOB (> 1 year difference) -> ineligible (CONFLICTING_AGE)
-      - Exact age < min_age or > max_age -> ineligible (OUT_OF_AGE_RANGE)
-      - Exact birthdays & Feb 29 leap-year DOBs
+    Strict clinical age & respondent-mechanism eligibility evaluation aligned with
+    Buku Saku Skrining Kesehatan Jiwa pada Anak dan Remaja (Kemenkes RI 2026, hal. 5, 7, 8, 11):
+      - Ages 7-9: proxy filling by parent/guardian (or caregiver subject to institutional validation);
+        MUST NOT be auto-processed as SELF respondent.
+      - Ages 10-18: self-filled by child/adolescent (SELF).
+      - Ages < 7 or > 18: out of scope for MMYS V.1 (OUT_OF_AGE_RANGE).
+      - Unverifiable DOB or unspecified respondent for 7-9 requires officer verification.
     """
     if screening_date is None:
         return {
             "eligible": False,
             "age_years": None,
+            "age_group": "UNKNOWN",
             "reason_code": "MISSING_SCREENING_DATE",
             "message": "Tanggal pelayanan skrining kosong; usia klinis tidak dapat diverifikasi.",
         }
@@ -150,6 +151,7 @@ def evaluate_clinical_age_eligibility(
         return {
             "eligible": False,
             "age_years": None,
+            "age_group": "UNKNOWN",
             "reason_code": "MISSING_DOB",
             "message": "Tanggal lahir (DOB) peserta belum tersedia; skoring klinis ditahan sampai usia diverifikasi.",
         }
@@ -157,6 +159,7 @@ def evaluate_clinical_age_eligibility(
         return {
             "eligible": False,
             "age_years": None,
+            "age_group": "INVALID",
             "reason_code": "INVALID_DOB",
             "message": f"Tanggal lahir ({dob.isoformat()}) melebihi tanggal skrining ({screening_date.isoformat()}).",
         }
@@ -165,6 +168,7 @@ def evaluate_clinical_age_eligibility(
         return {
             "eligible": False,
             "age_years": age,
+            "age_group": "INVALID",
             "reason_code": "INVALID_DOB",
             "message": f"Usia hasil perhitungan tidak valid ({age} tahun).",
         }
@@ -172,6 +176,7 @@ def evaluate_clinical_age_eligibility(
         return {
             "eligible": False,
             "age_years": age,
+            "age_group": "CONFLICT",
             "reason_code": "CONFLICTING_AGE",
             "message": f"Konflik usia: tanggal lahir menunjukkan {age} tahun sedangkan usia tercatat {explicit_age} tahun.",
         }
@@ -179,12 +184,68 @@ def evaluate_clinical_age_eligibility(
         return {
             "eligible": False,
             "age_years": age,
+            "age_group": "OUT_OF_SCOPE",
             "reason_code": "OUT_OF_AGE_RANGE",
             "message": f"Usia peserta pada tanggal skrining adalah {age} tahun (di luar rentang instrumen {min_age}-{max_age} tahun).",
+        }
+
+    resp = (respondent_type or "").strip().upper()
+    if 7 <= age <= 9:
+        age_group = "CHILD_7_9_PROXY"
+        if enforce_respondent_mechanism:
+            if resp == "SELF":
+                return {
+                    "eligible": False,
+                    "age_years": age,
+                    "age_group": age_group,
+                    "reason_code": "RESPONDENT_AGE_MISMATCH",
+                    "message": (
+                        f"Peserta usia {age} tahun (kelompok 7-9 tahun) tidak dapat diproses otomatis sebagai "
+                        "responden mandiri; pengisian wajib diwakili orang tua/wali sesuai pedoman Kemenkes 2026."
+                    ),
+                }
+            if resp in {"PARENT_GUARDIAN", "CAREGIVER"}:
+                return {
+                    "eligible": True,
+                    "age_years": age,
+                    "age_group": age_group,
+                    "reason_code": "ELIGIBLE_PROXY_7_9",
+                    "message": "",
+                }
+            return {
+                "eligible": False,
+                "age_years": age,
+                "age_group": age_group,
+                "reason_code": "RESPONDENT_VERIFICATION_REQUIRED",
+                "message": (
+                    f"Peserta usia {age} tahun (kelompok 7-9 tahun) belum memiliki jenis responden perwakilan "
+                    "(orang tua/wali) yang terverifikasi; memerlukan pemeriksaan petugas."
+                ),
+            }
+        return {
+            "eligible": True,
+            "age_years": age,
+            "age_group": age_group,
+            "reason_code": "ELIGIBLE_PROXY_7_9",
+            "message": "",
+        }
+
+    age_group = "ADOLESCENT_10_18_SELF" if 10 <= age <= 18 else "OTHER"
+    if enforce_respondent_mechanism and resp == "UNSPECIFIED":
+        return {
+            "eligible": False,
+            "age_years": age,
+            "age_group": age_group,
+            "reason_code": "RESPONDENT_VERIFICATION_REQUIRED",
+            "message": (
+                f"Jenis responden untuk peserta usia {age} tahun belum diverifikasi (UNSPECIFIED); "
+                "memerlukan pemeriksaan petugas."
+            ),
         }
     return {
         "eligible": True,
         "age_years": age,
+        "age_group": age_group,
         "reason_code": "ELIGIBLE",
         "message": "",
     }

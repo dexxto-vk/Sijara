@@ -23,6 +23,10 @@ COLUMN_SYNONYMS = {
     "phone": ["no hp", "no wa", "telepon", "phone", "k"],
     "screening_date": ["tanggal skrining", "tanggal pemeriksaan", "tgl skrining", "timestamp", "c"],
     "consent": ["consent", "informed consent", "persetujuan", "bersedia", "b"],
+    "respondent_type": ["jenis responden", "respondent_type", "responden", "pengisi kuesioner"],
+    "respondent_relationship": ["hubungan responden", "respondent_relationship", "hubungan wali"],
+    "screening_purpose": ["tujuan skrining", "screening_purpose", "jenis skrining"],
+    "rescreening_reason": ["alasan skrining ulang", "rescreening_reason", "alasan pengulangan"],
     "q1": ["q1", "pertanyaan 1", "jawaban pertanyaan 1", "l"],
     "q2": ["q2", "pertanyaan 2", "m"],
     "q3": ["q3", "pertanyaan 3", "n"],
@@ -41,7 +45,8 @@ KNOWN_NON_QUESTION_TARGETS = {
     "sijara_id", "full_name", "nik", "nisn", "dob", "age_years", "sex",
     "school_name", "npsn", "school_level", "pic_name", "contact_info",
     "grade", "address_text", "kelurahan", "kecamatan", "phone",
-    "screening_date", "consent", "target_count",
+    "screening_date", "consent", "respondent_type", "respondent_relationship",
+    "screening_purpose", "rescreening_reason", "target_count",
 }
 
 

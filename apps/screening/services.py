@@ -149,7 +149,7 @@ def evaluate_screening_eligibility_for_scoring(
         }
 
     inst = instrument or Instrument.objects.filter(code=screening.instrument_code).first()
-    min_age = inst.min_age if inst else 10
+    min_age = inst.min_age if inst else 7
     max_age = inst.max_age if inst else 18
 
     age_check = evaluate_clinical_age_eligibility(
@@ -158,6 +158,7 @@ def evaluate_screening_eligibility_for_scoring(
         min_age=min_age,
         max_age=max_age,
         explicit_age=screening.participant.age_years,
+        respondent_type=getattr(screening, "respondent_type", None),
     )
     if not age_check["eligible"]:
         return {
@@ -165,13 +166,15 @@ def evaluate_screening_eligibility_for_scoring(
             "reason_code": age_check["reason_code"],
             "message": age_check["message"],
             "age_years": age_check["age_years"],
+            "age_group": age_check.get("age_group", "UNKNOWN"),
         }
 
     return {
         "eligible": True,
-        "reason_code": "ELIGIBLE",
+        "reason_code": age_check.get("reason_code", "ELIGIBLE"),
         "message": "",
         "age_years": age_check["age_years"],
+        "age_group": age_check.get("age_group", "ADOLESCENT_10_18_SELF"),
     }
 
 YES_SYNONYMS = {"ya", "y", "yes", "1", "true", "benar"}
@@ -228,16 +231,18 @@ def evaluate_answers_against_rules(raw_responses: dict, scoring_rules: dict) -> 
     anxiety_cat = eval_domain("anxiety", "Ansietas")
     depression_cat = eval_domain("depression", "Depresi")
 
-    # Independent Q7-Q11 risk indicators
+    # Independent local supplemental Q7-Q11 risk indicators (separate from official 6-item MMYS V.1)
     risk_cfg = scoring_rules.get("risk_indicators", {})
     detected_flags = []
     has_invalid_risk = False
+    answered_risk_count = 0
     for q_code, meta in risk_cfg.items():
         norm_val = normalized.get(q_code)
         orig_val = raw_responses.get(q_code)
         if orig_val is None:
             orig_val = raw_responses.get(q_code.upper(), "")
         if norm_val == "Ya":
+            answered_risk_count += 1
             detected_flags.append({
                 "question_code": q_code,
                 "original_response": str(orig_val),
@@ -245,9 +250,20 @@ def evaluate_answers_against_rules(raw_responses: dict, scoring_rules: dict) -> 
                 "risk_category": meta["category"],
                 "priority_status": meta["priority"],
             })
+        elif norm_val == "Tidak":
+            answered_risk_count += 1
         elif norm_val == "INVALID":
             has_invalid_risk = True
             explanations.append(f"Indikator risiko {q_code.upper()} memiliki jawaban tidak valid.")
+
+    if has_invalid_risk:
+        supplemental_completion = ScreeningResult.SupplementalCompletionStatus.INVALID
+    elif answered_risk_count == 0:
+        supplemental_completion = ScreeningResult.SupplementalCompletionStatus.NOT_RECORDED
+    elif risk_cfg and answered_risk_count == len(risk_cfg):
+        supplemental_completion = ScreeningResult.SupplementalCompletionStatus.COMPLETE
+    else:
+        supplemental_completion = ScreeningResult.SupplementalCompletionStatus.PARTIAL
 
     if anxiety_cat == ScreeningResult.Category.INVALID or depression_cat == ScreeningResult.Category.INVALID:
         completion = ScreeningResult.CompletionStatus.INVALID
@@ -263,26 +279,56 @@ def evaluate_answers_against_rules(raw_responses: dict, scoring_rules: dict) -> 
         "anxiety_category": anxiety_cat,
         "depression_category": depression_cat,
         "completion_status": completion,
+        "supplemental_completion_status": supplemental_completion,
         "flags": detected_flags,
         "explanation": " ".join(explanations),
     }
 
 
 def ensure_default_mmys_instrument(*, actor=None) -> tuple[Instrument, AlgorithmVersion]:
-    """Create MMYS 10-18 instrument + v1.0 DRAFT if not yet present (plus future-ready inactive PHQ-4 & SRQ-20 entries)."""
+    """Create MMYS V.1 (7-18 years, code MMYS_10_18 for historical compatibility) + v1.0 DRAFT and future-ready inactive instrument stubs (ASSIST, SDQ, PHQ-4, SRQ-20)."""
     mmys, _ = Instrument.objects.get_or_create(
         code="MMYS_10_18",
         defaults={
-            "name": "MMYS (Mini MindHEAR Youth Scale) 10-18 Tahun",
-            "min_age": 10,
+            "name": "MMYS V.1 (Mini MINDHEAR Youth Scale Version 1 — Usia 7-18 Tahun)",
+            "min_age": 7,
             "max_age": 18,
-            "description": "Instrumen skrining kesehatan jiwa anak dan remaja usia 10-18 tahun (Ansietas Q1-Q3, Depresi Q4-Q6, Indikator Risiko Q7-Q11).",
-            "reference_source": "MMYS V.1 (2025) & Buku Saku Skrining Kesehatan Jiwa Anak dan Remaja (2026) — menunggu verifikasi PJ Keswa",
+            "description": (
+                "Instrumen skrining kesehatan jiwa anak dan remaja usia 7-18 tahun "
+                "(7-9 tahun diwakili orang tua/wali; 10-18 tahun mandiri; Skala A Ansietas Q1-Q3, "
+                "Skala B Depresi Q4-Q6). Indikator tambahan Q7-Q11 dipisahkan sebagai modul keselamatan lokal."
+            ),
+            "reference_source": (
+                "Buku Saku Skrining Kesehatan Jiwa pada Anak dan Remaja, Kemenkes RI (Jakarta, 2026) — "
+                "https://repository.kemkes.go.id/book/1545 (menunggu sign-off klinis PJ Keswa)"
+            ),
             "is_active": True,
             "created_by": actor if getattr(actor, "is_authenticated", False) else None,
         },
     )
-    # Future-ready inactive instrument stubs (no scoring rules activated in S3)
+    # Future-ready inactive instrument stubs (no clinical scoring rules activated without full instrument & clinical approval)
+    Instrument.objects.get_or_create(
+        code="ASSIST",
+        defaults={
+            "name": "ASSIST (Skrining Tambahan NAPZA — Belum Diaktifkan)",
+            "min_age": 15,
+            "max_age": 18,
+            "description": "Alcohol, Smoking, and Substance Involvement Screening Test (8 pertanyaan wawancara petugas; referensi Buku Saku Kemenkes 2026 hal. 14). Backlog — belum memiliki algoritma aktif.",
+            "reference_source": "Buku Saku Skrining Kesehatan Jiwa pada Anak dan Remaja (Kemenkes RI, 2026, hal. 14)",
+            "is_active": False,
+        },
+    )
+    Instrument.objects.get_or_create(
+        code="SDQ",
+        defaults={
+            "name": "SDQ (Strength and Difficulties Questionnaire — Belum Diaktifkan)",
+            "min_age": 7,
+            "max_age": 18,
+            "description": "Skrining tambahan perilaku, hiperaktivitas, teman sebaya & emosional (referensi Buku Saku Kemenkes 2026 hal. 14). Backlog — belum memiliki algoritma aktif.",
+            "reference_source": "Buku Saku Skrining Kesehatan Jiwa pada Anak dan Remaja (Kemenkes RI, 2026, hal. 14)",
+            "is_active": False,
+        },
+    )
     Instrument.objects.get_or_create(
         code="PHQ_4",
         defaults={"name": "PHQ-4 (Dewasa)", "min_age": 19, "max_age": 99, "is_active": False},
@@ -422,7 +468,17 @@ def validate_algorithm_version(*, admin_user: User, algo: AlgorithmVersion) -> d
     algo.rules_integrity_hash = algo.compute_current_rules_hash()
     if all_passed:
         algo.status = AlgorithmVersion.Status.VALIDATED_SIMULATION
-    algo.save(update_fields=["validation_passed", "validation_report", "rules_integrity_hash", "status", "updated_at"])
+        algo.clinical_governance_stage = AlgorithmVersion.ClinicalGovernanceStage.TECHNICALLY_VALIDATED
+    algo.save(
+        update_fields=[
+            "validation_passed",
+            "validation_report",
+            "rules_integrity_hash",
+            "status",
+            "clinical_governance_stage",
+            "updated_at",
+        ]
+    )
 
     record_audit(
         actor=admin_user,
@@ -475,7 +531,8 @@ def submit_for_clinical_sign_off(*, admin_user: User, algo: AlgorithmVersion, ha
         raise ValidationError("Tinjauan Buku Saku Skrining 2026 wajib dikonfirmasi sebelum mengajukan sign-off klinis.")
     algo.handbook_reviewed = True
     algo.status = AlgorithmVersion.Status.PENDING_CLINICAL_SIGN_OFF
-    algo.save(update_fields=["handbook_reviewed", "status", "updated_at"])
+    algo.clinical_governance_stage = AlgorithmVersion.ClinicalGovernanceStage.CLINICAL_REVIEW_PENDING
+    algo.save(update_fields=["handbook_reviewed", "status", "clinical_governance_stage", "updated_at"])
     record_audit(
         actor=admin_user,
         action="algorithm.submitted_sign_off",
@@ -497,7 +554,16 @@ def record_clinical_sign_off(*, pj_user: User, algo: AlgorithmVersion, notes: st
     algo.clinical_sign_off_by = pj_user
     algo.clinical_sign_off_at = timezone.now()
     algo.clinical_sign_off_notes = notes.strip()
-    algo.save(update_fields=["clinical_sign_off_by", "clinical_sign_off_at", "clinical_sign_off_notes", "updated_at"])
+    algo.clinical_governance_stage = AlgorithmVersion.ClinicalGovernanceStage.CLINICALLY_APPROVED
+    algo.save(
+        update_fields=[
+            "clinical_sign_off_by",
+            "clinical_sign_off_at",
+            "clinical_sign_off_notes",
+            "clinical_governance_stage",
+            "updated_at",
+        ]
+    )
     record_audit(
         actor=pj_user,
         action="algorithm.clinical_signed_off",
@@ -534,9 +600,10 @@ def activate_production_version(*, admin_user: User, algo: AlgorithmVersion) -> 
     ).exclude(id=algo.id).update(status=AlgorithmVersion.Status.DEACTIVATED, deactivated_at=timezone.now())
 
     algo.status = AlgorithmVersion.Status.ACTIVE_PRODUCTION
+    algo.clinical_governance_stage = AlgorithmVersion.ClinicalGovernanceStage.PRODUCTION_ACTIVATED
     algo.approved_by = admin_user
     algo.activated_at = timezone.now()
-    algo.save(update_fields=["status", "approved_by", "activated_at", "updated_at"])
+    algo.save(update_fields=["status", "clinical_governance_stage", "approved_by", "activated_at", "updated_at"])
     record_audit(
         actor=admin_user,
         action="algorithm.activated_production",
@@ -650,6 +717,7 @@ def score_screening_record(
         existing.anxiety_category = evaluated["anxiety_category"]
         existing.depression_category = evaluated["depression_category"]
         existing.completion_status = evaluated["completion_status"]
+        existing.supplemental_completion_status = evaluated["supplemental_completion_status"]
         existing.explanation = evaluated["explanation"]
         existing.processing_status = "RECALCULATED"
         existing.is_latest = True
@@ -665,6 +733,7 @@ def score_screening_record(
             anxiety_category=evaluated["anxiety_category"],
             depression_category=evaluated["depression_category"],
             completion_status=evaluated["completion_status"],
+            supplemental_completion_status=evaluated["supplemental_completion_status"],
             explanation=evaluated["explanation"],
             processing_status="RECALCULATED" if allow_recalculate else "PROCESSED",
             is_latest=True,

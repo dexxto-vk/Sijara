@@ -30,7 +30,7 @@ class Instrument(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     code = models.CharField(max_length=40, unique=True, db_index=True)
     name = models.CharField(max_length=160)
-    min_age = models.PositiveSmallIntegerField(default=10)
+    min_age = models.PositiveSmallIntegerField(default=7)
     max_age = models.PositiveSmallIntegerField(default=18)
     description = models.TextField(blank=True, default="")
     reference_source = models.CharField(max_length=255, blank=True, default="")
@@ -59,10 +59,27 @@ class AlgorithmVersion(models.Model):
         ACTIVE_PRODUCTION = "ACTIVE_PRODUCTION", "Aktif Produksi"
         DEACTIVATED = "DEACTIVATED", "Dinonaktifkan"
 
+    class ClinicalGovernanceStage(models.TextChoices):
+        REFERENCE_AVAILABLE = "REFERENCE_AVAILABLE", "Referensi Klinis Tersedia"
+        TECHNICALLY_VALIDATED = "TECHNICALLY_VALIDATED", "Tervalidasi Secara Teknis"
+        CLINICAL_REVIEW_PENDING = "CLINICAL_REVIEW_PENDING", "Menunggu Tinjauan Klinis PJ Keswa"
+        CLINICALLY_APPROVED = "CLINICALLY_APPROVED", "Disetujui Klinis oleh PJ Keswa"
+        PRODUCTION_ACTIVATED = "PRODUCTION_ACTIVATED", "Diaktifkan untuk Produksi oleh ADMIN"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     instrument = models.ForeignKey(Instrument, on_delete=models.PROTECT, related_name="versions")
     version_number = models.CharField(max_length=32)
     status = models.CharField(max_length=32, choices=Status.choices, default=Status.DRAFT, db_index=True)
+    clinical_governance_stage = models.CharField(
+        max_length=32,
+        choices=ClinicalGovernanceStage.choices,
+        default=ClinicalGovernanceStage.REFERENCE_AVAILABLE,
+        db_index=True,
+    )
+    supplemental_module_approved = models.BooleanField(
+        default=False,
+        help_text="Persetujuan klinis terpisah untuk modul indikator keselamatan lokal Q7-Q11 (non-MMYS V.1).",
+    )
     question_definitions = models.JSONField(default=list)
     response_options = models.JSONField(default=list)
     scoring_rules = models.JSONField(default=dict)
@@ -153,6 +170,12 @@ class ScreeningResult(models.Model):
         INVALID = "INVALID", "Tidak valid"
         PENDING_REVIEW = "PENDING_REVIEW", "Perlu Review Petugas"
 
+    class SupplementalCompletionStatus(models.TextChoices):
+        NOT_RECORDED = "NOT_RECORDED", "Tidak Diisi / Tidak Digunakan"
+        PARTIAL = "PARTIAL", "Terisi Sebagian"
+        COMPLETE = "COMPLETE", "Lengkap (Q7-Q11)"
+        INVALID = "INVALID", "Mengandung Nilai Tidak Valid"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     screening = models.ForeignKey(ScreeningRecord, on_delete=models.PROTECT, related_name="results")
     instrument_version = models.CharField(max_length=32)
@@ -161,6 +184,12 @@ class ScreeningResult(models.Model):
     anxiety_category = models.CharField(max_length=20, choices=Category.choices, db_index=True)
     depression_category = models.CharField(max_length=20, choices=Category.choices, db_index=True)
     completion_status = models.CharField(max_length=24, choices=CompletionStatus.choices, db_index=True)
+    supplemental_completion_status = models.CharField(
+        max_length=24,
+        choices=SupplementalCompletionStatus.choices,
+        default=SupplementalCompletionStatus.NOT_RECORDED,
+        db_index=True,
+    )
     explanation = models.TextField(blank=True, default="")
     processing_status = models.CharField(max_length=24, default="PROCESSED")
     is_latest = models.BooleanField(default=True, db_index=True)

@@ -433,7 +433,7 @@ def _populate_batch_rows(
 
     today = timezone.localdate()
     instrument_obj = Instrument.objects.filter(code=batch.instrument_code or "MMYS_10_18").first()
-    inst_min_age = instrument_obj.min_age if instrument_obj else 10
+    inst_min_age = instrument_obj.min_age if instrument_obj else 7
     inst_max_age = instrument_obj.max_age if instrument_obj else 18
 
     for row_num, raw in rows:
@@ -587,6 +587,31 @@ def _populate_batch_rows(
                 if _QUESTION_COL_RE.match(col_hdr.strip()):
                     raw_responses[col_hdr] = col_val
 
+        respondent_raw = (_pick(raw, "respondent_type") or "").strip().lower()
+        if any(k in respondent_raw for k in ("orang tua", "ortu", "wali", "parent", "guardian")):
+            parsed_respondent_type = ScreeningRecord.RespondentType.PARENT_GUARDIAN
+        elif any(k in respondent_raw for k in ("pengasuh", "caregiver")):
+            parsed_respondent_type = ScreeningRecord.RespondentType.CAREGIVER
+        elif any(k in respondent_raw for k in ("mandiri", "self", "siswa", "anak", "remaja")):
+            parsed_respondent_type = ScreeningRecord.RespondentType.SELF
+        elif respondent_raw:
+            parsed_respondent_type = ScreeningRecord.RespondentType.UNSPECIFIED
+            warnings.append(f"Jenis responden '{respondent_raw}' tidak dikenali; perlu verifikasi petugas.")
+        else:
+            resolved_age = age_info.get("age")
+            if resolved_age is not None and 7 <= resolved_age <= 9:
+                parsed_respondent_type = ScreeningRecord.RespondentType.UNSPECIFIED
+            else:
+                parsed_respondent_type = ScreeningRecord.RespondentType.SELF
+
+        purpose_raw = (_pick(raw, "screening_purpose") or "").strip().lower()
+        if any(k in purpose_raw for k in ("tindak lanjut", "evaluasi", "follow")):
+            parsed_purpose = ScreeningRecord.ScreeningPurpose.FOLLOW_UP_RESCREENING
+        elif any(k in purpose_raw for k in ("indikasi", "perubahan", "ulang")):
+            parsed_purpose = ScreeningRecord.ScreeningPurpose.INDICATED_RESCREENING
+        else:
+            parsed_purpose = ScreeningRecord.ScreeningPurpose.ANNUAL_ROUTINE
+
         if batch.dataset_type == ImportBatch.DatasetType.SCREENING_RESULTS:
             if consent_status == ScreeningRecord.ConsentStatus.UNKNOWN:
                 warnings.append("Status persetujuan UNKNOWN; skoring klinis otomatis akan ditahan hingga diverifikasi.")
@@ -597,6 +622,7 @@ def _populate_batch_rows(
                     min_age=inst_min_age,
                     max_age=inst_max_age,
                     explicit_age=explicit_age,
+                    respondent_type=parsed_respondent_type,
                 )
                 if not age_elig["eligible"]:
                     warnings.append(age_elig["message"])
@@ -626,6 +652,10 @@ def _populate_batch_rows(
             "bnba_age_range": age_info.get("bnba_age_range"),
             "age_estimated": age_info.get("age_estimated", False),
             "consent_status": consent_status,
+            "respondent_type": parsed_respondent_type,
+            "respondent_relationship": _pick(raw, "respondent_relationship"),
+            "screening_purpose": parsed_purpose,
+            "rescreening_reason": _pick(raw, "rescreening_reason"),
             "raw_responses": raw_responses,
         }
 

@@ -92,9 +92,12 @@ def commit_import_batch(
     if batch.status not in allowed_statuses:
         raise ValidationError("Hanya batch berstatus Tervalidasi yang dapat disimpan.")
 
-    unresolved = batch.rows.filter(
-        state=ImportRow.State.NEEDS_REVIEW, review_decision=ImportRow.ReviewDecision.PENDING
-    ).count()
+    rows = list(batch.rows.select_related("candidate_participant").order_by("row_number"))
+    unresolved = sum(
+        1
+        for r in rows
+        if r.state == ImportRow.State.NEEDS_REVIEW and r.review_decision == ImportRow.ReviewDecision.PENDING
+    )
     if unresolved > 0:
         raise ValidationError(f"Masih ada {unresolved} baris NEEDS_REVIEW yang belum diputuskan.")
 
@@ -130,7 +133,6 @@ def commit_import_batch(
             },
         )
 
-    rows = list(batch.rows.select_related("candidate_participant").order_by("row_number"))
     total_rows = len(rows)
     safe_actor = actor if getattr(actor, "is_authenticated", False) else None
     schools_by_id = {str(s.id): s for s in School.objects.all()}
@@ -482,7 +484,7 @@ def commit_import_batch(
                 if active_algo is not None
                 else Instrument.objects.filter(code=instrument_code).first()
             )
-            inst_min_age = instrument_obj.min_age if instrument_obj else 10
+            inst_min_age = instrument_obj.min_age if instrument_obj else 7
             inst_max_age = instrument_obj.max_age if instrument_obj else 18
 
             new_screenings: list[ScreeningRecord] = []
@@ -510,12 +512,24 @@ def commit_import_batch(
                 )
                 raw_responses = {} if is_declined else (nd.get("raw_responses") or {})
 
+                respondent_type = nd.get("respondent_type") or (
+                    ScreeningRecord.RespondentType.UNSPECIFIED
+                    if (age_info.get("age") is not None and 7 <= age_info["age"] <= 9)
+                    else ScreeningRecord.RespondentType.SELF
+                )
+                if respondent_type not in ScreeningRecord.RespondentType.values:
+                    respondent_type = ScreeningRecord.RespondentType.UNSPECIFIED
+                screening_purpose = nd.get("screening_purpose") or ScreeningRecord.ScreeningPurpose.ANNUAL_ROUTINE
+                if screening_purpose not in ScreeningRecord.ScreeningPurpose.values:
+                    screening_purpose = ScreeningRecord.ScreeningPurpose.ANNUAL_ROUTINE
+
                 age_elig = evaluate_clinical_age_eligibility(
                     dob=target_p.dob,
                     screening_date=eff_scr_date,
                     min_age=inst_min_age,
                     max_age=inst_max_age,
                     explicit_age=target_p.age_years,
+                    respondent_type=respondent_type,
                 )
 
                 initial_ver_status = (
@@ -548,6 +562,10 @@ def commit_import_batch(
                     consent_recorded_by=(
                         safe_actor if consent_status != ScreeningRecord.ConsentStatus.UNKNOWN else None
                     ),
+                    respondent_type=respondent_type,
+                    respondent_relationship=(nd.get("respondent_relationship") or "")[:64],
+                    screening_purpose=screening_purpose,
+                    rescreening_reason=(nd.get("rescreening_reason") or "")[:255],
                     bnba_age_range=age_info["bnba_age_range"],
                     age_estimated=age_info["age_estimated"],
                     source=ScreeningRecord.Source.IMPORT,
@@ -585,6 +603,7 @@ def commit_import_batch(
                         anxiety_category=evaluated["anxiety_category"],
                         depression_category=evaluated["depression_category"],
                         completion_status=evaluated["completion_status"],
+                        supplemental_completion_status=evaluated["supplemental_completion_status"],
                         explanation=evaluated["explanation"],
                         processing_status="PROCESSED",
                         is_latest=True,

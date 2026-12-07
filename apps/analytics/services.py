@@ -22,6 +22,83 @@ from apps.analytics.selectors import (
     is_analytics_simulation_mode,
 )
 
+
+def get_longitudinal_screening_metrics(*, school_id=None, period_id=None) -> dict:
+    """
+    Distinct longitudinal screening & case metrics per Buku Saku Kemenkes 2026 (hal. 7-9):
+      - unique_participants vs total_screening_events vs rescreening_events
+      - participants_needing_followup, active_cases, completed_cases
+      - age_group_breakdown (7-9 proxy vs 10-18 self)
+    """
+    from django.db.models import Q
+
+    from apps.cases.models import FollowUpCase
+    from apps.participants.models import ScreeningRecord
+    from apps.screening.models import ScreeningResult
+
+    scr_qs = ScreeningRecord.objects.select_related("participant")
+    if school_id:
+        scr_qs = scr_qs.filter(school_id=school_id)
+    if period_id:
+        scr_qs = scr_qs.filter(period_id=period_id)
+
+    total_events = scr_qs.count()
+    unique_participants = scr_qs.values("participant_id").distinct().count()
+    rescreening_events = scr_qs.exclude(
+        screening_purpose=ScreeningRecord.ScreeningPurpose.ANNUAL_ROUTINE
+    ).count()
+    # Also count additional encounters beyond 1 per participant as repeat screenings
+    repeat_encounters = max(0, total_events - unique_participants)
+
+    proxy_7_9_count = scr_qs.filter(
+        respondent_type__in=[
+            ScreeningRecord.RespondentType.PARENT_GUARDIAN,
+            ScreeningRecord.RespondentType.CAREGIVER,
+        ]
+    ).count()
+    self_10_18_count = scr_qs.filter(
+        respondent_type=ScreeningRecord.RespondentType.SELF
+    ).count()
+
+    needing_followup_participants = (
+        ScreeningResult.objects.filter(screening__in=scr_qs, is_latest=True)
+        .filter(
+            Q(anxiety_category__in=[ScreeningResult.Category.RINGAN, ScreeningResult.Category.BERAT])
+            | Q(depression_category__in=[ScreeningResult.Category.RINGAN, ScreeningResult.Category.BERAT])
+            | Q(risk_indicators__isnull=False)
+        )
+        .values("screening__participant_id")
+        .distinct()
+        .count()
+    )
+
+    case_qs = FollowUpCase.objects.all()
+    if school_id:
+        case_qs = case_qs.filter(school_id=school_id)
+    if period_id:
+        case_qs = case_qs.filter(reporting_period_id=period_id)
+    closed_states = {
+        FollowUpCase.Status.COMPLETED,
+        FollowUpCase.Status.CLOSED,
+        FollowUpCase.Status.CANCELLED,
+    }
+    completed_cases = case_qs.filter(status__in=closed_states).count()
+    active_cases = case_qs.exclude(status__in=closed_states).count()
+
+    return {
+        "unique_participants": unique_participants,
+        "total_screening_events": total_events,
+        "rescreening_events": max(rescreening_events, repeat_encounters),
+        "participants_needing_followup": needing_followup_participants,
+        "active_cases": active_cases,
+        "completed_cases": completed_cases,
+        "age_group_breakdown": {
+            "child_7_9_proxy": proxy_7_9_count,
+            "adolescent_10_18_self": self_10_18_count,
+        },
+    }
+
+
 __all__ = [
     "SIMULATION_REPORT_LABEL",
     "apply_teacher_cell_suppression",
@@ -36,6 +113,7 @@ __all__ = [
     "duplicate_report_template",
     "generate_report_run",
     "get_available_fields",
+    "get_longitudinal_screening_metrics",
     "get_teacher_school_analytics",
     "is_analytics_simulation_mode",
     "read_report_run_file",

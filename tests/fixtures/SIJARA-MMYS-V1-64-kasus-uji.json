@@ -1,0 +1,1077 @@
+{
+  "reference": {
+    "title": "Buku Saku Skrining Kesehatan Jiwa pada Anak dan Remaja",
+    "publisher": "Kementerian Kesehatan RI",
+    "year": 2026,
+    "catalogue": "https://repository.kemkes.go.id/book/1545",
+    "uploaded_pdf_sha256": "48eb99044c8f93e77df891030e3b8eba51f3bbfb0fc15ebd5a8d7bdc360208cf",
+    "printed_pages": [
+      11,
+      12
+    ],
+    "pdf_pages": [
+      15,
+      16
+    ]
+  },
+  "scope": "MMYS V.1. Ekspektasi kategori dari tabel buku, ditranskripsi terpisah dari kode aplikasi. COMPLETE adalah status teknis SIJARA. T = Tidak, Y = Ya. Kategori NORMAL adalah kode internal untuk tidak menunjukkan kemungkinan gejala pada domain terkait. Bukan persetujuan klinis.",
+  "domain_order": {
+    "anxiety_category": [
+      "q1",
+      "q2",
+      "q3"
+    ],
+    "depression_category": [
+      "q4",
+      "q5",
+      "q6"
+    ]
+  },
+  "pattern_table": {
+    "TTT": "NORMAL",
+    "TYT": "NORMAL",
+    "TTY": "RINGAN",
+    "YTT": "RINGAN",
+    "TYY": "RINGAN",
+    "YYT": "RINGAN",
+    "YTY": "BERAT",
+    "YYY": "BERAT"
+  },
+  "baseline_verification": {
+    "commit": "2a2a7a6a19ab2ab13df92b36be32e9624f963847",
+    "function": "apps.screening.services.evaluate_answers_against_rules",
+    "valid_6_answers_passed": 64,
+    "additional_technical_checks_passed": {
+      "blank_incomplete": 384,
+      "bad_invalid": 384,
+      "extra_risk_unchanged": 320
+    },
+    "limitations": "Uji fungsi dengan data sintetis. Tidak mencakup alur antarmuka, penyimpanan, otorisasi, atau penilaian klinis Q7-Q11."
+  },
+  "cases": [
+    {
+      "id": "TTT-TTT",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Tidak",
+        "q3": "Tidak",
+        "q4": "Tidak",
+        "q5": "Tidak",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "NORMAL",
+        "depression_category": "NORMAL",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TTT-TYT",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Tidak",
+        "q3": "Tidak",
+        "q4": "Tidak",
+        "q5": "Ya",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "NORMAL",
+        "depression_category": "NORMAL",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TTT-TTY",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Tidak",
+        "q3": "Tidak",
+        "q4": "Tidak",
+        "q5": "Tidak",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "NORMAL",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TTT-YTT",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Tidak",
+        "q3": "Tidak",
+        "q4": "Ya",
+        "q5": "Tidak",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "NORMAL",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TTT-TYY",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Tidak",
+        "q3": "Tidak",
+        "q4": "Tidak",
+        "q5": "Ya",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "NORMAL",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TTT-YYT",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Tidak",
+        "q3": "Tidak",
+        "q4": "Ya",
+        "q5": "Ya",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "NORMAL",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TTT-YTY",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Tidak",
+        "q3": "Tidak",
+        "q4": "Ya",
+        "q5": "Tidak",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "NORMAL",
+        "depression_category": "BERAT",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TTT-YYY",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Tidak",
+        "q3": "Tidak",
+        "q4": "Ya",
+        "q5": "Ya",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "NORMAL",
+        "depression_category": "BERAT",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TYT-TTT",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Ya",
+        "q3": "Tidak",
+        "q4": "Tidak",
+        "q5": "Tidak",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "NORMAL",
+        "depression_category": "NORMAL",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TYT-TYT",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Ya",
+        "q3": "Tidak",
+        "q4": "Tidak",
+        "q5": "Ya",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "NORMAL",
+        "depression_category": "NORMAL",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TYT-TTY",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Ya",
+        "q3": "Tidak",
+        "q4": "Tidak",
+        "q5": "Tidak",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "NORMAL",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TYT-YTT",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Ya",
+        "q3": "Tidak",
+        "q4": "Ya",
+        "q5": "Tidak",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "NORMAL",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TYT-TYY",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Ya",
+        "q3": "Tidak",
+        "q4": "Tidak",
+        "q5": "Ya",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "NORMAL",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TYT-YYT",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Ya",
+        "q3": "Tidak",
+        "q4": "Ya",
+        "q5": "Ya",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "NORMAL",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TYT-YTY",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Ya",
+        "q3": "Tidak",
+        "q4": "Ya",
+        "q5": "Tidak",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "NORMAL",
+        "depression_category": "BERAT",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TYT-YYY",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Ya",
+        "q3": "Tidak",
+        "q4": "Ya",
+        "q5": "Ya",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "NORMAL",
+        "depression_category": "BERAT",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TTY-TTT",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Tidak",
+        "q3": "Ya",
+        "q4": "Tidak",
+        "q5": "Tidak",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "NORMAL",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TTY-TYT",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Tidak",
+        "q3": "Ya",
+        "q4": "Tidak",
+        "q5": "Ya",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "NORMAL",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TTY-TTY",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Tidak",
+        "q3": "Ya",
+        "q4": "Tidak",
+        "q5": "Tidak",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TTY-YTT",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Tidak",
+        "q3": "Ya",
+        "q4": "Ya",
+        "q5": "Tidak",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TTY-TYY",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Tidak",
+        "q3": "Ya",
+        "q4": "Tidak",
+        "q5": "Ya",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TTY-YYT",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Tidak",
+        "q3": "Ya",
+        "q4": "Ya",
+        "q5": "Ya",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TTY-YTY",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Tidak",
+        "q3": "Ya",
+        "q4": "Ya",
+        "q5": "Tidak",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "BERAT",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TTY-YYY",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Tidak",
+        "q3": "Ya",
+        "q4": "Ya",
+        "q5": "Ya",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "BERAT",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YTT-TTT",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Tidak",
+        "q3": "Tidak",
+        "q4": "Tidak",
+        "q5": "Tidak",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "NORMAL",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YTT-TYT",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Tidak",
+        "q3": "Tidak",
+        "q4": "Tidak",
+        "q5": "Ya",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "NORMAL",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YTT-TTY",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Tidak",
+        "q3": "Tidak",
+        "q4": "Tidak",
+        "q5": "Tidak",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YTT-YTT",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Tidak",
+        "q3": "Tidak",
+        "q4": "Ya",
+        "q5": "Tidak",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YTT-TYY",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Tidak",
+        "q3": "Tidak",
+        "q4": "Tidak",
+        "q5": "Ya",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YTT-YYT",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Tidak",
+        "q3": "Tidak",
+        "q4": "Ya",
+        "q5": "Ya",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YTT-YTY",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Tidak",
+        "q3": "Tidak",
+        "q4": "Ya",
+        "q5": "Tidak",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "BERAT",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YTT-YYY",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Tidak",
+        "q3": "Tidak",
+        "q4": "Ya",
+        "q5": "Ya",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "BERAT",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TYY-TTT",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Ya",
+        "q3": "Ya",
+        "q4": "Tidak",
+        "q5": "Tidak",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "NORMAL",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TYY-TYT",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Ya",
+        "q3": "Ya",
+        "q4": "Tidak",
+        "q5": "Ya",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "NORMAL",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TYY-TTY",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Ya",
+        "q3": "Ya",
+        "q4": "Tidak",
+        "q5": "Tidak",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TYY-YTT",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Ya",
+        "q3": "Ya",
+        "q4": "Ya",
+        "q5": "Tidak",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TYY-TYY",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Ya",
+        "q3": "Ya",
+        "q4": "Tidak",
+        "q5": "Ya",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TYY-YYT",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Ya",
+        "q3": "Ya",
+        "q4": "Ya",
+        "q5": "Ya",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TYY-YTY",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Ya",
+        "q3": "Ya",
+        "q4": "Ya",
+        "q5": "Tidak",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "BERAT",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "TYY-YYY",
+      "answers": {
+        "q1": "Tidak",
+        "q2": "Ya",
+        "q3": "Ya",
+        "q4": "Ya",
+        "q5": "Ya",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "BERAT",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YYT-TTT",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Ya",
+        "q3": "Tidak",
+        "q4": "Tidak",
+        "q5": "Tidak",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "NORMAL",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YYT-TYT",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Ya",
+        "q3": "Tidak",
+        "q4": "Tidak",
+        "q5": "Ya",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "NORMAL",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YYT-TTY",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Ya",
+        "q3": "Tidak",
+        "q4": "Tidak",
+        "q5": "Tidak",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YYT-YTT",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Ya",
+        "q3": "Tidak",
+        "q4": "Ya",
+        "q5": "Tidak",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YYT-TYY",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Ya",
+        "q3": "Tidak",
+        "q4": "Tidak",
+        "q5": "Ya",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YYT-YYT",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Ya",
+        "q3": "Tidak",
+        "q4": "Ya",
+        "q5": "Ya",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YYT-YTY",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Ya",
+        "q3": "Tidak",
+        "q4": "Ya",
+        "q5": "Tidak",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "BERAT",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YYT-YYY",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Ya",
+        "q3": "Tidak",
+        "q4": "Ya",
+        "q5": "Ya",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "RINGAN",
+        "depression_category": "BERAT",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YTY-TTT",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Tidak",
+        "q3": "Ya",
+        "q4": "Tidak",
+        "q5": "Tidak",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "BERAT",
+        "depression_category": "NORMAL",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YTY-TYT",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Tidak",
+        "q3": "Ya",
+        "q4": "Tidak",
+        "q5": "Ya",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "BERAT",
+        "depression_category": "NORMAL",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YTY-TTY",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Tidak",
+        "q3": "Ya",
+        "q4": "Tidak",
+        "q5": "Tidak",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "BERAT",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YTY-YTT",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Tidak",
+        "q3": "Ya",
+        "q4": "Ya",
+        "q5": "Tidak",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "BERAT",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YTY-TYY",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Tidak",
+        "q3": "Ya",
+        "q4": "Tidak",
+        "q5": "Ya",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "BERAT",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YTY-YYT",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Tidak",
+        "q3": "Ya",
+        "q4": "Ya",
+        "q5": "Ya",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "BERAT",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YTY-YTY",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Tidak",
+        "q3": "Ya",
+        "q4": "Ya",
+        "q5": "Tidak",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "BERAT",
+        "depression_category": "BERAT",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YTY-YYY",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Tidak",
+        "q3": "Ya",
+        "q4": "Ya",
+        "q5": "Ya",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "BERAT",
+        "depression_category": "BERAT",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YYY-TTT",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Ya",
+        "q3": "Ya",
+        "q4": "Tidak",
+        "q5": "Tidak",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "BERAT",
+        "depression_category": "NORMAL",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YYY-TYT",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Ya",
+        "q3": "Ya",
+        "q4": "Tidak",
+        "q5": "Ya",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "BERAT",
+        "depression_category": "NORMAL",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YYY-TTY",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Ya",
+        "q3": "Ya",
+        "q4": "Tidak",
+        "q5": "Tidak",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "BERAT",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YYY-YTT",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Ya",
+        "q3": "Ya",
+        "q4": "Ya",
+        "q5": "Tidak",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "BERAT",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YYY-TYY",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Ya",
+        "q3": "Ya",
+        "q4": "Tidak",
+        "q5": "Ya",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "BERAT",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YYY-YYT",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Ya",
+        "q3": "Ya",
+        "q4": "Ya",
+        "q5": "Ya",
+        "q6": "Tidak"
+      },
+      "expected": {
+        "anxiety_category": "BERAT",
+        "depression_category": "RINGAN",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YYY-YTY",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Ya",
+        "q3": "Ya",
+        "q4": "Ya",
+        "q5": "Tidak",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "BERAT",
+        "depression_category": "BERAT",
+        "completion_status": "COMPLETE"
+      }
+    },
+    {
+      "id": "YYY-YYY",
+      "answers": {
+        "q1": "Ya",
+        "q2": "Ya",
+        "q3": "Ya",
+        "q4": "Ya",
+        "q5": "Ya",
+        "q6": "Ya"
+      },
+      "expected": {
+        "anxiety_category": "BERAT",
+        "depression_category": "BERAT",
+        "completion_status": "COMPLETE"
+      }
+    }
+  ]
+}

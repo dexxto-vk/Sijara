@@ -17,7 +17,7 @@
 | **P08.1** | `v0.9.1` | `70dd7c6` | Critical remediation (`P08-CRIT-01..04`), keselamatan klinis, consent, validasi usia 10–18 tahun, `ARCHIVE_ROOT`, *verify-before-delete* |
 | **P08.2** | `v0.9.2` | `5ee7562` | Rotasi kunci menyeluruh (`rotate_crypto_keys`), lease/fencing/reaper worker & async staging, constraint DB konkurensi, immutabilitas arsip, RBAC unduh arsip, privasi Portal Guru, `AuditEvent` append-only, hardening Django Admin/Cache/Search |
 | **P08.3** | `v0.9.3` | `2dbd722` | Zero-write `/healthz/`, restricted `/healthz/ready/`, hardening Dockerfile/docker-compose, perbaikan DR CI, paket 23 dokumentasi produksi Bahasa Indonesia |
-| **Handover** | `v1.0.0-rc.1` | *(lihat `RELEASE_MANIFEST.json`)* | Konsolidasi versi tunggal `1.0.0-rc.1`, eksekusi gerbang kualitas akhir, paket artefak serah terima & checksum SHA-256 |
+- **Handover (`v1.0.0-rc.1`) + Addendum Klinis Kemenkes RI 2026:** Konsolidasi versi tunggal `1.0.0-rc.1`, keselarasan penuh *Buku Saku Skrining Kesehatan Jiwa pada Anak dan Remaja* (Kemenkes RI, Jakarta, 2026, SHA-256 `48eb99044c8f93e77df891030e3b8eba51f3bbfb0fc15ebd5a8d7bdc360208cf`), uji regresi 64 kombinasi independen lintas seluruh jalur (`tests/fixtures/SIJARA-MMYS-V1-64-kasus-uji.json`), dukungan usia 7–18 tahun (7–9 perwakilan, 10–18 mandiri), pemisahan Q7–Q11, tindak lanjut Paket I/II/Konseling/Rujukan, koordinasi Guru BK–Puskesmas, dan dokumen `docs/CLINICAL_REFERENCE_VALIDATION_MMYS_2026.md`.
 
 ---
 

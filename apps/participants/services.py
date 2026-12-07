@@ -254,6 +254,11 @@ def record_screening_encounter(
     consent_status: str = ScreeningRecord.ConsentStatus.UNKNOWN,
     consent_source: str = "",
     consent_timestamp=None,
+    respondent_type: str | None = None,
+    respondent_relationship: str = "",
+    screening_purpose: str = ScreeningRecord.ScreeningPurpose.ANNUAL_ROUTINE,
+    rescreening_reason: str = "",
+    supplemental_indicators_approved: bool = False,
     source: str = ScreeningRecord.Source.MANUAL,
     import_batch_code: str = "",
 ) -> ScreeningRecord:
@@ -262,15 +267,29 @@ def record_screening_encounter(
       - Rejects invalid consent_status values (fail-closed).
       - DECLINED: strips clinical raw_responses to {}, never scores, never creates risk indicators.
       - UNKNOWN / PENDING: holds automatic clinical scoring (verification_status=NEEDS_REVIEW).
-      - OBTAINED: enforces clinical age eligibility (dob vs screening_date) & authorized active algorithm before scoring.
+      - OBTAINED: enforces clinical age & respondent-mechanism eligibility (7-9 proxy vs 10-18 self)
+        & authorized active algorithm before scoring.
     """
     if consent_status not in ScreeningRecord.ConsentStatus.values:
         raise ValidationError(f"Status persetujuan tidak valid: '{consent_status}'.")
+    if screening_purpose not in ScreeningRecord.ScreeningPurpose.values:
+        raise ValidationError(f"Tujuan skrining tidak valid: '{screening_purpose}'.")
 
     is_declined = consent_status == ScreeningRecord.ConsentStatus.DECLINED
     effective_raw_responses = {} if is_declined else (raw_responses or {})
 
     age_info = compute_age_and_bnba_range(participant.dob, screening_date, school, participant.age_years)
+    if respondent_type is None:
+        resolved_age = age_info.get("age")
+        if resolved_age is not None and 7 <= resolved_age <= 9:
+            eff_respondent_type = ScreeningRecord.RespondentType.UNSPECIFIED
+        else:
+            eff_respondent_type = ScreeningRecord.RespondentType.SELF
+    else:
+        if respondent_type not in ScreeningRecord.RespondentType.values:
+            raise ValidationError(f"Jenis responden tidak valid: '{respondent_type}'.")
+        eff_respondent_type = respondent_type
+
     safe_actor = actor if getattr(actor, "is_authenticated", False) else None
     ts = consent_timestamp or (
         timezone.now()
@@ -298,6 +317,11 @@ def record_screening_encounter(
         consent_source=(consent_source or "").strip()[:120],
         consent_timestamp=ts,
         consent_recorded_by=safe_actor if consent_status != ScreeningRecord.ConsentStatus.UNKNOWN else None,
+        respondent_type=eff_respondent_type,
+        respondent_relationship=(respondent_relationship or "").strip()[:64],
+        screening_purpose=screening_purpose,
+        rescreening_reason=(rescreening_reason or "").strip()[:255],
+        supplemental_indicators_approved=bool(supplemental_indicators_approved),
         bnba_age_range=age_info["bnba_age_range"],
         age_estimated=age_info["age_estimated"],
         source=source,

@@ -12,6 +12,7 @@ from apps.cases.models import (
     CaseStatusTransition,
     FollowUpCase,
     ReferralRecord,
+    SchoolSupportAuthorization,
 )
 from apps.notifications.models import Notification
 from apps.notifications.services import notify_role, notify_user
@@ -601,3 +602,86 @@ def update_referral_status(
         summary=f"Memperbarui rujukan {referral.referral_code} -> {new_status}",
     )
     return referral
+
+
+@transaction.atomic
+def authorize_school_support(
+    *,
+    actor: User,
+    case: FollowUpCase,
+    guru_bk_trained_by_puskesmas: bool,
+    puskesmas_feasibility_assessed: bool,
+    school_capacity_verified: bool,
+    assigned_school_counselor: User | None = None,
+    sanitized_guidance_notes: str = "",
+) -> SchoolSupportAuthorization:
+    """
+    Issue Puskesmas authorization for Guru BK / school mentoring per Buku Saku Kemenkes 2026 (hal. 7).
+    Requires all 3 Puskesmas prerequisites and enforces minimum necessary access (school boundary + sanitized notes only).
+    """
+    _require_healthcare_staff(actor)
+    locked = FollowUpCase.objects.select_for_update().get(pk=case.pk)
+    _assert_case_not_archived(locked)
+    if not (guru_bk_trained_by_puskesmas and puskesmas_feasibility_assessed and school_capacity_verified):
+        raise ValidationError(
+            "Otorisasi pendampingan sekolah ditolak: pembinaan Guru BK, penilaian kelayakan Puskesmas, "
+            "dan verifikasi kemampuan sekolah wajib terpenuhi (Buku Saku Kemenkes 2026 hal. 7)."
+        )
+    if assigned_school_counselor is not None:
+        if assigned_school_counselor.role != User.Role.GURU or not assigned_school_counselor.is_approved:
+            raise ValidationError("Pendamping sekolah yang ditugaskan harus merupakan akun Guru/BK yang disetujui.")
+        if assigned_school_counselor.assigned_school_id != locked.school_id:
+            raise ValidationError("Pelanggaran batas sekolah: Guru/BK tidak berasal dari sekolah kasus ini.")
+
+    auth = SchoolSupportAuthorization.objects.create(
+        case=locked,
+        school=locked.school,
+        guru_bk_trained_by_puskesmas=True,
+        puskesmas_feasibility_assessed=True,
+        school_capacity_verified=True,
+        status=SchoolSupportAuthorization.Status.AUTHORIZED,
+        authorized_by=actor,
+        authorized_at=timezone.now(),
+        assigned_school_counselor=assigned_school_counselor,
+        sanitized_guidance_notes=(sanitized_guidance_notes or "").strip(),
+    )
+    record_audit(
+        actor=actor,
+        action="case.school_support_authorized",
+        object_type="SchoolSupportAuthorization",
+        object_id=auth.id,
+        summary=f"Otorisasi pendampingan Guru BK untuk {locked.case_code} ({locked.school.name})",
+    )
+    return auth
+
+
+@transaction.atomic
+def return_school_support_to_puskesmas(
+    *,
+    actor: User,
+    authorization: SchoolSupportAuthorization,
+    reason: str,
+) -> SchoolSupportAuthorization:
+    """Record return referral from school mentoring back to Puskesmas (Buku Saku Kemenkes 2026 hal. 7)."""
+    if not getattr(actor, "is_authenticated", False) or not actor.is_approved:
+        raise PermissionDenied("Akses ditolak.")
+    if actor.role == User.Role.GURU and actor.assigned_school_id != authorization.school_id:
+        raise PermissionDenied("Guru hanya dapat merujuk kembali kasus dari sekolahnya sendiri.")
+    if not (reason or "").strip():
+        raise ValidationError("Alasan rujukan kembali ke Puskesmas wajib diisi.")
+
+    _assert_case_not_archived(authorization.case)
+    authorization.status = SchoolSupportAuthorization.Status.RETURNED_TO_PUSKESMAS
+    authorization.return_referral_reason = reason.strip()
+    authorization.return_referral_date = timezone.localdate()
+    authorization.save(
+        update_fields=["status", "return_referral_reason", "return_referral_date", "updated_at"]
+    )
+    record_audit(
+        actor=actor,
+        action="case.school_support_returned_to_puskesmas",
+        object_type="SchoolSupportAuthorization",
+        object_id=authorization.id,
+        summary=f"Rujukan kembali ke Puskesmas untuk {authorization.case.case_code}",
+    )
+    return authorization

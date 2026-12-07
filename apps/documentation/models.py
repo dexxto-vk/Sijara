@@ -19,21 +19,45 @@ class Visibility(models.TextChoices):
 class FollowUpRecord(models.Model):
     class ActivityType(models.TextChoices):
         INITIAL_REVIEW = "INITIAL_REVIEW", "Peninjauan Awal"
+        EDUKASI_PAKET_1 = "EDUKASI_PAKET_1", "Edukasi Kesehatan Jiwa Paket I"
+        EDUKASI_PAKET_2 = "EDUKASI_PAKET_2", "Edukasi Kesehatan Jiwa Paket II (termasuk P3LP)"
+        INITIAL_COUNSELING = "INITIAL_COUNSELING", "Konseling Awal (FKTP)"
+        CLINICAL_EXAMINATION = "CLINICAL_EXAMINATION", "Pemeriksaan Lanjutan (Dokter / Psikolog Klinis)"
+        AUTHORIZED_SCHOOL_SUPPORT = "AUTHORIZED_SCHOOL_SUPPORT", "Pendampingan Sekolah Terotorisasi"
         ASSESSMENT = "ASSESSMENT", "Asesmen Klinis"
         PARENT_CONTACT = "PARENT_CONTACT", "Kontak Orang Tua / Wali"
         SCHOOL_COORDINATION = "SCHOOL_COORDINATION", "Koordinasi Sekolah"
         COUNSELING = "COUNSELING", "Konseling / Konsultasi"
         REFERRAL = "REFERRAL", "Rujukan"
+        REFERRAL_FKTP = "REFERRAL_FKTP", "Rujukan FKTP"
+        REFERRAL_FKTL = "REFERRAL_FKTL", "Rujukan FKTL / Psikiater"
+        EMERGENCY_HANDLING = "EMERGENCY_HANDLING", "Penanganan Kegawatdaruratan sesuai SOP"
         REFERRAL_MONITORING = "REFERRAL_MONITORING", "Pemantauan Rujukan"
         HOME_VISIT = "HOME_VISIT", "Kunjungan Rumah"
         FOLLOW_UP_EVALUATION = "FOLLOW_UP_EVALUATION", "Evaluasi Tindak Lanjut"
+        RESCREENING_SCHEDULED = "RESCREENING_SCHEDULED", "Skrining Ulang / Evaluasi Berkala"
         CASE_CLOSURE = "CASE_CLOSURE", "Penutupan Kasus"
+
+    class ExecutionStatus(models.TextChoices):
+        PLANNED = "PLANNED", "Direncanakan"
+        IN_PROGRESS = "IN_PROGRESS", "Sedang Berjalan"
+        COMPLETED = "COMPLETED", "Selesai Dilaksanakan"
+        CANCELLED = "CANCELLED", "Dibatalkan"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     follow_up_code = models.CharField(max_length=24, unique=True, editable=False)
     case = models.ForeignKey(FollowUpCase, on_delete=models.CASCADE, related_name="follow_ups")
     activity_date = models.DateField(default=timezone.localdate)
     activity_type = models.CharField(max_length=32, choices=ActivityType.choices, default=ActivityType.INITIAL_REVIEW)
+    execution_status = models.CharField(
+        max_length=20, choices=ExecutionStatus.choices, default=ExecutionStatus.COMPLETED, db_index=True
+    )
+    executor_name = models.CharField(
+        max_length=120,
+        blank=True,
+        default="",
+        help_text="Petugas pelaksana tindakan (dokter, perawat, psikolog klinis, atau Guru BK terotorisasi).",
+    )
     description = models.TextField()
     responsible_staff = models.ForeignKey(
         User, on_delete=models.SET_NULL, null=True, blank=True, related_name="follow_up_records"
