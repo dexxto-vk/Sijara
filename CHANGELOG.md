@@ -1,5 +1,27 @@
 # Changelog — SIJARA (Sistem Informasi Kesehatan Jiwa)
 
+## [v1.0.0-rc.1] — 2026-12-07 (Final Pre-Production Remediation & Audit Handover Candidate)
+- Konsolidasi penuh remediasi **P08.1 (`v0.9.1`)**, **P08.2 (`v0.9.2`)**, dan **P08.3 (`v0.9.3`)** pada satu sumber versi tunggal (`config/version.py`).
+- Penyusunan paket serah terima kandidat audit independen (`sijara_v1.0.0-rc.1_source.zip`, `sijara_v1.0.0-rc.1_verification_artifacts.zip`, `sijara_v1.0.0-rc.1_documentation.zip`, `SHA256SUMS.txt`, `RELEASE_MANIFEST.json`, `FINAL_AUDIT_HANDOVER.md`).
+
+## [v0.9.3] — 2026-12-07 (P08.3 — Operational & Infrastructure Readiness)
+- **Health & Readiness Endpoints:** Memperbaiki `GET /healthz/` agar bebas tulis/hapus disk per request dan tidak membocorkan metadata lingkungan/versi publik; menambahkan `GET /healthz/ready/` terbatas (`ADMIN` / `X-Sijara-Health-Token`) dengan telemetri DB, storage, `ARCHIVE_ROOT`, backlog worker, heartbeat, maintenance terakhir, deletion ledger, dan penggunaan disk.
+- **Container & CI Hardening:** Menambahkan `healthcheck` worker (`worker_heartbeat.json`), rotasi log JSON Docker, konsistensi volume `ARCHIVE_ROOT`, `ENABLE_DJANGO_ADMIN=false` default di staging/production, dan memperbaiki uji DR `.github/workflows/ci.yml` agar menggunakan `upload_case_document()` nyata dan 4 rahasia independen.
+- **Dokumentasi Operasional Lengkap:** Melengkapi 23 dokumen operasional, arsitektur, keamanan, DR/rotasi kunci, DPIA, SOP insiden 3x24 jam UU PDP, dan validasi klinis dalam Bahasa Indonesia.
+
+## [v0.9.2] — 2026-12-07 (P08.2 — Security, Privacy, Integrity, Concurrency & Key Rotation)
+- **Rotasi Kunci Menyeluruh:** Menambahkan `rotate_crypto_keys` (memanfaatkan `rotate_nik_keys` tanpa duplikasi) dengan `--dry-run`, batch transaksional, idempotensi, dukungan `NIK_HASH_PEPPER_PREVIOUS` & `SIJARA_MASTER_KEY_PREVIOUS`, serta rotasi MFA, `CaseDocument`, `ArchiveRecord`, dan backup historis.
+- **Worker Concurrency & Async Staging:** Menambahkan lease, heartbeat, *fencing token*, *stale-job reaper* (`reclaim_stale_import_jobs`), pemulihan crash pasca-commit, staging asinkron berkas besar (>1 MB), dan penjadwalan maintenance anti-starvation pada `run_import_worker`.
+- **Integritas Kasus & Arsip:** Menambahkan constraint unik `uq_case_source_screening_episode`, `select_for_update()` pada pembukaan kasus/transfer sekolah/rollback, immutabilitas penuh kasus terarsip (`is_archived=True`), serta pembatasan unduhan paket arsip klinis khusus `ADMIN`/`PJ_KESWA` via POST + justifikasi + `AuditLog`.
+- **Privasi Portal Guru & Hardening:** Mengamankan `/guru/indikator-risiko/` (hanya ringkasan `n < 5` dan identitas siswa yang memiliki `SchoolCopy` terotorisasi Puskesmas), menjadikan `AuditEvent` *append-only*, menonaktifkan `/django-admin/` default di staging/production, menambahkan `Cache-Control: no-store, private`, dan pencarian peserta server-side (`/peserta/cari-pilihan/`).
+
+## [v0.9.1] — 2026-12-07 (P08.1 — Critical Remediation, Clinical Safety, Consent & DR)
+- **P08-CRIT-01:** Verifikasi terpusat `CaseDocument` terenkripsi `SIJARA_DOC_V1` (`verify_stored_case_document`, `is_encrypted`, `encryption_key_id`, `stored_sha256_hash`) di `reconcile_deletions --verify-attachments`, `restore.sh`, dan `archive_services.py` dengan dukungan previous key, legacy plaintext sah, dan anti-downgrade.
+- **P08-CRIT-02:** Penyelarasan kontrak kunci kriptografi (4 rahasia independen di staging/production: `SIJARA_MASTER_KEY`, `BACKUP_ENCRYPTION_KEY`, `DELETION_LEDGER_HMAC_KEY`, `DJANGO_SECRET_KEY`) di Django, `backup_crypto.py`, `deletion_ledger.py`, `backup.sh`, `restore.sh`, dan `.env.example`.
+- **P08-CRIT-03:** Isolasi algoritma klinis `PRODUCTION` (`assert_algorithm_authorized_for_scoring`), memblokir `ACTIVE_SIMULATION`/`DRAFT`/`DEACTIVATED`/mismatch instrumen/same-user approval, dan menambah `rules_integrity_hash`.
+- **P08-CRIT-04:** Memblokir pembuatan/restorasi arsip dengan lampiran hilang, ZIP slip, atau duplikat anggota ZIP; menjaga enkripsi lampiran, rantai multi-versi dokumen, dan rollback berkas atomik saat gagal.
+- **Consent, Usia Klinis, `ARCHIVE_ROOT` & Verify-Before-Delete:** Sensor Q1–Q11 `DECLINED` sejak staging, tahan `UNKNOWN`, audit `audit_consent_and_age_records`, validasi usia klinis `Participant.dob` (`10–18 tahun`), konsistensi `ARCHIVE_ROOT`, dan *verify-before-delete* + `maintenance.lock` pada `run_maintenance`.
+
 ## [v0.9.0] — 2026-12-07 (Security, Integrity, Async Bulk Import & Operational Hardening — Phase 1–4)
 ### Keamanan & Privasi (Phase 1)
 - **Parser Persetujuan (Consent) & Gerbang Skoring:** Memperbaiki urutan deteksi penolakan (`tidak bersedia`, `tidak setuju`, `menolak`, `tidak`, `declined`) sebelum kata afirmatif dengan batas kata (`\b`), serta memblokir skoring otomatis/langsung bila `consent_status == DECLINED`.
