@@ -41,6 +41,7 @@ class ImportBatch(models.Model):
         MAPPED = "MAPPED", "Dipetakan"
         VALIDATED = "VALIDATED", "Tervalidasi"
         NEEDS_REVIEW = "NEEDS_REVIEW", "Perlu Rekonsiliasi"
+        PROCESSING = "PROCESSING", "Sedang Diproses"
         COMMITTED = "COMMITTED", "Tersimpan"
         ROLLED_BACK = "ROLLED_BACK", "Di-rollback"
         CANCELLED = "CANCELLED", "Dibatalkan"
@@ -83,7 +84,13 @@ class ImportBatch(models.Model):
 
     @property
     def is_closed(self) -> bool:
-        return self.status in {self.Status.COMMITTED, self.Status.ROLLED_BACK, self.Status.CANCELLED, self.Status.FAILED}
+        return self.status in {
+            self.Status.PROCESSING,
+            self.Status.COMMITTED,
+            self.Status.ROLLED_BACK,
+            self.Status.CANCELLED,
+            self.Status.FAILED,
+        }
 
     def save(self, *args, **kwargs):
         if not self.batch_code:
@@ -176,3 +183,54 @@ class ImportBatchEffect(models.Model):
         ordering = ["-created_at"]
         verbose_name = "Efek Database Batch"
         verbose_name_plural = "Efek Database Batch"
+
+
+class ImportJob(models.Model):
+    """DB-backed background job queue for large import batch commits (no external broker required)."""
+
+    class JobType(models.TextChoices):
+        COMMIT = "COMMIT", "Simpan Batch"
+
+    class Status(models.TextChoices):
+        QUEUED = "QUEUED", "Menunggu Antrean"
+        RUNNING = "RUNNING", "Sedang Diproses"
+        COMPLETED = "COMPLETED", "Selesai"
+        FAILED = "FAILED", "Gagal"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    batch = models.ForeignKey(ImportBatch, on_delete=models.CASCADE, related_name="jobs")
+    job_type = models.CharField(max_length=20, choices=JobType.choices, default=JobType.COMMIT)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.QUEUED, db_index=True)
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="requested_import_jobs",
+    )
+    override_duplicate = models.BooleanField(default=False)
+    override_reason = models.TextField(blank=True, default="")
+    total_rows = models.PositiveIntegerField(default=0)
+    processed_rows = models.PositiveIntegerField(default=0)
+    created_count = models.PositiveIntegerField(default=0)
+    error_message = models.TextField(blank=True, default="")
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Antrean Proses Import"
+        verbose_name_plural = "Antrean Proses Import"
+
+    @property
+    def progress_pct(self) -> int:
+        if self.status == self.Status.COMPLETED:
+            return 100
+        if self.total_rows <= 0:
+            return 0
+        return min(99, int(round((self.processed_rows / self.total_rows) * 100)))
+
+    def __str__(self) -> str:
+        return f"Job {self.batch.batch_code} ({self.get_status_display()})"

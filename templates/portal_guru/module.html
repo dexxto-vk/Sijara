@@ -130,6 +130,19 @@
       </tbody>
     </table>
   </div>
+  {% if page_obj and page_obj.paginator.num_pages > 1 %}
+  <nav class="d-flex justify-content-between align-items-center mt-3" aria-label="Navigasi halaman hasil skrining">
+    <span class="small text-muted">Halaman {{ page_obj.number }} dari {{ page_obj.paginator.num_pages }} ({{ page_obj.paginator.count }} siswa)</span>
+    <div class="d-flex gap-2">
+      {% if page_obj.has_previous %}
+        <a class="btn btn-outline-secondary btn-sm" href="?page={{ page_obj.previous_page_number }}{% if q %}&amp;q={{ q|urlencode }}{% endif %}">Sebelumnya</a>
+      {% endif %}
+      {% if page_obj.has_next %}
+        <a class="btn btn-outline-secondary btn-sm" href="?page={{ page_obj.next_page_number }}{% if q %}&amp;q={{ q|urlencode }}{% endif %}">Berikutnya</a>
+      {% endif %}
+    </div>
+  </nav>
+  {% endif %}
 </div>
 
 {% elif view_mode == 'risiko' %}
@@ -158,6 +171,19 @@
       </tbody>
     </table>
   </div>
+  {% if page_obj and page_obj.paginator.num_pages > 1 %}
+  <nav class="d-flex justify-content-between align-items-center mt-3" aria-label="Navigasi halaman indikator risiko">
+    <span class="small text-muted">Halaman {{ page_obj.number }} dari {{ page_obj.paginator.num_pages }} ({{ page_obj.paginator.count }} siswa)</span>
+    <div class="d-flex gap-2">
+      {% if page_obj.has_previous %}
+        <a class="btn btn-outline-secondary btn-sm" href="?page={{ page_obj.previous_page_number }}">Sebelumnya</a>
+      {% endif %}
+      {% if page_obj.has_next %}
+        <a class="btn btn-outline-secondary btn-sm" href="?page={{ page_obj.next_page_number }}">Berikutnya</a>
+      {% endif %}
+    </div>
+  </nav>
+  {% endif %}
 </div>
 
 {% elif view_mode == 'dokumentasi' %}

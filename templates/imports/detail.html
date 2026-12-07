@@ -16,13 +16,15 @@
         <button class="btn btn-sijara btn-sm">Konfirmasi &amp; Simpan</button>
       </form>
     {% endif %}
-    {% if batch.status != 'COMMITTED' and batch.status != 'ROLLED_BACK' and batch.status != 'CANCELLED' %}
+    {% if batch.status != 'PROCESSING' and batch.status != 'COMMITTED' and batch.status != 'ROLLED_BACK' and batch.status != 'CANCELLED' %}
       <a href="{% url 'imports:mapping' batch.id %}" class="btn btn-outline-secondary btn-sm">Ubah Mapping</a>
       <form method="post">{% csrf_token %}<input type="hidden" name="action" value="cancel"><button class="btn btn-outline-secondary btn-sm">Batalkan Staging</button></form>
     {% endif %}
     <a href="{% url 'imports:error_csv' batch.id %}" class="btn btn-outline-secondary btn-sm">Unduh Baris Gagal (CSV)</a>
   </div>
 </div>
+
+{% include "imports/partials/job_status.html" %}
 
 {% if batch.status == 'COMMITTED' %}
 <div class="sijara-card p-3 mb-3">

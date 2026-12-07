@@ -1,4 +1,5 @@
-"""Views for Import Center, Column Mapping, Preview/Validation, Batch History, and Controlled Rollback."""
+"""Views for Import Center, Column Mapping, Preview/Validation, HTMX Job Progress, Batch History, and Controlled Rollback."""
+from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -10,9 +11,11 @@ from apps.accounts.permissions import require_roles
 from apps.imports.models import ImportBatch, ImportMappingTemplate, ImportRow
 from apps.imports.services import (
     COLUMN_SYNONYMS,
+    SchoolLookup,
     build_error_rows_csv,
     cancel_import_batch,
     commit_import_batch,
+    enqueue_import_commit_job,
     resolve_review_row,
     resolve_school_by_name,
     rollback_import_batch,
@@ -179,13 +182,26 @@ def import_detail(request, batch_id):
             elif action == "commit":
                 override_dup = request.POST.get("override_duplicate") == "yes"
                 override_reason = request.POST.get("override_reason", "")
-                count = commit_import_batch(
-                    actor=request.user,
-                    batch=batch,
-                    override_duplicate=override_dup,
-                    override_reason=override_reason,
-                )
-                messages.success(request, f"Batch {batch.batch_code} tersimpan ({count} entitas).")
+                async_threshold = int(getattr(settings, "IMPORT_ASYNC_ROW_THRESHOLD", 500) or 500)
+                if batch.total_rows > async_threshold:
+                    enqueue_import_commit_job(
+                        actor=request.user,
+                        batch=batch,
+                        override_duplicate=override_dup,
+                        override_reason=override_reason,
+                    )
+                    messages.info(
+                        request,
+                        f"Batch {batch.batch_code} ({batch.total_rows} baris) dimasukkan ke antrean latar belakang. Progres diperbarui otomatis.",
+                    )
+                else:
+                    count = commit_import_batch(
+                        actor=request.user,
+                        batch=batch,
+                        override_duplicate=override_dup,
+                        override_reason=override_reason,
+                    )
+                    messages.success(request, f"Batch {batch.batch_code} tersimpan ({count} entitas).")
             elif action == "cancel":
                 cancel_import_batch(actor=request.user, batch=batch)
                 messages.info(request, f"Batch {batch.batch_code} dibatalkan.")
@@ -198,21 +214,29 @@ def import_detail(request, batch_id):
         return redirect("imports:detail", batch_id=batch.id)
 
     unregistered_map = {}
-    if batch.status not in {ImportBatch.Status.COMMITTED, ImportBatch.Status.ROLLED_BACK, ImportBatch.Status.CANCELLED}:
+    if batch.status not in {
+        ImportBatch.Status.PROCESSING,
+        ImportBatch.Status.COMMITTED,
+        ImportBatch.Status.ROLLED_BACK,
+        ImportBatch.Status.CANCELLED,
+    }:
+        school_lookup = SchoolLookup()
         for r in batch.rows.filter(state=ImportRow.State.ERROR):
             raw_sch = (r.normalized_data.get("school_name") or "").strip()
             raw_npsn = (r.normalized_data.get("npsn") or "").strip()
-            if raw_sch and resolve_school_by_name(raw_sch, raw_npsn or None) is None:
+            if raw_sch and school_lookup.resolve(raw_sch, raw_npsn or None) is None:
                 norm_key = normalize_school_name(raw_sch)
                 if norm_key and norm_key not in unregistered_map:
                     unregistered_map[norm_key] = raw_sch
 
     rows = batch.rows.select_related("candidate_participant", "created_participant", "created_screening")[:100]
+    latest_job = batch.jobs.first()
     return render(
         request,
         "imports/detail.html",
         {
             "batch": batch,
+            "latest_job": latest_job,
             "rows": rows,
             "unregistered_schools": list(unregistered_map.values()),
             "existing_schools": School.objects.order_by("name"),
@@ -220,6 +244,21 @@ def import_detail(request, batch_id):
             "active_nav": "imports",
         },
     )
+
+
+@require_roles(User.Role.ADMIN, User.Role.PJ_KESWA, User.Role.NAKES)
+def import_job_status(request, batch_id):
+    """HTMX partial endpoint polling DB-backed ImportJob progress until batch finishes."""
+    batch = get_object_or_404(ImportBatch, id=batch_id)
+    latest_job = batch.jobs.first()
+    resp = render(
+        request,
+        "imports/partials/job_status.html",
+        {"batch": batch, "latest_job": latest_job},
+    )
+    if batch.status != ImportBatch.Status.PROCESSING and request.headers.get("HX-Request") == "true":
+        resp["HX-Refresh"] = "true"
+    return resp
 
 
 @require_roles(User.Role.ADMIN, User.Role.PJ_KESWA, User.Role.NAKES)

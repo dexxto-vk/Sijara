@@ -42,6 +42,30 @@ services:
       timeout: 5s
       retries: 3
 
+  worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    entrypoint: ["python", "manage.py", "run_import_worker", "--poll-interval", "2.0"]
+    env_file:
+      - ../.env
+    environment:
+      DJANGO_SETTINGS_MODULE: ${DJANGO_SETTINGS_MODULE:-config.settings.simulation}
+      DATABASE_URL: postgres://${POSTGRES_USER:-sijara}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-sijara_db}
+      PRIVATE_STORAGE_ROOT: /data/private_storage
+      ARCHIVE_ROOT: /data/archives
+      DELETION_LEDGER_DIR: /data/external_governance
+    volumes:
+      - sijara_private_storage:/data/private_storage
+      - sijara_archives:/data/archives
+      - sijara_external_governance:/data/external_governance
+    depends_on:
+      db:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+
 volumes:
   sijara_pgdata:
   sijara_private_storage:

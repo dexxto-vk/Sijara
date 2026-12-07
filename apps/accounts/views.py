@@ -4,7 +4,8 @@ from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db.models import Q
+from django.core.paginator import Paginator
+from django.db.models import Q, Sum
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
@@ -32,7 +33,7 @@ from apps.analytics.selectors import get_teacher_school_analytics
 from apps.audit.services import AuditLog, record_audit
 from apps.cases.selectors import get_case_dashboard_stats, visible_teacher_coordination_summary
 from apps.core.security import validate_safe_redirect_url
-from apps.participants.models import Enrollment, Participant, TargetSet
+from apps.participants.models import Enrollment, Participant, TargetMember, TargetSet
 from apps.schools.models import School
 from apps.schools.selectors import authorized_school_ids, visible_schools
 from apps.screening.selectors import get_dashboard_scoring_stats, visible_teacher_results_sanitized
@@ -160,11 +161,23 @@ def post_login_redirect(request):
     return redirect("accounts:puskesmas_dashboard")
 
 
+def _sum_effective_targets(target_sets_qs) -> int:
+    """Compute effective target total in 2 DB queries (eliminates N+1 per-TargetSet COUNT)."""
+    agg_total = (
+        target_sets_qs.filter(mode=TargetSet.Mode.AGGREGATE).aggregate(total=Sum("target_count"))["total"] or 0
+    )
+    indiv_total = TargetMember.objects.filter(
+        target_set__in=target_sets_qs.filter(mode=TargetSet.Mode.INDIVIDUAL),
+        eligibility_status=TargetMember.Eligibility.ELIGIBLE,
+    ).count()
+    return int(agg_total) + int(indiv_total)
+
+
 @require_roles(User.Role.ADMIN, User.Role.PJ_KESWA, User.Role.NAKES)
 def puskesmas_dashboard(request):
     schools_count = visible_schools(request.user).count()
     participants_count = Participant.objects.count()
-    total_targets = sum(t.effective_target_count for t in TargetSet.objects.all())
+    total_targets = _sum_effective_targets(TargetSet.objects.all())
     pending_count = User.objects.filter(approval_status=User.ApprovalStatus.PENDING).count()
     recent_audits = AuditLog.objects.select_related("actor")[:10]
     scoring_stats = get_dashboard_scoring_stats(user=request.user)
@@ -266,9 +279,7 @@ def _guru_school_metrics(user):
         .distinct()
         .count()
     )
-    target_total = sum(
-        t.effective_target_count for t in TargetSet.objects.filter(school_id__in=school_ids)
-    )
+    target_total = _sum_effective_targets(TargetSet.objects.filter(school_id__in=school_ids))
     coordination = visible_teacher_coordination_summary(user=user)
     return schools, student_count, target_total, coordination
 
@@ -311,7 +322,8 @@ def guru_dashboard(request):
 def guru_hasil_skrining(request):
     schools, student_count, target_total, coordination = _guru_school_metrics(request.user)
     q = (request.GET.get("q") or "").strip()
-    safe_rows = visible_teacher_results_sanitized(request.user, query=q)
+    all_safe_rows = visible_teacher_results_sanitized(request.user, query=q)
+    page_obj = Paginator(all_safe_rows, 25).get_page(request.GET.get("page"))
     return render(
         request,
         "portal_guru/module.html",
@@ -320,7 +332,8 @@ def guru_hasil_skrining(request):
             "student_count": student_count,
             "target_total": target_total,
             "coordination": coordination,
-            "safe_rows": safe_rows,
+            "safe_rows": page_obj.object_list,
+            "page_obj": page_obj,
             "q": q,
             "module_title": "Hasil Skrining",
             "module_note": "Status kelengkapan dan koordinasi skrining khusus sekolah Anda tanpa NIK, kategori klinis individual, atau detail indikator risiko spesifik.",
@@ -334,7 +347,8 @@ def guru_hasil_skrining(request):
 def guru_indikator_risiko(request):
     schools, student_count, target_total, coordination = _guru_school_metrics(request.user)
     all_rows = visible_teacher_results_sanitized(request.user)
-    attention_rows = [r for r in all_rows if r["needs_attention"]]
+    all_attention_rows = [r for r in all_rows if r["needs_attention"]]
+    page_obj = Paginator(all_attention_rows, 25).get_page(request.GET.get("page"))
     return render(
         request,
         "portal_guru/module.html",
@@ -343,7 +357,8 @@ def guru_indikator_risiko(request):
             "student_count": student_count,
             "target_total": target_total,
             "coordination": coordination,
-            "attention_rows": attention_rows,
+            "attention_rows": page_obj.object_list,
+            "page_obj": page_obj,
             "module_title": "Indikator Risiko",
             "module_note": "Status umum siswa yang memerlukan koordinasi dengan Puskesmas tanpa mengungkapkan jenis atau detail risiko klinis.",
             "active_nav": "guru_risiko",

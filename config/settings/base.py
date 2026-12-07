@@ -200,6 +200,9 @@ DELETION_LEDGER_HMAC_KEY = os.environ.get("DELETION_LEDGER_HMAC_KEY", f"{SECRET_
 DELETION_LEDGER_HMAC_KEY_ID = os.environ.get("DELETION_LEDGER_HMAC_KEY_ID", "lk1")
 DELETION_LEDGER_HMAC_KEY_PREVIOUS = os.environ.get("DELETION_LEDGER_HMAC_KEY_PREVIOUS", "")
 
+# Async Import Worker threshold (batches above this row count run in DB-backed worker with HTMX polling)
+IMPORT_ASYNC_ROW_THRESHOLD = int(os.environ.get("IMPORT_ASYNC_ROW_THRESHOLD", "500"))
+
 # Explicit Benchmark Database Allowlist (NEVER rely on DB name substrings alone)
 _DEFAULT_BENCHMARK_ALLOWLIST = [
     {"engine": "postgresql", "host": "127.0.0.1", "name": "sijara_bench_isolated"},

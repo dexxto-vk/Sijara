@@ -1,0 +1,35 @@
+{% if batch.status == 'PROCESSING' %}
+<div
+  id="importJobStatusPanel"
+  class="sijara-card p-3 mb-3"
+  hx-get="{% url 'imports:status' batch.id %}"
+  hx-trigger="every 2s"
+  hx-swap="outerHTML"
+  role="status"
+  aria-live="polite"
+>
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+    <div class="fw-semibold small" style="color: var(--sijara-teal);">
+      Menyimpan data batch di latar belakang...
+    </div>
+    <div class="small text-muted">
+      {% if latest_job %}
+        {{ latest_job.processed_rows }} / {{ latest_job.total_rows }} baris ({{ latest_job.progress_pct }}%)
+      {% else %}
+        Menunggu worker...
+      {% endif %}
+    </div>
+  </div>
+  <div class="progress" style="height: 10px;" role="progressbar" aria-label="Progres penyimpanan batch impor" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{% if latest_job %}{{ latest_job.progress_pct }}{% else %}5{% endif %}">
+    <div class="progress-bar" style="width: {% if latest_job %}{{ latest_job.progress_pct }}{% else %}5{% endif %}%; background-color: var(--sijara-teal);"></div>
+  </div>
+  <div class="small text-muted mt-2">
+    Halaman akan diperbarui otomatis setelah proses selesai. Anda aman meninggalkan halaman ini.
+  </div>
+</div>
+{% elif latest_job and latest_job.status == 'FAILED' %}
+<div id="importJobStatusPanel" class="alert alert-danger small mb-3" role="alert">
+  <strong>Proses latar belakang gagal:</strong> {{ latest_job.error_message }}
+  <div class="mt-1">Status batch dikembalikan ke Tervalidasi agar dapat diperiksa atau dicoba ulang.</div>
+</div>
+{% endif %}
