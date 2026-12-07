@@ -174,6 +174,14 @@ def scoring_results_list(request):
     qs = visible_screening_results(request.user, school_id=school_id, period_id=period_id, completion=completion)
     page_obj = Paginator(qs, 25).get_page(request.GET.get("page"))
 
+    participant_q = (request.GET.get("participant_q") or "").strip()
+    if participant_q:
+        from apps.participants.services import search_participants
+
+        participants_qs = search_participants(user=request.user, query=participant_q)[:50]
+    else:
+        participants_qs = Participant.objects.prefetch_related("enrollments__school").order_by("-created_at")[:50]
+
     return render(
         request,
         "screening/results.html",
@@ -181,7 +189,8 @@ def scoring_results_list(request):
             "page_obj": page_obj,
             "schools": School.objects.filter(active=True),
             "periods": ReportingPeriod.objects.all(),
-            "participants": Participant.objects.all()[:100],
+            "participants": participants_qs,
+            "participant_q": participant_q,
             "questions": MMYS_10_18_QUESTIONS,
             "consent_choices": ScreeningRecord.ConsentStatus.choices,
             "selected_school": school_id,

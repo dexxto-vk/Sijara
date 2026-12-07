@@ -119,6 +119,14 @@ def case_list(request):
         assigned_staff_id=request.GET.get("staff", ""),
     )
     page_obj = Paginator(qs, 25).get_page(request.GET.get("page"))
+    participant_q = (request.GET.get("participant_q") or "").strip()
+    if participant_q:
+        from apps.participants.services import search_participants
+
+        participants_qs = search_participants(user=request.user, query=participant_q)[:50]
+    else:
+        participants_qs = Participant.objects.prefetch_related("enrollments__school").order_by("-created_at")[:50]
+
     return render(
         request,
         "cases/list.html",
@@ -126,7 +134,8 @@ def case_list(request):
             "page_obj": page_obj,
             "schools": School.objects.filter(active=True),
             "periods": ReportingPeriod.objects.all(),
-            "participants": Participant.objects.all()[:150],
+            "participants": participants_qs,
+            "participant_q": participant_q,
             "staff_list": _approved_staff_qs(),
             "status_choices": FollowUpCase.Status.choices,
             "priority_choices": FollowUpCase.Priority.choices,
@@ -378,12 +387,16 @@ def referral_tracking(request):
         referrals = referrals.filter(status=status_filter)
     page_obj = Paginator(referrals, 25).get_page(request.GET.get("page"))
 
+    case_q = (request.GET.get("case_q") or "").strip()
+    active_cases_qs = search_cases(user=request.user, query=case_q).filter(is_archived=False)[:50]
+
     return render(
         request,
         "cases/referrals.html",
         {
             "page_obj": page_obj,
-            "cases": FollowUpCase.objects.select_related("participant", "school").all()[:100],
+            "cases": active_cases_qs,
+            "case_q": case_q,
             "status_choices": ReferralRecord.Status.choices,
             "selected_status": status_filter,
             "active_nav": "cases_referrals",

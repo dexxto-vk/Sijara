@@ -345,10 +345,54 @@ def guru_hasil_skrining(request):
 
 @require_roles(User.Role.GURU, read_only=True)
 def guru_indikator_risiko(request):
+    """
+    Privacy-hardened teacher coordination view (Section 5.6 / P08-MED-05):
+    - NEVER exposes unauthorized individual student identities from raw screening risk flags
+      (prevents re-identification of n < 5 small-cell groups shown on the aggregate dashboard).
+    - Shows aggregate suppressed coordination count (n < 5 masked) with generalized non-clinical status.
+    - Individual student rows are restricted strictly to Puskesmas-authorized SchoolCopy documents
+      or AUTHORIZED_SCHOOL_VIEW coordination follow-ups.
+    """
+    from apps.screening.selectors import TEACHER_GENERALIZED_RISK_STATUS
+
     schools, student_count, target_total, coordination = _guru_school_metrics(request.user)
     all_rows = visible_teacher_results_sanitized(request.user)
-    all_attention_rows = [r for r in all_rows if r["needs_attention"]]
-    page_obj = Paginator(all_attention_rows, 25).get_page(request.GET.get("page"))
+    raw_attention_count = sum(1 for r in all_rows if r["needs_attention"])
+    suppressed_attention = {
+        "display": "<5" if 0 < raw_attention_count < 5 else str(raw_attention_count),
+        "suppressed": 0 < raw_attention_count < 5,
+    }
+
+    # Individual rows ONLY from explicitly Puskesmas-authorized SchoolCopy documents or school-visible follow-ups
+    authorized_entries = []
+    seen_case_ids = set()
+    for doc in coordination.get("approved_documents", []):
+        seen_case_ids.add(doc.case_id)
+        authorized_entries.append(
+            {
+                "participant_name": doc.case.participant.full_name,
+                "school_name": doc.case.school.name,
+                "issued_at": doc.created_at,
+                "summary": doc.description or TEACHER_GENERALIZED_RISK_STATUS,
+                "document": doc,
+                "generalized_risk_status": TEACHER_GENERALIZED_RISK_STATUS,
+            }
+        )
+    for fu in coordination.get("school_follow_ups", []):
+        if fu.case_id in seen_case_ids:
+            continue
+        authorized_entries.append(
+            {
+                "participant_name": fu.case.participant.full_name,
+                "school_name": fu.case.school.name,
+                "issued_at": fu.activity_date,
+                "summary": fu.school_summary or TEACHER_GENERALIZED_RISK_STATUS,
+                "document": None,
+                "generalized_risk_status": TEACHER_GENERALIZED_RISK_STATUS,
+            }
+        )
+
+    page_obj = Paginator(authorized_entries, 25).get_page(request.GET.get("page"))
     return render(
         request,
         "portal_guru/module.html",
@@ -358,9 +402,14 @@ def guru_indikator_risiko(request):
             "target_total": target_total,
             "coordination": coordination,
             "attention_rows": page_obj.object_list,
+            "attention_summary": suppressed_attention,
+            "generalized_risk_status": TEACHER_GENERALIZED_RISK_STATUS,
             "page_obj": page_obj,
-            "module_title": "Indikator Risiko",
-            "module_note": "Status umum siswa yang memerlukan koordinasi dengan Puskesmas tanpa mengungkapkan jenis atau detail risiko klinis.",
+            "module_title": "Koordinasi & Indikator Risiko",
+            "module_note": (
+                "Ringkasan koordinasi sekolah dengan proteksi kelompok kecil (n < 5 disamarkan). "
+                "Identitas individu siswa hanya ditampilkan apabila Puskesmas menerbitkan arahan resmi (SchoolCopy)."
+            ),
             "active_nav": "guru_risiko",
             "view_mode": "risiko",
         },

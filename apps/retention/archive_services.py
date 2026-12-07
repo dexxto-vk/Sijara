@@ -595,6 +595,54 @@ def verify_and_read_archive(*, user: User, archive_record: ArchiveRecord) -> tup
     return zip_bytes, bundle
 
 
+def export_archive_for_download(*, user: User, archive_record: ArchiveRecord, justification: str) -> bytes:
+    """
+    Least-privilege full clinical archive export (ADMIN and PJ_KESWA only; NAKES & GURU blocked with 403).
+    Requires explicit written justification, verifies full archive integrity, and logs AuditLog + LifecycleEvent
+    (never storing clinical notes or raw NIK in audit metadata).
+    """
+    if not user or not getattr(user, "is_authenticated", False) or not user.is_approved or user.role not in ARCHIVE_WRITE_ROLES:
+        record_audit(
+            actor=user if getattr(user, "is_authenticated", False) else None,
+            action="retention.archive_download_denied",
+            object_type="ArchiveRecord",
+            object_id=archive_record.id,
+            summary=f"Menolak unduhan arsip klinis {archive_record.archive_code} (kewenangan tidak mencukupi)",
+            metadata={"role": getattr(user, "role", "ANONYMOUS")},
+        )
+        raise PermissionDenied(
+            "Hanya Administrator dan PJ Kesehatan Jiwa yang berwenang mengekspor/mengunduh paket arsip klinis penuh."
+        )
+
+    clean_reason = (justification or "").strip()
+    if len(clean_reason) < 5:
+        raise ValidationError("Justifikasi tertulis minimal 5 karakter wajib diisi untuk mengunduh arsip klinis.")
+
+    zip_bytes, _ = verify_and_read_archive(user=user, archive_record=archive_record)
+
+    LifecycleEvent.objects.create(
+        batch=archive_record.batch,
+        event_type="archive.downloaded",
+        object_type="ArchiveRecord",
+        object_id=str(archive_record.id),
+        summary=f"Mengunduh paket arsip {archive_record.archive_code} oleh {user.role}",
+        actor=user,
+    )
+    record_audit(
+        actor=user,
+        action="retention.archive_downloaded",
+        object_type="ArchiveRecord",
+        object_id=archive_record.id,
+        summary=f"Mengunduh paket arsip klinis {archive_record.archive_code} ({archive_record.original_case_code})",
+        metadata={
+            "archive_code": archive_record.archive_code,
+            "justification": clean_reason[:200],
+            "result": "GRANTED",
+        },
+    )
+    return zip_bytes
+
+
 @transaction.atomic
 def rotate_archive_record_key(*, admin_user: User, archive_record: ArchiveRecord) -> ArchiveRecord:
     if not admin_user or not admin_user.is_admin_role:

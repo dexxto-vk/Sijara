@@ -95,7 +95,6 @@ def test_p3_bulk_staging_commit_query_bounds_and_summary_audit():
     assert len(stage_ctx) < 25, f"Staging query count too high: {len(stage_ctx)}"
     assert batch.valid_rows == 40
 
-    AuditLog.objects.filter(action="import.committed").delete()
     with CaptureQueriesContext(connection) as commit_ctx:
         created = commit_import_batch(actor=admin, batch=batch)
 

@@ -24,7 +24,7 @@ from apps.participants.normalizers import (
     normalize_nik,
     parse_flexible_date,
 )
-from apps.participants.security import _legacy_hash_nik, decrypt_nik, encrypt_nik, hash_nik, mask_nik
+from apps.participants.security import all_nik_hashes, decrypt_nik, encrypt_nik, hash_nik, mask_nik
 from apps.schools.models import School
 from apps.screening.models import Instrument
 
@@ -179,8 +179,7 @@ class _BatchParticipantMatcher:
         *,
         sijara_id: str | None = None,
         full_name: str = "",
-        nik_hash_val: str | None = None,
-        legacy_nik_hash_val: str | None = None,
+        nik_hashes_list: list[str] | None = None,
         nisn: str | None = None,
         dob: datetime.date | None = None,
         school: School | None = None,
@@ -189,12 +188,8 @@ class _BatchParticipantMatcher:
             hit = self.by_sijara_id.get(sijara_id.strip().upper())
             if hit is not None:
                 return "EXACT_MATCH", hit
-        if nik_hash_val:
-            hit = self.by_nik_hash.get(nik_hash_val)
-            if hit is not None:
-                return "EXACT_MATCH", hit
-        if legacy_nik_hash_val:
-            hit = self.by_nik_hash.get(legacy_nik_hash_val)
+        for nh in (nik_hashes_list or ()):
+            hit = self.by_nik_hash.get(nh)
             if hit is not None:
                 return "EXACT_MATCH", hit
         if nisn:
@@ -295,6 +290,88 @@ def stage_import_batch(
     return batch
 
 
+@transaction.atomic
+def stage_into_existing_batch(
+    *,
+    actor,
+    batch: ImportBatch,
+    file_bytes: bytes,
+    sheet_name: str = "",
+    has_header: bool | str = "auto",
+    header_row: int = 1,
+    column_map: dict[str, str] | None = None,
+) -> ImportBatch:
+    """Populate an existing STAGING_QUEUED ImportBatch asynchronously from the DB-backed import worker."""
+    t0 = time.monotonic()
+    batch = ImportBatch.objects.select_for_update().get(pk=batch.pk)
+    sheets_meta = inspect_workbook_sheets(file_bytes, batch.file_name)
+    effective_has_header = True if has_header == "auto" else bool(has_header)
+    headers, rows, _, chosen_sheet = parse_tabular_file(
+        file_bytes, batch.file_name, sheet_name=sheet_name, has_header=effective_has_header, header_row=header_row
+    )
+    suggested_map, conf_map = suggest_column_mapping(headers)
+    if has_header == "auto" and column_map is None and _looks_like_data_row_not_header(headers, suggested_map):
+        headers_nh, rows_nh, _, chosen_sheet_nh = parse_tabular_file(
+            file_bytes, batch.file_name, sheet_name=sheet_name, has_header=False, header_row=1
+        )
+        map_nh, conf_nh = suggest_column_mapping(headers_nh)
+        if len(map_nh) > len(suggested_map):
+            effective_has_header = False
+            header_row = 1
+            headers, rows, chosen_sheet = headers_nh, rows_nh, chosen_sheet_nh
+            suggested_map, conf_map = map_nh, conf_nh
+    effective_map = column_map if column_map is not None else suggested_map
+    dup_batch = (
+        ImportBatch.objects.filter(
+            file_hash=batch.file_hash,
+            dataset_type=batch.dataset_type,
+            period=batch.period,
+            sheet_name=chosen_sheet,
+            instrument_code=batch.instrument_code,
+            status=ImportBatch.Status.COMMITTED,
+        )
+        .exclude(pk=batch.pk)
+        .first()
+    )
+
+    batch.sheet_name = chosen_sheet
+    batch.available_sheets = sheets_meta
+    batch.has_header = effective_has_header
+    batch.header_row = header_row
+    batch.detected_headers = headers
+    batch.column_map = effective_map
+    batch.mapping_confidence = conf_map
+    batch.duplicate_of_batch_code = dup_batch.batch_code if dup_batch else ""
+    batch.status = ImportBatch.Status.VALIDATED
+    batch.save(
+        update_fields=[
+            "sheet_name",
+            "available_sheets",
+            "has_header",
+            "header_row",
+            "detected_headers",
+            "column_map",
+            "mapping_confidence",
+            "duplicate_of_batch_code",
+            "status",
+        ]
+    )
+    _populate_batch_rows(batch, rows, effective_map, duplicate_batch_code=batch.duplicate_of_batch_code)
+    batch.processing_ms = int((time.monotonic() - t0) * 1000)
+    batch.save(update_fields=["processing_ms"])
+    record_audit(
+        actor=actor,
+        action="import.staged_async",
+        object_type="ImportBatch",
+        object_id=batch.id,
+        summary=(
+            f"Staging asinkron {batch.batch_code} ({batch.file_name}): "
+            f"{batch.valid_rows} valid, {batch.review_rows} review, {batch.error_rows} error"
+        ),
+    )
+    return batch
+
+
 def _populate_batch_rows(
     batch: ImportBatch,
     rows: list[tuple[int, dict]],
@@ -337,12 +414,8 @@ def _populate_batch_rows(
                 nik_plain, nik_err = normalize_nik(raw_nik_val)
             pre_nik_cache[row_num] = (nik_plain, nik_err)
             if nik_plain:
-                nh = hash_nik(nik_plain)
-                lnh = _legacy_hash_nik(nik_plain)
-                if nh:
+                for nh in all_nik_hashes(nik_plain):
                     q_nik_hashes.add(nh)
-                if lnh:
-                    q_nik_hashes.add(lnh)
             nisn_v = _pick(raw, "nisn")
             if nisn_v:
                 q_nisns.add(nisn_v)
@@ -529,7 +602,7 @@ def _populate_batch_rows(
                     warnings.append(age_elig["message"])
 
         nik_hash_val = hash_nik(nik_plain) if nik_plain else None
-        legacy_nik_hash_val = _legacy_hash_nik(nik_plain) if nik_plain else None
+        nik_hashes_list = all_nik_hashes(nik_plain) if nik_plain else []
         sex_raw = _pick(raw, "sex")
 
         normalized = {
@@ -577,8 +650,7 @@ def _populate_batch_rows(
             match_level, existing = participant_matcher.match(
                 sijara_id=sijara_id,
                 full_name=full_name,
-                nik_hash_val=nik_hash_val,
-                legacy_nik_hash_val=legacy_nik_hash_val,
+                nik_hashes_list=nik_hashes_list,
                 nisn=normalized["nisn"],
                 dob=dob,
                 school=school,

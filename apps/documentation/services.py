@@ -350,6 +350,14 @@ def _store_private_bytes(*, case: FollowUpCase, file_bytes: bytes, ext: str) -> 
     return rel_path.as_posix(), abs_path, encrypted_bytes, key_id
 
 
+def _assert_case_not_archived(case: FollowUpCase) -> None:
+    if case.is_archived:
+        raise ValidationError(
+            f"Kasus {case.case_code} berstatus diarsipkan (read-only). "
+            "Pulihkan arsip terlebih dahulu sebelum menambah catatan atau dokumen."
+        )
+
+
 @transaction.atomic
 def create_follow_up_record(
     *,
@@ -366,6 +374,8 @@ def create_follow_up_record(
 ) -> FollowUpRecord:
     if not actor or not actor.is_puskesmas_staff:
         raise PermissionDenied("Hanya staf Puskesmas yang dapat mencatat dokumentasi tindak lanjut.")
+    case = FollowUpCase.objects.select_for_update().get(pk=case.pk)
+    _assert_case_not_archived(case)
     if not (description or "").strip():
         raise ValidationError("Deskripsi kegiatan tindak lanjut wajib diisi.")
 
@@ -417,6 +427,8 @@ def upload_case_document(
     """Upload validated private attachment. Always defaults to HEALTHCARE_ONLY, encrypts at rest, and preserves previous versions."""
     if not actor or not actor.is_puskesmas_staff:
         raise PermissionDenied("Hanya staf Puskesmas yang dapat mengunggah dokumen kasus.")
+    case = FollowUpCase.objects.select_for_update().get(pk=case.pk)
+    _assert_case_not_archived(case)
 
     if replaces_document is not None and replaces_document.case_id != case.id:
         raise ValidationError("Dokumen yang digantikan tidak berasal dari kasus yang sama.")
@@ -486,6 +498,8 @@ def create_authorized_school_copy(
     """
     if not actor or not actor.is_puskesmas_staff:
         raise PermissionDenied("Hanya staf Puskesmas berwenang yang dapat menerbitkan salinan untuk sekolah.")
+    case = FollowUpCase.objects.select_for_update().get(pk=case.pk)
+    _assert_case_not_archived(case)
     if actor.role == User.Role.NAKES and case.assigned_staff_id != actor.id:
         raise PermissionDenied(
             "Tenaga Kesehatan hanya dapat mengotorisasi salinan sekolah untuk kasus yang ditugaskan kepada dirinya."

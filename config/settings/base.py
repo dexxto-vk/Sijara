@@ -205,8 +205,10 @@ DELETION_LEDGER_HMAC_KEY = os.environ.get("DELETION_LEDGER_HMAC_KEY", f"{SECRET_
 DELETION_LEDGER_HMAC_KEY_ID = os.environ.get("DELETION_LEDGER_HMAC_KEY_ID", "lk1")
 DELETION_LEDGER_HMAC_KEY_PREVIOUS = os.environ.get("DELETION_LEDGER_HMAC_KEY_PREVIOUS", "")
 
-# Async Import Worker threshold (batches above this row count run in DB-backed worker with HTMX polling)
+# Async Import Worker thresholds (commits >500 rows & uploads >1MB run in DB-backed worker)
 IMPORT_ASYNC_ROW_THRESHOLD = int(os.environ.get("IMPORT_ASYNC_ROW_THRESHOLD", "500"))
+IMPORT_ASYNC_STAGING_BYTES = int(os.environ.get("IMPORT_ASYNC_STAGING_BYTES", str(1024 * 1024)))
+ENABLE_DJANGO_ADMIN = os.environ.get("ENABLE_DJANGO_ADMIN", "True").lower() == "true"
 
 # Explicit Benchmark Database Allowlist (NEVER rely on DB name substrings alone)
 _DEFAULT_BENCHMARK_ALLOWLIST = [

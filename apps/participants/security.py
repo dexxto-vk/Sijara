@@ -2,11 +2,14 @@
 import base64
 import hashlib
 import hmac
+import os
 import secrets
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.conf import settings
+
+from config.settings.crypto_keys import resolve_previous_domain_keys
 
 
 def _derive_32_bytes(secret_material: str, context: bytes) -> bytes:
@@ -20,13 +23,26 @@ def _current_aes_key() -> tuple[str, bytes]:
 
 
 def _previous_aes_keys() -> list[bytes]:
-    prev = getattr(settings, "NIK_ENCRYPTION_KEY_PREVIOUS", "") or ""
-    keys = []
-    for item in prev.split(","):
-        item = item.strip()
-        if item:
-            keys.append(_derive_32_bytes(item, b"sijara:nik-aes256gcm:v2"))
-    return keys
+    env_snapshot = {
+        "NIK_ENCRYPTION_KEY_PREVIOUS": str(getattr(settings, "NIK_ENCRYPTION_KEY_PREVIOUS", "") or ""),
+        "SIJARA_MASTER_KEY_PREVIOUS": str(
+            getattr(settings, "SIJARA_MASTER_KEY_PREVIOUS", "") or os.environ.get("SIJARA_MASTER_KEY_PREVIOUS", "")
+        ),
+    }
+    return [
+        _derive_32_bytes(kval, b"sijara:nik-aes256gcm:v2")
+        for _, kval in resolve_previous_domain_keys(env_snapshot, "NIK_ENCRYPTION_KEY")
+    ]
+
+
+def _previous_hash_peppers() -> list[str]:
+    env_snapshot = {
+        "NIK_HASH_PEPPER_PREVIOUS": str(getattr(settings, "NIK_HASH_PEPPER_PREVIOUS", "") or ""),
+        "SIJARA_MASTER_KEY_PREVIOUS": str(
+            getattr(settings, "SIJARA_MASTER_KEY_PREVIOUS", "") or os.environ.get("SIJARA_MASTER_KEY_PREVIOUS", "")
+        ),
+    }
+    return [kval for _, kval in resolve_previous_domain_keys(env_snapshot, "NIK_HASH_PEPPER")]
 
 
 def mask_nik(nik: str | None) -> str:
@@ -51,6 +67,29 @@ def _legacy_hash_nik(nik: str | None) -> str | None:
         return None
     key = hmac.new(settings.SECRET_KEY.encode("utf-8"), b"sijara:nik-hash:v1", hashlib.sha256).digest()
     return hmac.new(key, nik.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def all_nik_hashes(nik: str | None) -> list[str]:
+    """
+    Return all valid lookup hashes for `nik` across active NIK_HASH_PEPPER,
+    NIK_HASH_PEPPER_PREVIOUS / SIJARA_MASTER_KEY_PREVIOUS, and legacy v0.3.0 hash.
+    Prevents duplicate participants or broken NIK searches during pepper/master key rotation.
+    """
+    if not nik:
+        return []
+    hashes: list[str] = []
+    cur = hash_nik(nik)
+    if cur:
+        hashes.append(cur)
+    for prev_pepper in _previous_hash_peppers():
+        key = _derive_32_bytes(prev_pepper, b"sijara:nik-hash-pepper:v2")
+        h = hmac.new(key, nik.encode("utf-8"), hashlib.sha256).hexdigest()
+        if h not in hashes:
+            hashes.append(h)
+    leg = _legacy_hash_nik(nik)
+    if leg and leg not in hashes:
+        hashes.append(leg)
+    return hashes
 
 
 def encrypt_nik(nik: str | None) -> str:

@@ -83,6 +83,14 @@ def _require_healthcare_staff(actor: User):
         raise PermissionDenied("Hanya staf Puskesmas berwenang (Admin, PJ Keswa, Nakes) yang dapat mengelola kasus.")
 
 
+def _assert_case_not_archived(case: FollowUpCase):
+    if case.is_archived:
+        raise ValidationError(
+            f"Kasus {case.case_code} berstatus diarsipkan (read-only). "
+            "Pulihkan arsip melalui modul Retensi & Arsip sebelum melakukan perubahan."
+        )
+
+
 def _build_q7_q11_snapshot(raw_responses: dict | None) -> tuple[dict, bool]:
     """Preserve positive, negative, missing, and invalid states for Q7-Q11 without making clinical diagnoses."""
     raw = raw_responses or {}
@@ -121,6 +129,7 @@ def create_case_from_screening(
     """Create one primary FollowUpCase linked to ScreeningRecord & ScreeningResult, preventing accidental duplicates."""
     _require_healthcare_staff(actor)
 
+    screening = ScreeningRecord.objects.select_for_update().get(pk=screening.pk)
     existing_count = FollowUpCase.objects.filter(source_screening=screening).count()
     if existing_count > 0:
         if not allow_additional_episode:
@@ -246,6 +255,7 @@ def create_manual_case(
     if assigned_staff is not None and not assigned_staff.is_puskesmas_staff:
         raise ValidationError("Penanggung jawab kasus harus merupakan staf Puskesmas yang aktif.")
 
+    participant = Participant.objects.select_for_update().get(pk=participant.pk)
     existing_for_participant = FollowUpCase.objects.filter(participant=participant).count()
     case = FollowUpCase.objects.create(
         participant=participant,
@@ -298,6 +308,8 @@ def create_manual_case(
 @transaction.atomic
 def assign_case_priority(*, actor: User, case: FollowUpCase, priority: str, reason: str) -> FollowUpCase:
     _require_healthcare_staff(actor)
+    locked = FollowUpCase.objects.select_for_update().get(pk=case.pk)
+    _assert_case_not_archived(locked)
     valid = {FollowUpCase.Priority.ROUTINE, FollowUpCase.Priority.PRIORITY, FollowUpCase.Priority.URGENT}
     if priority not in valid:
         raise ValidationError("Prioritas operasional harus Rutin, Prioritas, atau Mendesak.")
@@ -334,6 +346,8 @@ def assign_case_priority(*, actor: User, case: FollowUpCase, priority: str, reas
 @transaction.atomic
 def assign_case_staff(*, actor: User, case: FollowUpCase, new_staff: User | None, notes: str = "") -> FollowUpCase:
     _require_healthcare_staff(actor)
+    locked = FollowUpCase.objects.select_for_update().get(pk=case.pk)
+    _assert_case_not_archived(locked)
     if new_staff is not None and not new_staff.is_puskesmas_staff:
         raise ValidationError("Penanggung jawab kasus harus merupakan staf Puskesmas yang disetujui.")
 
@@ -379,6 +393,8 @@ def transition_case_status(
     related_follow_up_code: str = "",
 ) -> FollowUpCase:
     _require_healthcare_staff(actor)
+    locked = FollowUpCase.objects.select_for_update().get(pk=case.pk)
+    _assert_case_not_archived(locked)
     if not (reason or "").strip():
         raise ValidationError("Alasan perubahan status kasus wajib diisi.")
 
@@ -432,6 +448,8 @@ def reopen_closed_case(
 ) -> FollowUpCase:
     """Reopen a COMPLETED/CLOSED case with role enforcement and mandatory PJ Keswa notification when reopened by NAKES."""
     _require_healthcare_staff(actor)
+    locked = FollowUpCase.objects.select_for_update().get(pk=case.pk)
+    _assert_case_not_archived(locked)
     if case.status not in {FollowUpCase.Status.COMPLETED, FollowUpCase.Status.CLOSED}:
         raise ValidationError("Hanya kasus berstatus Selesai atau Ditutup yang dapat dibuka kembali.")
     if not (reason or "").strip():
@@ -500,6 +518,8 @@ def create_referral(
     status: str = ReferralRecord.Status.PREPARING,
 ) -> ReferralRecord:
     _require_healthcare_staff(actor)
+    case = FollowUpCase.objects.select_for_update().get(pk=case.pk)
+    _assert_case_not_archived(case)
     if not (destination_facility or "").strip():
         raise ValidationError("Fasilitas tujuan rujukan wajib diisi.")
     if not (referral_reason or "").strip():
@@ -538,6 +558,8 @@ def update_referral_status(
     mark_facility_received: bool = False,
 ) -> ReferralRecord:
     _require_healthcare_staff(actor)
+    referral = ReferralRecord.objects.select_related("case").select_for_update().get(pk=referral.pk)
+    _assert_case_not_archived(referral.case)
     if new_status not in ReferralRecord.Status.values:
         raise ValidationError("Status rujukan tidak valid.")
 

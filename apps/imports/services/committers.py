@@ -26,7 +26,7 @@ from apps.participants.normalizers import (
     normalize_name,
     parse_flexible_date,
 )
-from apps.participants.security import decrypt_nik
+from apps.participants.security import all_nik_hashes, decrypt_nik
 from apps.participants.services import update_participant_profile
 from apps.schools.models import School, SchoolAlias, normalize_school_name
 from apps.screening.models import Instrument, RiskIndicator, ScoringExecution, ScreeningResult
@@ -77,6 +77,7 @@ def commit_import_batch(
     Atomically commit a validated ImportBatch using preloaded lookups, IdSequence.next_range,
     bulk_create/bulk_update, batch clinical scoring, and a single summary AuditLog.
     """
+    batch = ImportBatch.objects.select_for_update().get(pk=batch.pk)
     allowed_statuses = {ImportBatch.Status.VALIDATED}
     if allow_processing_status:
         allowed_statuses.add(ImportBatch.Status.PROCESSING)
@@ -279,15 +280,18 @@ def commit_import_batch(
 
     # --- DATASETS 3, 4, 5: PARTICIPANTS, INDIVIDUAL_TARGETS, SCREENING_RESULTS (BULK FAST-PATH) ---
     else:
-        # Step 1: Preload any existing Participants matching nik_hash in the batch (prevents in-file & race duplicates)
-        all_nik_hashes = {
-            row.normalized_data.get("nik_hash")
-            for row in rows
-            if row.normalized_data.get("nik_hash")
-        }
+        # Step 1: Preload any existing Participants matching current OR rotated nik_hash in the batch
+        all_nik_hashes_set: set[str] = set()
+        for row in rows:
+            nd = row.normalized_data
+            if nd.get("nik_hash"):
+                all_nik_hashes_set.add(nd["nik_hash"])
+            if nd.get("nik_encrypted"):
+                for h in all_nik_hashes(decrypt_nik(nd["nik_encrypted"])):
+                    all_nik_hashes_set.add(h)
         participants_by_nik_hash: dict[str, Participant] = (
-            {p.nik_hash: p for p in Participant.objects.filter(nik_hash__in=all_nik_hashes)}
-            if all_nik_hashes
+            {p.nik_hash: p for p in Participant.objects.filter(nik_hash__in=all_nik_hashes_set)}
+            if all_nik_hashes_set
             else {}
         )
 

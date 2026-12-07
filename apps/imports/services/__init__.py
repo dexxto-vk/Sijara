@@ -1,9 +1,11 @@
 """Modular Smart Import Engine package (backward-compatible re-exports)."""
 from apps.imports.services.committers import commit_import_batch
 from apps.imports.services.jobs import (
+    enqueue_async_staging_job,
     enqueue_import_commit_job,
     process_import_job,
     process_next_import_job,
+    reclaim_stale_import_jobs,
 )
 from apps.imports.services.mapping import (
     COLUMN_SYNONYMS,
@@ -34,6 +36,7 @@ from apps.imports.services.staging import (
     build_error_rows_csv,
     resolve_review_row,
     stage_import_batch,
+    stage_into_existing_batch,
     update_batch_mapping,
 )
 
@@ -55,9 +58,13 @@ __all__ = [
     "build_error_rows_csv",
     "cancel_import_batch",
     "commit_import_batch",
+    "enqueue_async_staging_job",
     "enqueue_import_commit_job",
     "inspect_workbook_sheets",
     "parse_tabular_file",
+    "process_import_job",
+    "process_next_import_job",
+    "reclaim_stale_import_jobs",
     "process_import_job",
     "process_next_import_job",
     "resolve_review_row",
@@ -65,6 +72,7 @@ __all__ = [
     "rollback_import_batch",
     "sanitize_csv_cell",
     "stage_import_batch",
+    "stage_into_existing_batch",
     "suggest_column_mapping",
     "update_batch_mapping",
     "validate_upload_file",

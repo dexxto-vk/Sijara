@@ -7,6 +7,7 @@ from .crypto_keys import resolve_strict_crypto_keys
 SIJARA_ENVIRONMENT = "STAGING"
 DEBUG = False
 REQUIRE_PRIVILEGED_MFA = True
+ENABLE_DJANGO_ADMIN = os.environ.get("ENABLE_DJANGO_ADMIN", "False").lower() == "true"
 
 _CRYPTO_KEYS = resolve_strict_crypto_keys(os.environ, require_independent_ops_keys=True)
 SECRET_KEY = _CRYPTO_KEYS["SECRET_KEY"]

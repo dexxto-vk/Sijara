@@ -92,6 +92,13 @@ class FollowUpCase(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source_screening", "episode_number"],
+                condition=models.Q(source_screening__isnull=False),
+                name="uq_case_source_screening_episode",
+            )
+        ]
         indexes = [
             models.Index(fields=["case_code"]),
             models.Index(fields=["status", "priority"]),

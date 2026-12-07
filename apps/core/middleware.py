@@ -61,6 +61,10 @@ class SecurityHeadersAndCSPMiddleware:
         response.setdefault("X-Content-Type-Options", "nosniff")
         response.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         response.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+        user = getattr(request, "user", None)
+        if user is not None and getattr(user, "is_authenticated", False) and not (request.path or "").startswith("/static/"):
+            response.setdefault("Cache-Control", "no-store, private")
+            response.setdefault("Pragma", "no-cache")
         return response
 
 

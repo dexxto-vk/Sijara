@@ -15,7 +15,7 @@ from apps.participants.models import (
     ScreeningRecord,
 )
 from apps.participants.normalizers import compute_age_and_bnba_range, normalize_name
-from apps.participants.security import _legacy_hash_nik, hash_nik
+from apps.participants.security import all_nik_hashes
 from apps.schools.models import School
 from apps.schools.selectors import authorized_school_ids
 
@@ -42,9 +42,7 @@ def find_duplicate_match(
             return "EXACT_MATCH", existing
 
     if nik_plain:
-        nh = hash_nik(nik_plain)
-        lnh = _legacy_hash_nik(nik_plain)
-        existing = Participant.objects.filter(Q(nik_hash=nh) | Q(nik_hash=lnh)).first()
+        existing = Participant.objects.filter(nik_hash__in=all_nik_hashes(nik_plain)).first()
         if existing:
             return "EXACT_MATCH", existing
 
@@ -216,6 +214,7 @@ def transfer_participant_school(
     effective_date: datetime.date | None = None,
 ) -> Enrollment:
     """Close current enrollment as TRANSFERRED and create a new active Enrollment without overwriting history."""
+    participant = Participant.objects.select_for_update().get(pk=participant.pk)
     eff = effective_date or timezone.localdate()
     participant.enrollments.filter(is_current=True).update(
         is_current=False,
@@ -340,7 +339,7 @@ def search_participants(
         norm_q = normalize_name(q)
         cond = Q(sijara_id__icontains=q) | Q(normalized_name__icontains=norm_q) | Q(nisn__icontains=q)
         if q.isdigit() and len(q) == 16 and (user is None or user.is_puskesmas_staff):
-            cond |= Q(nik_hash=hash_nik(q)) | Q(nik_hash=_legacy_hash_nik(q))
+            cond |= Q(nik_hash__in=all_nik_hashes(q))
         if connection.vendor == "postgresql" and len(norm_q) >= 3:
             from django.contrib.postgres.search import TrigramSimilarity
             qs = qs.annotate(name_sim=TrigramSimilarity("normalized_name", norm_q)).filter(
@@ -385,7 +384,7 @@ def search_screenings(
         if user.is_puskesmas_staff:
             cond |= Q(participant__nisn__icontains=q)
             if q.isdigit() and len(q) == 16:
-                cond |= Q(participant__nik_hash=hash_nik(q)) | Q(participant__nik_hash=_legacy_hash_nik(q))
+                cond |= Q(participant__nik_hash__in=all_nik_hashes(q))
         qs = qs.filter(cond)
     if school_id:
         qs = qs.filter(school_id=school_id)

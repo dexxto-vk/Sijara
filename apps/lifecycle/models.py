@@ -1,8 +1,19 @@
-"""Append-only audit event model for SIJARA."""
+"""Append-only audit event model for SIJARA with application-level immutability guards."""
 import uuid
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
+
+
+class ImmutableAuditQuerySet(models.QuerySet):
+    """Block bulk UPDATE and DELETE on AuditEvent via ORM to protect forensic audit trail integrity."""
+
+    def delete(self):
+        raise ValidationError("Log Audit bersifat append-only dan tidak dapat dihapus melalui ORM aplikasi.")
+
+    def update(self, **kwargs):
+        raise ValidationError("Log Audit bersifat append-only dan tidak dapat diubah setelah dicatat.")
 
 
 class AuditEvent(models.Model):
@@ -23,10 +34,20 @@ class AuditEvent(models.Model):
     metadata = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
+    objects = ImmutableAuditQuerySet.as_manager()
+
     class Meta:
         ordering = ["-created_at"]
         verbose_name = "Log Audit"
         verbose_name_plural = "Log Audit"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding and AuditEvent.objects.filter(pk=self.pk).exists():
+            raise ValidationError("Log Audit bersifat append-only dan tidak dapat dimodifikasi.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Log Audit bersifat append-only dan tidak dapat dihapus.")
 
     def __str__(self) -> str:
         return f"{self.created_at:%Y-%m-%d %H:%M} | {self.action} | {self.summary}"
