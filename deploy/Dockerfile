@@ -18,6 +18,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 RUN mkdir -p /app/staticfiles /data/private_storage /data/archives /data/external_governance \
+    && DJANGO_SETTINGS_MODULE=config.settings.local python manage.py collectstatic --noinput \
     && chmod +x /app/deploy/entrypoint.sh /app/deploy/scripts/backup.sh /app/deploy/scripts/restore.sh \
     && chown -R sijara:sijara /app /data/private_storage /data/archives /data/external_governance
 

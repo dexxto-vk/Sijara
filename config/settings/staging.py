@@ -1,38 +1,21 @@
-"""Staging settings (production-like security, mandatory privileged MFA, 5 distinct keys, shared DB cache)."""
+"""Staging settings (production-like security, mandatory privileged MFA, 5 distinct keys or HKDF master key, shared DB cache)."""
 import os
 
-from django.core.exceptions import ImproperlyConfigured
-
 from .base import *  # noqa: F401, F403
+from .crypto_keys import resolve_strict_crypto_keys
 
 SIJARA_ENVIRONMENT = "STAGING"
 DEBUG = False
 REQUIRE_PRIVILEGED_MFA = True
 
-SECRET_KEY = os.environ["SECRET_KEY"]
-NIK_ENCRYPTION_KEY = os.environ["NIK_ENCRYPTION_KEY"]
-NIK_HASH_PEPPER = os.environ["NIK_HASH_PEPPER"]
-ARCHIVE_ENCRYPTION_KEY = os.environ["ARCHIVE_ENCRYPTION_KEY"]
-MFA_ENCRYPTION_KEY = os.environ["MFA_ENCRYPTION_KEY"]
-BACKUP_ENCRYPTION_KEY = os.environ["BACKUP_ENCRYPTION_KEY"]
-DELETION_LEDGER_HMAC_KEY = os.environ["DELETION_LEDGER_HMAC_KEY"]
-
-if (
-    len(
-        {
-            NIK_ENCRYPTION_KEY,
-            ARCHIVE_ENCRYPTION_KEY,
-            MFA_ENCRYPTION_KEY,
-            BACKUP_ENCRYPTION_KEY,
-            DELETION_LEDGER_HMAC_KEY,
-        }
-    )
-    < 5
-):
-    raise ImproperlyConfigured(
-        "NIK_ENCRYPTION_KEY, ARCHIVE_ENCRYPTION_KEY, MFA_ENCRYPTION_KEY, BACKUP_ENCRYPTION_KEY, "
-        "dan DELETION_LEDGER_HMAC_KEY harus 5 kunci yang berbeda satu sama lain."
-    )
+_CRYPTO_KEYS = resolve_strict_crypto_keys(os.environ)
+SECRET_KEY = _CRYPTO_KEYS["SECRET_KEY"]
+NIK_ENCRYPTION_KEY = _CRYPTO_KEYS["NIK_ENCRYPTION_KEY"]
+NIK_HASH_PEPPER = _CRYPTO_KEYS["NIK_HASH_PEPPER"]
+ARCHIVE_ENCRYPTION_KEY = _CRYPTO_KEYS["ARCHIVE_ENCRYPTION_KEY"]
+MFA_ENCRYPTION_KEY = _CRYPTO_KEYS["MFA_ENCRYPTION_KEY"]
+BACKUP_ENCRYPTION_KEY = _CRYPTO_KEYS["BACKUP_ENCRYPTION_KEY"]
+DELETION_LEDGER_HMAC_KEY = _CRYPTO_KEYS["DELETION_LEDGER_HMAC_KEY"]
 
 CACHES = {
     "default": {

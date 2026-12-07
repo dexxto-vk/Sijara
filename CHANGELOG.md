@@ -1,5 +1,26 @@
 # Changelog — SIJARA (Sistem Informasi Kesehatan Jiwa)
 
+## [v0.9.0] — 2026-12-07 (Security, Integrity, Async Bulk Import & Operational Hardening — Phase 1–4)
+### Keamanan & Privasi (Phase 1)
+- **Parser Persetujuan (Consent) & Gerbang Skoring:** Memperbaiki urutan deteksi penolakan (`tidak bersedia`, `tidak setuju`, `menolak`, `tidak`, `declined`) sebelum kata afirmatif dengan batas kata (`\b`), serta memblokir skoring otomatis/langsung bila `consent_status == DECLINED`.
+- **Proteksi Brute-Force Auth & MFA:** Menambahkan `TRUSTED_PROXY_COUNT` pada `_client_ip`, mengunci rate-limit MFA strictly per `user.id` (tahan rotasi `X-Forwarded-For`), menambahkan rate-limit login per akun, membuat `record_rate_limit_hit` atomik (`cache.add` + `cache.incr`), memakai `hmac.compare_digest` untuk OTP, dan menjaga secret pending pada `GET /mfa/daftar/` agar QR code tidak rusak saat refresh.
+- **Privasi Portal Guru & Anti-XSS:** Menghapus kolom kategori klinis per siswa (`Ansietas`/`Depresi`) dari tabel Portal Guru untuk menutup celah rekonstruksi `n < 5` dan inferensi Q7–Q11, serta mengganti seluruh `|safe` JSON chart dengan `json_script` Django.
+- **Persistensi Volume Docker:** Memasang volume persisten terpisah `sijara_archives` (`/data/archives`) dan `sijara_external_governance` (`/data/external_governance`) di `deploy/docker-compose.yml` dan `deploy/Dockerfile`.
+
+### Integritas Data & Penyimpanan Privat (Phase 2)
+- **Rollback & Deduplikasi Impor:** Memperbaiki `rollback_import_batch` agar memeriksa `FollowUpCase` secara langsung dan membersihkan `RiskIndicator`/`ScoringExecution`/`ScreeningResult` sebelum menghapus `ScreeningRecord`, menangani duplikat NIK dalam berkas `SCREENING_RESULTS`, dan menyamarkan NIK 16 digit yang belum terpetakan di staging tanpa merusak kolom non-NIK.
+- **Enkripsi Dokumen Kasus & Audit Unduhan:** Mengenkripsi berkas `CaseDocument` di disk menggunakan AES-256-GCM (`SIJARA_DOC_V1:`), mencatat `AuditLog` (`document.downloaded`) pada setiap unduhan, memakai `resolve_safe_private_path` + `FileResponse` RFC 5987, memvalidasi FK lintas kasus, membatasi piksel gambar 25 MP, dan menghapus pemotongan diam-diam 250 baris pada ekspor PDF.
+
+### Performa, Refactoring Modular & Worker Latar Belakang (Phase 3)
+- **Paket Modular `apps/imports/services/`:** Memecah modul impor 1.260 baris menjadi `parsers.py`, `mapping.py`, `staging.py`, `committers.py`, `rollback.py`, dan `jobs.py` dengan re-export penuh.
+- **Eliminasi N+1 & Bulk ORM:** Menambahkan `IdSequence.next_range`, preload `SchoolLookup` & `_BatchParticipantMatcher`, `bulk_create`/`bulk_update`, 1 `AuditLog` ringkasan per batch, optimasi `_sum_effective_targets` (2 query), dan paginasi 25 baris/halaman pada Portal Guru.
+- **Worker Antrean Berbasis DB & HTMX Polling:** Menambahkan model `ImportJob` (`imports.0006`), management command `run_import_worker`, endpoint `/import/<batch_id>/status/` dengan HTMX polling 2 detik, dan service `worker` di `deploy/docker-compose.yml`.
+
+### Operasional & Repositori (Phase 4)
+- **Hybrid HKDF Master Key (`config/settings/crypto_keys.py`):** Mendukung 1 `SIJARA_MASTER_KEY` (>= 32 karakter) untuk menurunkan 6 subkunci terpisah via RFC 5869 HKDF-SHA256 sambil mempertahankan kompatibilitas penuh override 5 kunci terpisah.
+- **Pemeliharaan Rutin Terjadwal:** Menambahkan `python manage.py run_maintenance` (pembersihan berkas `ReportRun` kedaluwarsa + verifikasi deletion ledger) dengan jadwal berkala bawaan di `run_import_worker`.
+- **Kerapihan Deploy, Dependensi & Dokumentasi:** Memisahkan `requirements-dev.txt` dari `requirements.txt` produksi, memindahkan `collectstatic` ke tahap build `Dockerfile`, menyinkronkan `.env.example`/`README.md`, serta mengarsipkan 28 laporan sprint historis S1–S7 ke `docs/archive/`.
+
 ## [v0.8.2] — 2026-12-01 (P07.2 — Final Security Remediation, Concurrency Hardening & Release Acceptance)
 ### Diperbaiki & Diperkeras
 - **UI/UX Collapsible Accordion Sidebar (`templates/base.html`, `static/css/sijara.css`, `static/js/sidebar.js`):** Mendesain ulang navigasi Portal Puskesmas menjadi 6 grup akordeon lipat (Dashboard Utama langsung aktif + 5 grup *single-open* dengan ikon Lucide inline, *auto-expand* pada halaman aktif, aksesibilitas keyboard/ARIA, serta *drawer* responsif mobile `<768px` tanpa mengubah rute maupun RBAC; Portal Sekolah tetap terisolasi).

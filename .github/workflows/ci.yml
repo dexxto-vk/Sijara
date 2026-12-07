@@ -55,8 +55,7 @@ jobs:
           echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
           /usr/lib/postgresql/16/bin/pg_dump --version
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install ruff bandit pip-audit psutil selenium
+          pip install -r requirements-dev.txt
 
       - name: Verify shell pipefail propagation with tee
         run: |

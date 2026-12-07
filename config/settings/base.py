@@ -1,4 +1,4 @@
-"""Base settings for SIJARA modular monolith (v0.8.2)."""
+"""Base settings for SIJARA modular monolith (v0.9.0)."""
 import json
 import os
 from pathlib import Path
