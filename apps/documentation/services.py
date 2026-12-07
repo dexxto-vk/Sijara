@@ -1,10 +1,14 @@
-"""Follow-up documentation services, strict private file validation (Pillow + pypdf), and separate sanitized school copies."""
+"""Follow-up documentation services, strict private file validation (Pillow + pypdf), AES-256-GCM at-rest encryption, and separate sanitized school copies."""
 import datetime
 import hashlib
+import hmac
 import io
+import os
 import uuid
 from pathlib import Path
 
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
@@ -17,11 +21,14 @@ from reportlab.pdfgen import canvas
 from apps.accounts.models import User
 from apps.audit.services import record_audit
 from apps.cases.models import FollowUpCase, ReferralRecord
+from apps.core.security import resolve_safe_private_path
 from apps.documentation.models import CaseDocument, FollowUpRecord, Visibility
 from apps.schools.selectors import authorized_school_ids
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
 MAX_PDF_BYTES = 10 * 1024 * 1024   # 10 MB
+MAX_IMAGE_PIXELS = 25_000_000      # 25 MP decompression-bomb guard
+DOC_ENVELOPE_PREFIX = b"SIJARA_DOC_V1:"
 
 ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 ALLOWED_PDF_EXTS = {".pdf"}
@@ -55,11 +62,17 @@ def validate_attachment_file(*, file_bytes: bytes, original_filename: str) -> tu
             raise ValidationError("Signature berkas gambar tidak cocok (berkas rusak atau disamarkan).")
         try:
             with Image.open(io.BytesIO(file_bytes)) as img:
+                if (img.width * img.height) > MAX_IMAGE_PIXELS:
+                    raise ValidationError("Resolusi gambar melebihi batas keamanan maksimum (25 megapiksel).")
                 img.verify()
             with Image.open(io.BytesIO(file_bytes)) as img2:
+                if (img2.width * img2.height) > MAX_IMAGE_PIXELS:
+                    raise ValidationError("Resolusi gambar melebihi batas keamanan maksimum (25 megapiksel).")
                 img2.load()
                 fmt = (img2.format or "").upper()
-        except (UnidentifiedImageError, OSError, SyntaxError) as exc:
+        except ValidationError:
+            raise
+        except (UnidentifiedImageError, Image.DecompressionBombError, OSError, SyntaxError) as exc:
             raise ValidationError(f"Berkas gambar tidak valid: {exc}") from exc
 
         if fmt == "JPEG":
@@ -130,14 +143,61 @@ def _generate_sanitized_school_pdf(*, case: FollowUpCase, summary_text: str, aut
     return buf.getvalue()
 
 
-def _store_private_bytes(*, case: FollowUpCase, file_bytes: bytes, ext: str) -> str:
+def _derive_doc_key(raw_key: str) -> bytes:
+    return hmac.new(raw_key.encode("utf-8"), b"sijara:case-doc-aes256gcm:v1", hashlib.sha256).digest()
+
+
+def _encrypt_document_bytes(plain_bytes: bytes) -> bytes:
+    """Encrypt private case document payload at rest using AES-256-GCM (SIJARA_DOC_V1)."""
+    key_id = (getattr(settings, "ARCHIVE_ENCRYPTION_KEY_ID", "ak1") or "ak1").strip()
+    raw_key = getattr(settings, "ARCHIVE_ENCRYPTION_KEY", "") or settings.SECRET_KEY
+    nonce = os.urandom(12)
+    aad = f"SIJARA_DOC_V1:{key_id}".encode("utf-8")
+    ct = AESGCM(_derive_doc_key(raw_key)).encrypt(nonce, plain_bytes, aad)
+    return DOC_ENVELOPE_PREFIX + key_id.encode("ascii") + b":" + nonce + ct
+
+
+def _decrypt_document_bytes(stored_bytes: bytes) -> bytes:
+    """Decrypt SIJARA_DOC_V1 envelope (supports key rotation) with seamless fallback for legacy plaintext files."""
+    if not stored_bytes.startswith(DOC_ENVELOPE_PREFIX):
+        return stored_bytes
+    rest = stored_bytes[len(DOC_ENVELOPE_PREFIX):]
+    sep_idx = rest.find(b":")
+    if sep_idx <= 0 or len(rest) < sep_idx + 1 + 12 + 16:
+        raise ValidationError("Format enkripsi berkas dokumen privat tidak valid.")
+    key_id = rest[:sep_idx].decode("ascii", errors="strict")
+    body = rest[sep_idx + 1:]
+    nonce, ct = body[:12], body[12:]
+    aad = f"SIJARA_DOC_V1:{key_id}".encode("utf-8")
+
+    candidates = [getattr(settings, "ARCHIVE_ENCRYPTION_KEY", "") or settings.SECRET_KEY]
+    prev_raw = getattr(settings, "ARCHIVE_ENCRYPTION_KEY_PREVIOUS", "") or ""
+    for item in prev_raw.split(","):
+        item = item.strip()
+        if item:
+            candidates.append(item)
+
+    for cand in candidates:
+        try:
+            return AESGCM(_derive_doc_key(cand)).decrypt(nonce, ct, aad)
+        except InvalidTag:
+            continue
+    raise ValidationError("Gagal mendekripsi dokumen privat (kunci tidak cocok atau berkas rusak).")
+
+
+def _store_private_bytes(*, case: FollowUpCase, file_bytes: bytes, ext: str) -> tuple[str, Path]:
     root = Path(settings.PRIVATE_STORAGE_ROOT)
     rel_dir = Path("case_documents") / case.case_code
     abs_dir = root / rel_dir
     abs_dir.mkdir(parents=True, exist_ok=True)
     rel_path = rel_dir / f"{uuid.uuid4().hex}{ext}"
-    (root / rel_path).write_bytes(file_bytes)
-    return rel_path.as_posix()
+    abs_path = root / rel_path
+    abs_path.write_bytes(_encrypt_document_bytes(file_bytes))
+    try:
+        os.chmod(abs_path, 0o600)
+    except OSError:
+        pass
+    return rel_path.as_posix(), abs_path
 
 
 @transaction.atomic
@@ -204,45 +264,54 @@ def upload_case_document(
     related_referral: ReferralRecord | None = None,
     replaces_document: CaseDocument | None = None,
 ) -> CaseDocument:
-    """Upload validated private attachment. Always defaults to HEALTHCARE_ONLY and preserves previous versions."""
+    """Upload validated private attachment. Always defaults to HEALTHCARE_ONLY, encrypts at rest, and preserves previous versions."""
     if not actor or not actor.is_puskesmas_staff:
         raise PermissionDenied("Hanya staf Puskesmas yang dapat mengunggah dokumen kasus.")
 
+    if replaces_document is not None and replaces_document.case_id != case.id:
+        raise ValidationError("Dokumen yang digantikan tidak berasal dari kasus yang sama.")
+    if related_follow_up is not None and related_follow_up.case_id != case.id:
+        raise ValidationError("Catatan tindak lanjut yang ditautkan tidak berasal dari kasus yang sama.")
+    if related_referral is not None and related_referral.case_id != case.id:
+        raise ValidationError("Catatan rujukan yang ditautkan tidak berasal dari kasus yang sama.")
+
     ext, mime = validate_attachment_file(file_bytes=file_bytes, original_filename=original_filename)
-    rel_path = _store_private_bytes(case=case, file_bytes=file_bytes, ext=ext)
+    rel_path, abs_path = _store_private_bytes(case=case, file_bytes=file_bytes, ext=ext)
     digest = hashlib.sha256(file_bytes).hexdigest()
 
-    if replaces_document is not None:
-        if replaces_document.case_id != case.id:
-            raise ValidationError("Dokumen yang digantikan tidak berasal dari kasus yang sama.")
-        replaces_document.is_current = False
-        replaces_document.save(update_fields=["is_current"])
+    try:
+        if replaces_document is not None:
+            replaces_document.is_current = False
+            replaces_document.save(update_fields=["is_current"])
 
-    doc = CaseDocument.objects.create(
-        case=case,
-        related_follow_up=related_follow_up,
-        related_referral=related_referral,
-        original_filename=Path(original_filename).name[:255],
-        stored_relative_path=rel_path,
-        mime_type=mime,
-        file_extension=ext,
-        file_size=len(file_bytes),
-        sha256_hash=digest,
-        description=(description or "").strip(),
-        visibility=Visibility.HEALTHCARE_ONLY,
-        is_sanitized_school_copy=False,
-        replaces_document=replaces_document,
-        is_current=True,
-        uploaded_by=actor,
-    )
-    record_audit(
-        actor=actor,
-        action="document.replaced" if replaces_document else "document.uploaded",
-        object_type="CaseDocument",
-        object_id=doc.id,
-        summary=f"Mengunggah lampiran privat {doc.document_code} ({doc.original_filename}) pada {case.case_code}",
-    )
-    return doc
+        doc = CaseDocument.objects.create(
+            case=case,
+            related_follow_up=related_follow_up,
+            related_referral=related_referral,
+            original_filename=Path(original_filename).name[:255],
+            stored_relative_path=rel_path,
+            mime_type=mime,
+            file_extension=ext,
+            file_size=len(file_bytes),
+            sha256_hash=digest,
+            description=(description or "").strip(),
+            visibility=Visibility.HEALTHCARE_ONLY,
+            is_sanitized_school_copy=False,
+            replaces_document=replaces_document,
+            is_current=True,
+            uploaded_by=actor,
+        )
+        record_audit(
+            actor=actor,
+            action="document.replaced" if replaces_document else "document.uploaded",
+            object_type="CaseDocument",
+            object_id=doc.id,
+            summary=f"Mengunggah lampiran privat {doc.document_code} ({doc.original_filename}) pada {case.case_code}",
+        )
+        return doc
+    except Exception:
+        abs_path.unlink(missing_ok=True)
+        raise
 
 
 @transaction.atomic
@@ -269,6 +338,8 @@ def create_authorized_school_copy(
         )
     if not (reason or "").strip():
         raise ValidationError("Alasan otorisasi visibilitas sekolah wajib diisi.")
+    if source_document is not None and source_document.case_id != case.id:
+        raise ValidationError("Dokumen sumber tidak berasal dari kasus yang sama.")
 
     if sanitized_file_bytes is not None:
         ext, mime = validate_attachment_file(
@@ -286,35 +357,39 @@ def create_authorized_school_copy(
         ext, mime = validate_attachment_file(file_bytes=final_bytes, original_filename="arahan_sekolah.pdf")
         fname = f"arahan_sekolah_{case.case_code}.pdf"
 
-    rel_path = _store_private_bytes(case=case, file_bytes=final_bytes, ext=ext)
+    rel_path, abs_path = _store_private_bytes(case=case, file_bytes=final_bytes, ext=ext)
     digest = hashlib.sha256(final_bytes).hexdigest()
 
-    doc = CaseDocument.objects.create(
-        case=case,
-        source_document=source_document,
-        original_filename=fname[:255],
-        stored_relative_path=rel_path,
-        mime_type=mime,
-        file_extension=ext,
-        file_size=len(final_bytes),
-        sha256_hash=digest,
-        description=(summary_text or f"Salinan tersanitasi untuk koordinasi {case.school.name}").strip()[:255],
-        visibility=Visibility.AUTHORIZED_SCHOOL_VIEW,
-        is_sanitized_school_copy=True,
-        is_current=True,
-        visibility_authorized_by=actor,
-        visibility_authorized_at=timezone.now(),
-        visibility_reason=reason.strip()[:255],
-        uploaded_by=actor,
-    )
-    record_audit(
-        actor=actor,
-        action="document.school_copy_authorized",
-        object_type="CaseDocument",
-        object_id=doc.id,
-        summary=f"Menerbitkan salinan sekolah tersanitasi {doc.document_code} untuk {case.case_code} ({case.school.name})",
-    )
-    return doc
+    try:
+        doc = CaseDocument.objects.create(
+            case=case,
+            source_document=source_document,
+            original_filename=fname[:255],
+            stored_relative_path=rel_path,
+            mime_type=mime,
+            file_extension=ext,
+            file_size=len(final_bytes),
+            sha256_hash=digest,
+            description=(summary_text or f"Salinan tersanitasi untuk koordinasi {case.school.name}").strip()[:255],
+            visibility=Visibility.AUTHORIZED_SCHOOL_VIEW,
+            is_sanitized_school_copy=True,
+            is_current=True,
+            visibility_authorized_by=actor,
+            visibility_authorized_at=timezone.now(),
+            visibility_reason=reason.strip()[:255],
+            uploaded_by=actor,
+        )
+        record_audit(
+            actor=actor,
+            action="document.school_copy_authorized",
+            object_type="CaseDocument",
+            object_id=doc.id,
+            summary=f"Menerbitkan salinan sekolah tersanitasi {doc.document_code} untuk {case.case_code} ({case.school.name})",
+        )
+        return doc
+    except Exception:
+        abs_path.unlink(missing_ok=True)
+        raise
 
 
 def can_access_document(*, user: User, doc: CaseDocument) -> bool:
@@ -336,8 +411,16 @@ def can_access_document(*, user: User, doc: CaseDocument) -> bool:
 def read_private_document_bytes(*, user: User, doc: CaseDocument) -> bytes:
     if not can_access_document(user=user, doc=doc):
         raise PermissionDenied("Anda tidak memiliki izin mengunduh dokumen ini.")
-    root = Path(settings.PRIVATE_STORAGE_ROOT).resolve()
-    target = (root / doc.stored_relative_path).resolve()
-    if not str(target).startswith(str(root)) or not target.exists():
+    target = resolve_safe_private_path(doc.stored_relative_path)
+    if not target.exists():
         raise ValidationError("Berkas dokumen tidak ditemukan di penyimpanan privat.")
-    return target.read_bytes()
+    plain_bytes = _decrypt_document_bytes(target.read_bytes())
+    record_audit(
+        actor=user,
+        action="document.downloaded",
+        object_type="CaseDocument",
+        object_id=doc.id,
+        summary=f"Mengunduh dokumen privat {doc.document_code} ({doc.original_filename}) pada {doc.case.case_code}",
+        metadata={"visibility": doc.visibility, "is_sanitized_school_copy": doc.is_sanitized_school_copy},
+    )
+    return plain_bytes

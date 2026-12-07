@@ -341,13 +341,22 @@ def _parse_consent_from_row(raw_consent: str) -> str:
     return ScreeningRecord.ConsentStatus.UNKNOWN
 
 
+_RAW_NIK_16_RE = re.compile(r"^\d{16}$")
+
+
 def _sanitize_raw_row_for_staging(raw: dict, nik_col: str | None) -> dict:
-    """Ensure NO plaintext NIK is ever stored in ImportRow.raw_data."""
-    sanitized = dict(raw)
-    if nik_col and nik_col in sanitized:
-        val = sanitized[nik_col]
-        nik_clean, _ = normalize_nik(val)
-        sanitized[nik_col] = mask_nik(nik_clean) if nik_clean else ("-" if str(val).strip() in ("-", "") else "[INVALID_NIK]")
+    """Ensure NO plaintext 16-digit NIK is ever stored in ImportRow.raw_data (mapped or unmapped),
+    while preserving non-NIK values if a column was mis-mapped so remapping never loses data."""
+    sanitized = {}
+    for col, val in raw.items():
+        s = "" if val is None else str(val).strip()
+        if col == nik_col:
+            nik_clean, _ = normalize_nik(val)
+            sanitized[col] = mask_nik(nik_clean) if nik_clean else s
+        elif _RAW_NIK_16_RE.match(s):
+            sanitized[col] = mask_nik(s)
+        else:
+            sanitized[col] = val
     return sanitized
 
 
@@ -819,6 +828,7 @@ def commit_import_batch(
         )
 
     created_count = 0
+    batch_participants_by_nik_hash: dict[str, Participant] = {}
     for row in batch.rows.all():
         nd = row.normalized_data
 
@@ -928,38 +938,52 @@ def commit_import_batch(
             should_create_new = True
 
         nik_plain = decrypt_nik(nd["nik_encrypted"]) if nd.get("nik_encrypted") else None
+        nik_hash_val = nd.get("nik_hash")
 
         if should_create_new:
-            school = School.objects.get(id=nd["school_id"])
-            dob, _ = parse_flexible_date(nd.get("dob"))
-            p = create_participant_with_enrollment(
-                actor=actor,
-                full_name=nd["full_name"],
-                school=school,
-                grade=nd.get("grade"),
-                nik_plain=nik_plain,
-                nisn=nd.get("nisn"),
-                dob=dob,
-                age_years=nd.get("age_years"),
-                sex=nd.get("sex"),
-                address_text=nd.get("address_text") or "",
-                kelurahan=nd.get("kelurahan") or "",
-                kecamatan=nd.get("kecamatan") or "",
-                phone=nd.get("phone") or "",
-                source_type=Participant.SourceType.IMPORT,
-                source_batch_code=batch.batch_code,
+            in_batch_existing = (
+                batch_participants_by_nik_hash.get(nik_hash_val)
+                if nik_hash_val
+                else None
             )
-            row.created_participant = p
-            target_participant = p
-            ImportBatchEffect.objects.create(
-                batch=batch, row=row, effect_type=ImportBatchEffect.EffectType.CREATE_PARTICIPANT, object_id=p.id,
-            )
-            enr = p.current_enrollment
-            if enr:
-                ImportBatchEffect.objects.create(
-                    batch=batch, row=row, effect_type=ImportBatchEffect.EffectType.CREATE_ENROLLMENT, object_id=enr.id,
+            if in_batch_existing is None and nik_hash_val:
+                in_batch_existing = Participant.objects.filter(nik_hash=nik_hash_val).first()
+
+            if in_batch_existing is not None:
+                target_participant = in_batch_existing
+            else:
+                school = School.objects.get(id=nd["school_id"])
+                dob, _ = parse_flexible_date(nd.get("dob"))
+                p = create_participant_with_enrollment(
+                    actor=actor,
+                    full_name=nd["full_name"],
+                    school=school,
+                    grade=nd.get("grade"),
+                    nik_plain=nik_plain,
+                    nisn=nd.get("nisn"),
+                    dob=dob,
+                    age_years=nd.get("age_years"),
+                    sex=nd.get("sex"),
+                    address_text=nd.get("address_text") or "",
+                    kelurahan=nd.get("kelurahan") or "",
+                    kecamatan=nd.get("kecamatan") or "",
+                    phone=nd.get("phone") or "",
+                    source_type=Participant.SourceType.IMPORT,
+                    source_batch_code=batch.batch_code,
                 )
-            created_count += 1
+                if p.nik_hash:
+                    batch_participants_by_nik_hash[p.nik_hash] = p
+                row.created_participant = p
+                target_participant = p
+                ImportBatchEffect.objects.create(
+                    batch=batch, row=row, effect_type=ImportBatchEffect.EffectType.CREATE_PARTICIPANT, object_id=p.id,
+                )
+                enr = p.current_enrollment
+                if enr:
+                    ImportBatchEffect.objects.create(
+                        batch=batch, row=row, effect_type=ImportBatchEffect.EffectType.CREATE_ENROLLMENT, object_id=enr.id,
+                    )
+                created_count += 1
         elif (
             (row.state == ImportRow.State.VALID and row.candidate_participant is not None)
             or (row.state == ImportRow.State.NEEDS_REVIEW and row.review_decision == ImportRow.ReviewDecision.MERGE_EXISTING)
@@ -1097,20 +1121,29 @@ def rollback_import_batch(*, actor, batch: ImportBatch, reason: str = "") -> int
             f"Rollback diblokir: {protected} baris pada {batch.batch_code} sudah memiliki catatan tindak lanjut/klinis terkait."
         )
 
+    from apps.cases.models import FollowUpCase
+    from apps.screening.models import RiskIndicator, ScoringExecution, ScreeningResult
+
     effects = list(batch.effects.filter(reverted=False).order_by("-created_at"))
     batch_screening_ids = {e.object_id for e in effects if e.effect_type == ImportBatchEffect.EffectType.CREATE_SCREENING}
     batch_target_member_ids = {e.object_id for e in effects if e.effect_type == ImportBatchEffect.EffectType.CREATE_TARGET_MEMBER}
 
     # Pre-check real DB dependencies before mutating anything
+    if batch_screening_ids and FollowUpCase.objects.filter(source_screening_id__in=batch_screening_ids).exists():
+        raise ValidationError(
+            f"Rollback diblokir: catatan skrining pada {batch.batch_code} sudah memiliki kasus tindak lanjut (FollowUpCase) terkait."
+        )
+
     for eff in effects:
         if eff.effect_type == ImportBatchEffect.EffectType.CREATE_PARTICIPANT:
             p = Participant.objects.filter(id=eff.object_id).first()
             if p:
                 other_screenings = p.screening_records.exclude(id__in=batch_screening_ids).exists()
                 other_targets = p.target_memberships.exclude(id__in=batch_target_member_ids).exists()
-                if other_screenings or other_targets:
+                has_cases = p.follow_up_cases.exists()
+                if other_screenings or other_targets or has_cases:
                     raise ValidationError(
-                        f"Rollback diblokir: peserta {p.sijara_id} sudah memiliki catatan skrining atau target sasaran lain di luar batch ini."
+                        f"Rollback diblokir: peserta {p.sijara_id} sudah memiliki catatan skrining, kasus tindak lanjut, atau target sasaran lain di luar batch ini."
                     )
 
     reverted = 0
@@ -1132,6 +1165,10 @@ def rollback_import_batch(*, actor, batch: ImportBatch, reason: str = "") -> int
         snap = eff.before_snapshot or {}
         if eff.effect_type == ImportBatchEffect.EffectType.CREATE_SCREENING:
             ImportRow.objects.filter(created_screening_id=eff.object_id).update(created_screening=None)
+            # Clean up PROTECT-ed child scoring artifacts before deleting ScreeningRecord
+            RiskIndicator.objects.filter(screening_id=eff.object_id).delete()
+            ScoringExecution.objects.filter(screening_id=eff.object_id).delete()
+            ScreeningResult.objects.filter(screening_id=eff.object_id).delete()
             deleted, _ = ScreeningRecord.objects.filter(id=eff.object_id).delete()
             reverted += deleted
         elif eff.effect_type == ImportBatchEffect.EffectType.CREATE_TARGET_MEMBER:

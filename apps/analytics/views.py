@@ -1,10 +1,12 @@
 """Views for Puskesmas Master Analytics Dashboard, Coverage, Risk & Case Analytics, Data Quality, Custom Report Builder, Export Center, and Private Downloads."""
+import io
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db.models import Q
-from django.http import HttpResponse
+from django.http import FileResponse
 from django.shortcuts import get_object_or_404, redirect, render
 
 from apps.accounts.models import User
@@ -333,7 +335,11 @@ def download_report_run_view(request, report_id):
     """Private authorization-controlled download endpoint (/analitik/laporan/<id>/unduh/)."""
     run = get_object_or_404(ReportRun, id=report_id)
     payload, content_type, filename = read_report_run_file(user=request.user, report_run=run)
-    resp = HttpResponse(payload, content_type=content_type)
-    resp["Content-Disposition"] = f'attachment; filename="{filename}"'
+    resp = FileResponse(
+        io.BytesIO(payload),
+        as_attachment=True,
+        filename=filename,
+        content_type=content_type,
+    )
     resp["X-Content-Type-Options"] = "nosniff"
     return resp

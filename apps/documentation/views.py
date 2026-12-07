@@ -1,9 +1,11 @@
 """Views for Follow-up Documentation, Private Document Management, Sanitized School Copies, and Authorized Downloads."""
+import io
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
-from django.http import HttpResponse
+from django.http import FileResponse
 from django.shortcuts import get_object_or_404, redirect, render
 
 from apps.accounts.models import User
@@ -136,7 +138,11 @@ def download_document_view(request, doc_id):
     """Authorization-controlled private document download endpoint (prevents IDOR & unauthorized teacher downloads)."""
     doc = get_object_or_404(CaseDocument.objects.select_related("case", "case__school"), id=doc_id)
     payload = read_private_document_bytes(user=request.user, doc=doc)
-    resp = HttpResponse(payload, content_type=doc.mime_type)
-    resp["Content-Disposition"] = f'attachment; filename="{doc.original_filename}"'
+    resp = FileResponse(
+        io.BytesIO(payload),
+        as_attachment=True,
+        filename=doc.original_filename,
+        content_type=doc.mime_type,
+    )
     resp["X-Content-Type-Options"] = "nosniff"
     return resp

@@ -18,6 +18,7 @@ from apps.analytics.permissions import can_download_report_run, validate_fields_
 from apps.analytics.report_builder import build_report_rows
 from apps.analytics.selectors import SIMULATION_REPORT_LABEL, is_analytics_simulation_mode
 from apps.audit.services import record_audit
+from apps.core.security import resolve_safe_private_path
 
 
 def _render_csv(headers: list[str], rows: list[list[str]], *, sim_banner: str, report_code: str, period_label: str) -> bytes:
@@ -85,7 +86,7 @@ def _render_pdf(
     )
     y -= 20
 
-    col_count = max(len(headers), 1)
+    col_count = max(min(len(headers), 10), 1)
     col_w = min((width - 72) / col_count, 135)
 
     def draw_header_row(curr_y):
@@ -96,7 +97,7 @@ def _render_pdf(
 
     y = draw_header_row(y)
     c.setFont("Helvetica", 8)
-    for r in rows[:250]:
+    for r in rows:
         if y < 48:
             c.showPage()
             y = height - 42
@@ -109,6 +110,17 @@ def _render_pdf(
         for idx, val in enumerate(r[:10]):
             c.drawString(36 + idx * col_w, y, str(val)[:24])
         y -= 12
+
+    if len(headers) > 10:
+        if y < 48:
+            c.showPage()
+            y = height - 42
+        c.setFont("Helvetica-Oblique", 8)
+        c.drawString(
+            36,
+            y - 6,
+            f"Catatan: PDF menampilkan 10 kolom pertama (+{len(headers) - 10} kolom lainnya). Gunakan CSV/XLSX untuk seluruh kolom.",
+        )
 
     c.save()
     return buf.getvalue()
@@ -226,9 +238,8 @@ def read_report_run_file(*, user: User, report_run: ReportRun) -> tuple[bytes, s
     if not can_download_report_run(user, report_run):
         raise PermissionDenied("Anda tidak memiliki izin mengunduh laporan ini.")
 
-    root = Path(settings.PRIVATE_STORAGE_ROOT).resolve()
-    target = (root / report_run.stored_relative_path).resolve()
-    if not str(target).startswith(str(root)) or not target.exists():
+    target = resolve_safe_private_path(report_run.stored_relative_path)
+    if not target.exists():
         raise ValidationError("Berkas laporan tidak ditemukan di penyimpanan privat.")
 
     payload = target.read_bytes()
