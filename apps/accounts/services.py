@@ -1,29 +1,42 @@
 """Service layer for registration, login throttling, Admin approval/rejection/deactivation, and RBAC governance."""
-from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.audit.services import record_audit
+from apps.core.security import is_rate_limited, record_rate_limit_hit, reset_rate_limit
 from apps.schools.models import School, SchoolMembership
 
 LOGIN_MAX_ATTEMPTS = 5
+LOGIN_ACCOUNT_MAX_ATTEMPTS = 10
 LOGIN_LOCKOUT_SECONDS = 600
 
 
-def _throttle_key(ip_addr: str, email: str) -> str:
-    return f"sijara:login_fail:{ip_addr}:{(email or '').lower().strip()}"
+def _throttle_pair_id(ip_addr: str, email: str) -> str:
+    return f"{ip_addr}:{(email or '').lower().strip()}"
+
+
+def _throttle_account_id(email: str) -> str:
+    return (email or "").lower().strip()
 
 
 def is_login_throttled(ip_addr: str, email: str) -> bool:
-    return (cache.get(_throttle_key(ip_addr, email)) or 0) >= LOGIN_MAX_ATTEMPTS
+    pair_blocked = is_rate_limited("login_fail", _throttle_pair_id(ip_addr, email), max_attempts=LOGIN_MAX_ATTEMPTS)
+    acct_id = _throttle_account_id(email)
+    acct_blocked = bool(acct_id) and is_rate_limited(
+        "login_fail_acct", acct_id, max_attempts=LOGIN_ACCOUNT_MAX_ATTEMPTS
+    )
+    return pair_blocked or acct_blocked
 
 
 def record_failed_login(ip_addr: str, email: str) -> int:
-    key = _throttle_key(ip_addr, email)
-    attempts = (cache.get(key) or 0) + 1
-    cache.set(key, attempts, timeout=LOGIN_LOCKOUT_SECONDS)
+    attempts = record_rate_limit_hit(
+        "login_fail", _throttle_pair_id(ip_addr, email), window_seconds=LOGIN_LOCKOUT_SECONDS
+    )
+    acct_id = _throttle_account_id(email)
+    if acct_id:
+        record_rate_limit_hit("login_fail_acct", acct_id, window_seconds=LOGIN_LOCKOUT_SECONDS)
     record_audit(
         actor=None,
         action="auth.login_failed",
@@ -34,7 +47,10 @@ def record_failed_login(ip_addr: str, email: str) -> int:
 
 
 def clear_failed_login(ip_addr: str, email: str) -> None:
-    cache.delete(_throttle_key(ip_addr, email))
+    reset_rate_limit("login_fail", _throttle_pair_id(ip_addr, email))
+    acct_id = _throttle_account_id(email)
+    if acct_id:
+        reset_rate_limit("login_fail_acct", acct_id)
 
 
 @transaction.atomic

@@ -184,10 +184,14 @@ def logout_via_browser(driver: webdriver.Chrome) -> None:
 
 
 def extract_teacher_chart_payload(page_source: str) -> dict:
-    """Extract the teacher_chart_json object rendered in templates/portal_guru/module.html."""
-    match = re.search(r"const\s+d\s*=\s*(\{.*?\});", page_source, flags=re.DOTALL)
+    """Extract the json_script teacher_chart_data object rendered in templates/portal_guru/module.html."""
+    match = re.search(
+        r'<script[^>]*id="sijara-teacher-chart-data"[^>]*>(.*?)</script>',
+        page_source,
+        flags=re.DOTALL,
+    )
     if not match:
-        raise AssertionError("teacher_chart_json ('const d = {...};') tidak ditemukan pada halaman Portal Guru.")
+        raise AssertionError("Elemen json_script '#sijara-teacher-chart-data' tidak ditemukan pada halaman Portal Guru.")
     return json.loads(match.group(1))
 
 

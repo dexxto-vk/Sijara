@@ -1,6 +1,4 @@
 """Views for SIJARA auth, Admin Approval Center, and role-scoped dashboards with S3 scoring + S4 case management stats."""
-import json
-
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login, logout
@@ -41,8 +39,19 @@ from apps.screening.selectors import get_dashboard_scoring_stats, visible_teache
 
 
 def _client_ip(request) -> str:
+    """Return client IP safely without trusting client-spoofable X-Forwarded-For unless behind trusted proxies."""
+    remote_addr = (request.META.get("REMOTE_ADDR") or "127.0.0.1").strip()
+    trusted_proxies = int(getattr(settings, "TRUSTED_PROXY_COUNT", 0) or 0)
+    if trusted_proxies <= 0:
+        return remote_addr
     xff = request.META.get("HTTP_X_FORWARDED_FOR")
-    return xff.split(",")[0].strip() if xff else request.META.get("REMOTE_ADDR", "127.0.0.1")
+    if not xff:
+        return remote_addr
+    chain = [part.strip() for part in xff.split(",") if part.strip()]
+    if not chain:
+        return remote_addr
+    idx = max(0, len(chain) - trusted_proxies)
+    return chain[idx]
 
 
 def login_view(request):
@@ -260,17 +269,15 @@ def _guru_school_metrics(user):
     target_total = sum(
         t.effective_target_count for t in TargetSet.objects.filter(school_id__in=school_ids)
     )
-    scoring_stats = get_dashboard_scoring_stats(user=user)
     coordination = visible_teacher_coordination_summary(user=user)
-    coverage_pct = round((scoring_stats["unique_participants"] / target_total) * 100, 1) if target_total > 0 else 0.0
-    return schools, student_count, target_total, scoring_stats, coordination, coverage_pct
+    return schools, student_count, target_total, coordination
 
 
 @require_roles(User.Role.GURU, read_only=True)
 def guru_dashboard(request):
-    schools, student_count, target_total, scoring_stats, coordination, coverage_pct = _guru_school_metrics(request.user)
+    schools, student_count, target_total, coordination = _guru_school_metrics(request.user)
     school_analytics = get_teacher_school_analytics(user=request.user)
-    teacher_chart_json = json.dumps({
+    teacher_chart_data = {
         "anxiety": [
             school_analytics["anxiety_suppressed"]["NORMAL"]["chart_value"],
             school_analytics["anxiety_suppressed"]["RINGAN"]["chart_value"],
@@ -281,7 +288,7 @@ def guru_dashboard(request):
             school_analytics["depression_suppressed"]["RINGAN"]["chart_value"],
             school_analytics["depression_suppressed"]["BERAT"]["chart_value"],
         ],
-    })
+    }
     return render(
         request,
         "portal_guru/module.html",
@@ -289,11 +296,9 @@ def guru_dashboard(request):
             "schools": schools,
             "student_count": student_count,
             "target_total": target_total,
-            "scoring_stats": scoring_stats,
             "coordination": coordination,
             "school_analytics": school_analytics,
-            "teacher_chart_json": teacher_chart_json,
-            "coverage_pct": coverage_pct,
+            "teacher_chart_data": teacher_chart_data,
             "module_title": "Dashboard Sekolah",
             "module_note": "Menampilkan metrik khusus sekolah Anda secara baca-saja dengan proteksi kelompok kecil (n < 5 disamarkan).",
             "active_nav": "guru_dashboard",
@@ -304,7 +309,7 @@ def guru_dashboard(request):
 
 @require_roles(User.Role.GURU, read_only=True)
 def guru_hasil_skrining(request):
-    schools, student_count, target_total, scoring_stats, coordination, coverage_pct = _guru_school_metrics(request.user)
+    schools, student_count, target_total, coordination = _guru_school_metrics(request.user)
     q = (request.GET.get("q") or "").strip()
     safe_rows = visible_teacher_results_sanitized(request.user, query=q)
     return render(
@@ -314,13 +319,11 @@ def guru_hasil_skrining(request):
             "schools": schools,
             "student_count": student_count,
             "target_total": target_total,
-            "scoring_stats": scoring_stats,
             "coordination": coordination,
-            "coverage_pct": coverage_pct,
             "safe_rows": safe_rows,
             "q": q,
             "module_title": "Hasil Skrining",
-            "module_note": "Hasil skrining khusus sekolah Anda tanpa NIK, alamat lengkap, atau detail indikator risiko spesifik.",
+            "module_note": "Status kelengkapan dan koordinasi skrining khusus sekolah Anda tanpa NIK, kategori klinis individual, atau detail indikator risiko spesifik.",
             "active_nav": "guru_hasil",
             "view_mode": "hasil",
         },
@@ -329,7 +332,7 @@ def guru_hasil_skrining(request):
 
 @require_roles(User.Role.GURU, read_only=True)
 def guru_indikator_risiko(request):
-    schools, student_count, target_total, scoring_stats, coordination, coverage_pct = _guru_school_metrics(request.user)
+    schools, student_count, target_total, coordination = _guru_school_metrics(request.user)
     all_rows = visible_teacher_results_sanitized(request.user)
     attention_rows = [r for r in all_rows if r["needs_attention"]]
     return render(
@@ -339,9 +342,7 @@ def guru_indikator_risiko(request):
             "schools": schools,
             "student_count": student_count,
             "target_total": target_total,
-            "scoring_stats": scoring_stats,
             "coordination": coordination,
-            "coverage_pct": coverage_pct,
             "attention_rows": attention_rows,
             "module_title": "Indikator Risiko",
             "module_note": "Status umum siswa yang memerlukan koordinasi dengan Puskesmas tanpa mengungkapkan jenis atau detail risiko klinis.",
@@ -353,7 +354,7 @@ def guru_indikator_risiko(request):
 
 @require_roles(User.Role.GURU, read_only=True)
 def guru_dokumentasi(request):
-    schools, student_count, target_total, scoring_stats, coordination, coverage_pct = _guru_school_metrics(request.user)
+    schools, student_count, target_total, coordination = _guru_school_metrics(request.user)
     return render(
         request,
         "portal_guru/module.html",
@@ -361,9 +362,7 @@ def guru_dokumentasi(request):
             "schools": schools,
             "student_count": student_count,
             "target_total": target_total,
-            "scoring_stats": scoring_stats,
             "coordination": coordination,
-            "coverage_pct": coverage_pct,
             "module_title": "Dokumentasi Tindak Lanjut",
             "module_note": "Hanya menampilkan salinan dokumen tersanitasi yang secara resmi diotorisasi Puskesmas untuk sekolah Anda.",
             "active_nav": "guru_dokumentasi",
@@ -411,7 +410,7 @@ def mfa_enroll_view(request):
             msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
             messages.error(request, msg)
 
-    data = begin_mfa_enrollment(user=request.user)
+    data = begin_mfa_enrollment(user=request.user, reuse_existing_pending=True)
     return render(
         request,
         "accounts/mfa_enroll.html",

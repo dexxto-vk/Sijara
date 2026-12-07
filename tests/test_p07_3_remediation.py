@@ -474,7 +474,11 @@ def test_p07_3_real_routes_mfa_mmys_chart_privacy_and_navbar_logos():
     ghtml = rg.content.decode()
     assert "&lt;5 (disamarkan demi privasi)" in ghtml
     assert "Disamarkan demi privasi" in ghtml
-    m = re.search(r"const\s+d\s*=\s*(\{.*?\});", ghtml, flags=re.DOTALL)
+    m = re.search(
+        r'<script[^>]*id="sijara-teacher-chart-data"[^>]*>(.*?)</script>',
+        ghtml,
+        flags=re.DOTALL,
+    )
     assert m is not None
     chart_payload = json.loads(m.group(1))
     assert chart_payload["anxiety"] == [None, 0, None]

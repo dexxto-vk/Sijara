@@ -74,9 +74,13 @@ def is_rate_limited(namespace: str, identifier: str, *, max_attempts: int) -> bo
 
 def record_rate_limit_hit(namespace: str, identifier: str, *, window_seconds: int) -> int:
     key = f"sijara:rl:{namespace}:{identifier}"
-    attempts = (cache.get(key) or 0) + 1
-    cache.set(key, attempts, timeout=window_seconds)
-    return attempts
+    if cache.add(key, 1, timeout=window_seconds):
+        return 1
+    try:
+        return int(cache.incr(key))
+    except ValueError:
+        cache.set(key, 1, timeout=window_seconds)
+        return 1
 
 
 def reset_rate_limit(namespace: str, identifier: str) -> None:

@@ -286,7 +286,7 @@ def record_screening_encounter(
         object_id=rec.id,
         summary=f"Mencatat skrining {rec.screening_code} untuk {participant.sijara_id} ({instrument_code})",
     )
-    if rec.raw_responses:
+    if rec.raw_responses and rec.consent_status != ScreeningRecord.ConsentStatus.DECLINED:
         from apps.screening.services import score_screening_record
 
         score_screening_record(screening=rec, actor=actor, execution_source=source)

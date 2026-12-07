@@ -321,14 +321,23 @@ def resolve_school_by_name(raw_school: str, npsn: str | None = None) -> School |
     return None
 
 
+_CONSENT_DECLINED_RE = re.compile(
+    r"\b(tidak\s+bersedia|tidak\s+setuju|menolak|tolak|declined|refused|no|tidak)\b"
+)
+_CONSENT_OBTAINED_RE = re.compile(
+    r"\b(bersedia|setuju|ya|iya|yes|obtained|agreed)\b"
+)
+
+
 def _parse_consent_from_row(raw_consent: str) -> str:
     s = (raw_consent or "").strip().lower()
     if not s:
         return ScreeningRecord.ConsentStatus.UNKNOWN
-    if any(tok in s for tok in ("bersedia", "setuju", "ya", "obtained")):
-        return ScreeningRecord.ConsentStatus.OBTAINED
-    if any(tok in s for tok in ("tidak bersedia", "menolak", "tolak", "declined")):
+    # Check explicit refusal/negation BEFORE affirmative tokens (word-bounded to avoid matching 'saya' -> 'ya').
+    if _CONSENT_DECLINED_RE.search(s):
         return ScreeningRecord.ConsentStatus.DECLINED
+    if _CONSENT_OBTAINED_RE.search(s):
+        return ScreeningRecord.ConsentStatus.OBTAINED
     return ScreeningRecord.ConsentStatus.UNKNOWN
 
 

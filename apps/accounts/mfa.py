@@ -1,6 +1,8 @@
 """RFC 6238 TOTP MFA service for privileged accounts (ADMIN & PJ_KESWA) with AES-256-GCM secret encryption, pending-device isolation, per-user session_version revocation, single-use hashed recovery codes, replay prevention, and rate limiting."""
 import base64
+import datetime
 import hashlib
+import hmac
 import os
 import secrets
 import time
@@ -73,25 +75,49 @@ def is_privileged_user(user: User) -> bool:
     )
 
 
-def is_mfa_throttled(user: User, ip_addr: str) -> bool:
-    return is_rate_limited("mfa_verify", f"{user.id}:{ip_addr}", max_attempts=MFA_MAX_ATTEMPTS)
+def _mfa_throttle_identifier(user: User) -> str:
+    """Key MFA throttling strictly on user.id so rotating IPs/X-Forwarded-For can never bypass lockout."""
+    return str(user.id)
+
+
+def is_mfa_throttled(user: User, ip_addr: str = "") -> bool:
+    return is_rate_limited("mfa_verify", _mfa_throttle_identifier(user), max_attempts=MFA_MAX_ATTEMPTS)
 
 
 @transaction.atomic
-def begin_mfa_enrollment(*, user: User) -> dict:
+def begin_mfa_enrollment(*, user: User, reuse_existing_pending: bool = False) -> dict:
     """
     Create or refresh a PENDING TOTP enrollment secret without ever modifying or deactivating
     an existing active confirmed MFA device until the new device is verified.
+    When reuse_existing_pending=True (used by GET /mfa/daftar/), an existing recent pending secret
+    (<= 30 min old) is returned without mutating DB state or invalidating a scanned QR code.
     Never logs TOTP secrets or provisioning URIs.
     """
     if not is_privileged_user(user):
         raise PermissionDenied("Pendaftaran MFA hanya berlaku untuk akun ADMIN dan PJ Keswa.")
 
-    plain_secret = pyotp.random_base32()
-    enc_secret, key_id = _encrypt_totp_secret(plain_secret)
     now = timezone.now()
+    issuer = getattr(settings, "MFA_ISSUER_NAME", "SIJARA Puskesmas Cilandak")
 
     device = MFADevice.objects.select_for_update().filter(user=user).first()
+    if (
+        reuse_existing_pending
+        and device is not None
+        and device.pending_secret_encrypted
+        and device.pending_created_at is not None
+        and (now - device.pending_created_at) <= datetime.timedelta(minutes=30)
+    ):
+        plain_secret = _decrypt_totp_secret(device.pending_secret_encrypted)
+        provisioning_uri = pyotp.TOTP(plain_secret).provisioning_uri(name=user.email, issuer_name=issuer)
+        return {
+            "device": device,
+            "secret_display": plain_secret,
+            "provisioning_uri": provisioning_uri,
+        }
+
+    plain_secret = pyotp.random_base32()
+    enc_secret, key_id = _encrypt_totp_secret(plain_secret)
+
     if device is None:
         device = MFADevice.objects.create(
             user=user,
@@ -109,7 +135,6 @@ def begin_mfa_enrollment(*, user: User) -> dict:
         device.pending_created_at = now
         device.save(update_fields=["pending_secret_encrypted", "pending_key_id", "pending_created_at", "updated_at"])
 
-    issuer = getattr(settings, "MFA_ISSUER_NAME", "SIJARA Puskesmas Cilandak")
     totp = pyotp.TOTP(plain_secret)
     provisioning_uri = totp.provisioning_uri(name=user.email, issuer_name=issuer)
 
@@ -164,7 +189,7 @@ def confirm_mfa_enrollment(*, user: User, otp_code: str, ip_addr: str = "127.0.0
     timestep = now_ts // totp.interval
 
     if not totp.verify(cleaned, valid_window=1):
-        attempts = record_rate_limit_hit("mfa_verify", f"{user.id}:{ip_addr}", window_seconds=MFA_LOCKOUT_SECONDS)
+        attempts = record_rate_limit_hit("mfa_verify", _mfa_throttle_identifier(user), window_seconds=MFA_LOCKOUT_SECONDS)
         record_audit(
             actor=user,
             action="mfa.verification_failed",
@@ -175,7 +200,7 @@ def confirm_mfa_enrollment(*, user: User, otp_code: str, ip_addr: str = "127.0.0
         )
         raise ValidationError("Kode OTP tidak valid.")
 
-    reset_rate_limit("mfa_verify", f"{user.id}:{ip_addr}")
+    reset_rate_limit("mfa_verify", _mfa_throttle_identifier(user))
     was_rotation = device.is_confirmed
     device.secret_encrypted = device.pending_secret_encrypted
     device.key_id = device.pending_key_id or device.key_id
@@ -244,13 +269,13 @@ def verify_mfa_token(*, user: User, token: str, ip_addr: str = "127.0.0.1") -> s
         matched_step = None
         for offset in (-1, 0, 1):
             candidate_step = current_step + offset
-            if totp.at(candidate_step * totp.interval) == cleaned:
+            if hmac.compare_digest(totp.at(candidate_step * totp.interval), cleaned):
                 matched_step = candidate_step
                 break
 
         if matched_step is not None:
             if matched_step <= device.last_used_timestep:
-                attempts = record_rate_limit_hit("mfa_verify", f"{user.id}:{ip_addr}", window_seconds=MFA_LOCKOUT_SECONDS)
+                attempts = record_rate_limit_hit("mfa_verify", _mfa_throttle_identifier(user), window_seconds=MFA_LOCKOUT_SECONDS)
                 record_audit(
                     actor=user,
                     action="mfa.verification_failed",
@@ -270,7 +295,7 @@ def verify_mfa_token(*, user: User, token: str, ip_addr: str = "127.0.0.1") -> s
                 raise ValidationError("Kode OTP sudah pernah digunakan. Tunggu kode 30 detik berikutnya.")
             device.last_used_timestep = matched_step
             device.last_verified_at = now_dt
-            reset_rate_limit("mfa_verify", f"{user.id}:{ip_addr}")
+            reset_rate_limit("mfa_verify", _mfa_throttle_identifier(user))
             record_audit(
                 actor=user,
                 action="mfa.verified",
@@ -291,7 +316,7 @@ def verify_mfa_token(*, user: User, token: str, ip_addr: str = "127.0.0.1") -> s
             consumed = MFARecoveryCode.objects.filter(pk=rc.pk, used_at__isnull=True).update(used_at=now_dt)
             if consumed != 1:
                 raise ValidationError("Kode OTP atau kode pemulihan tidak valid.")
-            reset_rate_limit("mfa_verify", f"{user.id}:{ip_addr}")
+            reset_rate_limit("mfa_verify", _mfa_throttle_identifier(user))
             MFADevice.objects.filter(pk=device.pk).update(last_verified_at=now_dt, updated_at=now_dt)
             device.last_verified_at = now_dt
             remaining = MFARecoveryCode.objects.filter(user=user, used_at__isnull=True).count()
@@ -305,7 +330,7 @@ def verify_mfa_token(*, user: User, token: str, ip_addr: str = "127.0.0.1") -> s
             )
             return "recovery_code"
 
-    attempts = record_rate_limit_hit("mfa_verify", f"{user.id}:{ip_addr}", window_seconds=MFA_LOCKOUT_SECONDS)
+    attempts = record_rate_limit_hit("mfa_verify", _mfa_throttle_identifier(user), window_seconds=MFA_LOCKOUT_SECONDS)
     record_audit(
         actor=user,
         action="mfa.verification_failed",

@@ -1,6 +1,4 @@
 """Views for Puskesmas Master Analytics Dashboard, Coverage, Risk & Case Analytics, Data Quality, Custom Report Builder, Export Center, and Private Downloads."""
-import json
-
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -105,7 +103,7 @@ def master_dashboard_view(request):
             "risk": risk,
             "dq": dq,
             "period_label": period_label,
-            "chart_payload_json": json.dumps(chart_payload),
+            "chart_payload": chart_payload,
             "schools": School.objects.filter(active=True),
             "periods": ReportingPeriod.objects.all(),
             "instruments": Instrument.objects.all(),

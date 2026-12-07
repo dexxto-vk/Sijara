@@ -142,6 +142,7 @@ LOGIN_REDIRECT_URL = "accounts:post_login_redirect"
 LOGOUT_REDIRECT_URL = "accounts:login"
 
 # Session & cookie hardening
+TRUSTED_PROXY_COUNT = int(os.environ.get("TRUSTED_PROXY_COUNT", "0"))
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 SESSION_COOKIE_AGE = int(os.environ.get("SESSION_COOKIE_AGE", "28800"))  # 8 hours

@@ -359,6 +359,8 @@ def score_screening_record(
     allow_recalculate: bool = False,
 ) -> ScreeningResult | None:
     """Deterministically score a ScreeningRecord and persist ScreeningResult + RiskIndicator + ScoringExecution."""
+    if screening.consent_status == ScreeningRecord.ConsentStatus.DECLINED:
+        return None
     algo = algorithm or get_active_algorithm(screening.instrument_code)
     if algo is None:
         return None

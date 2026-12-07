@@ -64,10 +64,12 @@
     </div>
   </div>
 </div>
+{{ teacher_chart_data|json_script:"sijara-teacher-chart-data" }}
 <script src="{% static 'vendor/chartjs/chart.umd.min.js' %}"></script>
 <script nonce="{{ request.csp_nonce }}">
 (function() {
-  const d = {{ teacher_chart_json|safe }};
+  const chartDataEl = document.getElementById("sijara-teacher-chart-data");
+  const d = chartDataEl ? JSON.parse(chartDataEl.textContent) : { anxiety: [], depression: [] };
   const el = document.getElementById("chartTeacherDist");
   if (el && window.Chart) {
     new Chart(el, {
@@ -103,8 +105,7 @@
           <th>Nama Siswa</th>
           <th>Kelas</th>
           <th>Tanggal Skrining</th>
-          <th>Ansietas</th>
-          <th>Depresi</th>
+          <th>Kelengkapan</th>
           <th>Status Tindak Lanjut</th>
         </tr>
       </thead>
@@ -114,8 +115,7 @@
           <td class="small fw-semibold">{{ row.participant_name }}</td>
           <td class="small">{{ row.grade|default:"-" }}</td>
           <td class="small text-nowrap">{{ row.screening_date|date:"d/m/Y" }}</td>
-          <td class="small">{{ row.anxiety_label }}</td>
-          <td class="small">{{ row.depression_label }}</td>
+          <td class="small">{{ row.completion_label }}</td>
           <td class="small">
             {% if row.needs_attention %}
               <span class="badge text-bg-warning">{{ row.generalized_risk_status }}</span>
@@ -125,7 +125,7 @@
           </td>
         </tr>
         {% empty %}
-        <tr><td colspan="6" class="text-center text-muted py-3">Belum ada hasil skrining untuk sekolah Anda.</td></tr>
+        <tr><td colspan="5" class="text-center text-muted py-3">Belum ada hasil skrining untuk sekolah Anda.</td></tr>
         {% endfor %}
       </tbody>
     </table>

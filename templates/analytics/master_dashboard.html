@@ -159,10 +159,12 @@
   </div>
 </div>
 
+{{ chart_payload|json_script:"sijara-master-chart-payload" }}
 <script src="{% static 'vendor/chartjs/chart.umd.min.js' %}"></script>
 <script nonce="{{ request.csp_nonce }}">
 (function() {
-  const payload = {{ chart_payload_json|safe }};
+  const payloadEl = document.getElementById("sijara-master-chart-payload");
+  const payload = payloadEl ? JSON.parse(payloadEl.textContent) : {};
   const elDist = document.getElementById("chartScreeningDist");
   if (elDist && window.Chart) {
     new Chart(elDist, {

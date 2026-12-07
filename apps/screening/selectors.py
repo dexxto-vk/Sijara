@@ -50,20 +50,21 @@ def visible_teacher_results_sanitized(user, *, query: str = "") -> list[dict]:
     safe_rows = []
     for res in qs:
         p = res.screening.participant
-        enr = p.current_enrollment
+        enr = next((e for e in p.enrollments.all() if e.is_current), None)
         has_any_risk = (
-            res.risk_indicators.exists()
+            bool(res.risk_indicators.all())
             or res.anxiety_category in {ScreeningResult.Category.RINGAN, ScreeningResult.Category.BERAT}
             or res.depression_category in {ScreeningResult.Category.RINGAN, ScreeningResult.Category.BERAT}
         )
+        # Never expose per-student anxiety/depression severity labels to Portal Guru:
+        # doing so would bypass dashboard n<5 small-cell suppression AND leak Q7-Q11 flags
+        # by subtraction on Normal/Normal students who need Puskesmas coordination.
         safe_rows.append({
             "participant_name": p.full_name,
             "school_name": res.screening.school.name,
             "grade": enr.grade if enr else None,
             "screening_date": res.screening.screening_date,
             "period_label": res.screening.period.label,
-            "anxiety_label": res.get_anxiety_category_display(),
-            "depression_label": res.get_depression_category_display(),
             "completion_label": res.get_completion_status_display(),
             "generalized_risk_status": TEACHER_GENERALIZED_RISK_STATUS if has_any_risk else "Terpantau",
             "needs_attention": has_any_risk,
