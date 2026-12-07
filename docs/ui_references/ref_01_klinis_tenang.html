@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Referensi 1: Klinis Tenang | SIJARA Puskesmas Cilandak</title>
+  <style>
+    :root {
+      --bg: #F6F8F7;
+      --surface: #FFFFFF;
+      --surface-subtle: #F0F4F3;
+      --border: #DCE5E2;
+      --text: #102623;
+      --muted: #4A615D;
+      --teal: #135D53;
+      --teal-dark: #0E4840;
+      --mint: #E2F2EF;
+      --warn-bg: #FEF3C7;
+      --warn-fg: #854D0E;
+      --danger-bg: #FEE2E2;
+      --danger-fg: #991B1B;
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      overflow-x: hidden;
+    }
+    a, button, input, select { font-family: inherit; }
+    button:focus-visible, a:focus-visible, input:focus-visible {
+      outline: 2px solid var(--teal);
+      outline-offset: 2px;
+    }
+
+    .app-shell {
+      display: grid;
+      grid-template-columns: 248px 1fr;
+      min-height: 100vh;
+    }
+    .app-shell.collapsed {
+      grid-template-columns: 74px 1fr;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      padding: 16px 12px;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+    }
+    .brand-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 6px 16px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 14px;
+    }
+    .brand-title {
+      font-size: 18px;
+      font-weight: 800;
+      color: var(--teal);
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+    }
+    .brand-sub {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .app-shell.collapsed .brand-text,
+    .app-shell.collapsed .nav-label,
+    .app-shell.collapsed .nav-group-title,
+    .app-shell.collapsed .sidebar-footer-text {
+      display: none;
+    }
+    .icon-btn {
+      min-width: 40px;
+      min-height: 40px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .icon-btn:hover { background: var(--surface-subtle); }
+
+    .nav-group-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      padding: 12px 10px 6px;
+    }
+    .nav-link {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      min-height: 44px;
+      border-radius: var(--radius-sm);
+      color: var(--text);
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 500;
+      border: 0;
+      background: transparent;
+      width: 100%;
+      text-align: left;
+      cursor: pointer;
+    }
+    .nav-link:hover { background: var(--surface-subtle); }
+    .nav-link.active {
+      background: var(--mint);
+      color: var(--teal-dark);
+      font-weight: 700;
+    }
+    .nav-badge {
+      margin-left: auto;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--danger-bg);
+      color: var(--danger-fg);
+    }
+    .app-shell.collapsed .nav-badge { display: none; }
+    .sidebar-footer {
+      margin-top: auto;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .sidebar-footer img {
+      height: 26px;
+      width: auto;
+      object-fit: contain;
+    }
+
+    /* Main area */
+    .main-col {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .topbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .mobile-only { display: none; }
+    .search-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 0 12px;
+      min-height: 40px;
+      width: 280px;
+    }
+    .search-box input {
+      border: 0;
+      background: transparent;
+      width: 100%;
+      font-size: 14px;
+      color: var(--text);
+      outline: none;
+    }
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .logos {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding-right: 12px;
+      border-right: 1px solid var(--border);
+    }
+    .logos img { height: 28px; width: auto; object-fit: contain; }
+    .period-pill {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 10px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      color: var(--muted);
+    }
+    .user-chip {
+      font-size: 13px;
+      font-weight: 700;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--mint);
+      color: var(--teal-dark);
+    }
+
+    .content {
+      padding: 28px 32px 48px;
+      max-width: 1240px;
+      width: 100%;
+      margin: 0 auto;
+    }
+    .page-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 24px;
+      flex-wrap: wrap;
+    }
+    .page-head h1 {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .page-head p {
+      margin: 4px 0 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .btn-primary {
+      background: var(--teal);
+      color: #FFFFFF;
+      border: 0;
+      padding: 10px 16px;
+      min-height: 44px;
+      border-radius: var(--radius-sm);
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primary:hover { background: var(--teal-dark); }
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 10px 14px;
+      min-height: 44px;
+      border-radius: var(--radius-sm);
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-secondary:hover { background: var(--surface-subtle); }
+
+    /* Asymmetric Priority Grid (No 4-equal-box monotony) */
+    .priority-grid {
+      display: grid;
+      grid-template-columns: 7fr 5fr;
+      gap: 20px;
+      margin-bottom: 24px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 20px 22px;
+    }
+    .priority-banner {
+      border-left: 4px solid var(--teal);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .eyebrow {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--teal-dark);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .priority-numbers {
+      display: flex;
+      gap: 28px;
+      flex-wrap: wrap;
+    }
+    .stat-big {
+      font-size: 32px;
+      font-weight: 800;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+    }
+    .stat-label {
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .coverage-meter {
+      height: 10px;
+      background: var(--surface-subtle);
+      border-radius: 999px;
+      overflow: hidden;
+      margin: 12px 0 8px;
+    }
+    .coverage-fill {
+      height: 100%;
+      background: var(--teal);
+      width: 74.2%;
+      border-radius: 999px;
+    }
+
+    /* Main Workspace Grid */
+    .workspace-grid {
+      display: grid;
+      grid-template-columns: 8fr 4fr;
+      gap: 20px;
+      align-items: start;
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .card-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .filter-pills {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .pill-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      padding: 6px 12px;
+      min-height: 36px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .pill-btn.active {
+      background: var(--teal);
+      color: #FFFFFF;
+      border-color: var(--teal);
+    }
+
+    .table-wrap { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+    th {
+      text-align: left;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      padding: 10px 10px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    td {
+      padding: 12px 10px;
+      border-bottom: 1px solid var(--surface-subtle);
+      vertical-align: middle;
+    }
+    tr:last-child td { border-bottom: 0; }
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .badge-normal { background: var(--mint); color: var(--teal-dark); }
+    .badge-ringan { background: var(--warn-bg); color: var(--warn-fg); }
+    .badge-berat { background: var(--danger-bg); color: var(--danger-fg); }
+
+    .school-list { display: flex; flex-direction: column; gap: 14px; }
+    .school-item-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    .mini-bar {
+      height: 7px;
+      background: var(--surface-subtle);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .mini-fill {
+      height: 100%;
+      background: var(--teal);
+      border-radius: 999px;
+    }
+
+    .ref-tag {
+      position: fixed;
+      bottom: 14px;
+      right: 14px;
+      background: var(--text);
+      color: #FFFFFF;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      text-decoration: none;
+      z-index: 40;
+    }
+
+    /* Mobile Drawer */
+    .drawer-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(16, 38, 35, 0.45);
+      z-index: 30;
+    }
+    @media (max-width: 992px) {
+      .priority-grid, .workspace-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 768px) {
+      .app-shell { grid-template-columns: 1fr; }
+      .sidebar {
+        position: fixed;
+        left: -270px;
+        width: 260px;
+        z-index: 35;
+        transition: left 0.2s ease;
+      }
+      .sidebar.open { left: 0; }
+      .drawer-backdrop.open { display: block; }
+      .mobile-only { display: inline-flex; }
+      .desktop-only { display: none; }
+      .search-box { width: 100%; max-width: 200px; }
+      .logos { display: none; }
+      .content { padding: 18px 16px 64px; }
+      .topbar { padding: 10px 14px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="drawer-backdrop" id="backdrop"></div>
+  <div class="app-shell" id="shell">
+    <aside class="sidebar" id="sidebar" aria-label="Navigasi utama">
+      <div class="brand-row">
+        <div class="brand-text">
+          <div class="brand-title">SIJARA</div>
+          <div class="brand-sub">Puskesmas Cilandak</div>
+        </div>
+        <button type="button" class="icon-btn desktop-only" id="collapseBtn" aria-label="Lipat navigasi" title="Lipat sidebar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+        </button>
+        <button type="button" class="icon-btn mobile-only" id="closeDrawerBtn" aria-label="Tutup navigasi">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+
+      <button type="button" class="nav-link active">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+        <span class="nav-label">Dashboard</span>
+      </button>
+
+      <div class="nav-group-title">Data &amp; Skrining</div>
+      <button type="button" class="nav-link">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
+        <span class="nav-label">Peserta</span>
+      </button>
+      <button type="button" class="nav-link">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <span class="nav-label">Import Data</span>
+      </button>
+      <button type="button" class="nav-link">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+        <span class="nav-label">Hasil Skrining</span>
+      </button>
+
+      <div class="nav-group-title">Tindak Lanjut</div>
+      <button type="button" class="nav-link">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        <span class="nav-label">Kasus Aktif</span>
+        <span class="nav-badge">6</span>
+      </button>
+      <button type="button" class="nav-link">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+        <span class="nav-label">Analitik &amp; Laporan</span>
+      </button>
+
+      <div class="nav-group-title">Tata Kelola</div>
+      <button type="button" class="nav-link">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <span class="nav-label">Retensi &amp; Audit</span>
+      </button>
+
+      <div class="sidebar-footer">
+        <img src="../../static/img/logo_pkm_cilandak.png" alt="Logo Puskesmas Cilandak">
+        <div class="sidebar-footer-text">
+          <div style="font-size: 12px; font-weight: 700;">Mode Simulasi</div>
+          <div style="font-size: 11px; color: var(--muted);">MMYS 10-18 v1.0</div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn mobile-only" id="openDrawerBtn" aria-label="Buka menu navigasi">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
+          </button>
+          <label class="search-box">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input type="search" id="searchInput" placeholder="Cari siswa atau ID kasus..." aria-label="Cari siswa atau ID kasus">
+          </label>
+        </div>
+        <div class="topbar-right">
+          <div class="logos">
+            <img src="../../static/img/logo_pkm_cilandak.png" alt="Puskesmas Kecamatan Cilandak">
+            <img src="../../static/img/logo_trisakti.png" alt="Universitas Trisakti">
+          </div>
+          <span class="period-pill">Tahun 2026</span>
+          <span class="user-chip">PJ Keswa</span>
+        </div>
+      </header>
+
+      <main class="content">
+        <div class="page-head">
+          <div>
+            <h1>Dashboard</h1>
+            <p>Ringkasan skrining kesehatan jiwa siswa dan antrean tindak lanjut Puskesmas Kecamatan Cilandak.</p>
+          </div>
+          <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+            <button type="button" class="btn-secondary" onclick="alert('Demo: Membuka halaman Import Data (.xlsx/.csv)')">Import Data</button>
+            <button type="button" class="btn-primary" onclick="alert('Demo: Membuka formulir pencatatan skrining manual')">Catat Skrining</button>
+          </div>
+        </div>
+
+        <section class="priority-grid" aria-label="Ringkasan prioritas">
+          <div class="card priority-banner">
+            <div>
+              <div class="eyebrow">Perlu Peninjauan Klinis</div>
+              <p style="margin: 6px 0 0; font-size: 14px; color: var(--muted);">
+                Terdapat kasus baru dengan penanda asesmen keselamatan Q8 sampai Q10 yang menunggu penetapan prioritas staf.
+              </p>
+            </div>
+            <div class="priority-numbers">
+              <div>
+                <div class="stat-big" style="color: var(--danger-fg);">6</div>
+                <div class="stat-label">Kasus menunggu prioritas</div>
+              </div>
+              <div>
+                <div class="stat-big" style="color: var(--warn-fg);">14</div>
+                <div class="stat-label">Dalam tindak lanjut</div>
+              </div>
+              <div>
+                <div class="stat-big" style="color: var(--teal);">38</div>
+                <div class="stat-label">Selesai periode ini</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="eyebrow">Cakupan Skrining 2026</div>
+            <div style="display: flex; align-items: baseline; justify-content: space-between; margin-top: 8px;">
+              <div class="stat-big" style="color: var(--teal);">74,2%</div>
+              <div class="stat-label">1.855 dari 2.500 sasaran</div>
+            </div>
+            <div class="coverage-meter" role="progressbar" aria-valuenow="74" aria-valuemin="0" aria-valuemax="100" aria-label="Cakupan skrining 74,2 persen">
+              <div class="coverage-fill"></div>
+            </div>
+            <div style="display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 10px;">
+              <span>14 sekolah aktif</span>
+              <span>645 siswa belum diskrining</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="workspace-grid">
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Antrean Kasus Tindak Lanjut</h2>
+              <div class="filter-pills" role="group" aria-label="Filter prioritas kasus">
+                <button type="button" class="pill-btn active" data-filter="ALL">Semua</button>
+                <button type="button" class="pill-btn" data-filter="BERAT">Perlu Segera</button>
+                <button type="button" class="pill-btn" data-filter="RINGAN">Pemantauan</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Kode Kasus</th>
+                    <th>Peserta</th>
+                    <th>Sekolah</th>
+                    <th>Ansietas</th>
+                    <th>Depresi</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="caseRows">
+                  <tr data-level="BERAT">
+                    <td><strong>CASE-00104</strong></td>
+                    <td>SIJARA-01842 · Nadira P.</td>
+                    <td>SMPN 86 Jakarta</td>
+                    <td><span class="badge badge-berat">Berat</span></td>
+                    <td><span class="badge badge-ringan">Ringan</span></td>
+                    <td>Menunggu Prioritas</td>
+                  </tr>
+                  <tr data-level="BERAT">
+                    <td><strong>CASE-00103</strong></td>
+                    <td>SIJARA-01819 · Rafi A.</td>
+                    <td>SMAN 34 Jakarta</td>
+                    <td><span class="badge badge-normal">Normal</span></td>
+                    <td><span class="badge badge-berat">Berat</span></td>
+                    <td>Asesmen Keselamatan</td>
+                  </tr>
+                  <tr data-level="RINGAN">
+                    <td><strong>CASE-00101</strong></td>
+                    <td>SIJARA-01790 · Citra M.</td>
+                    <td>SMPN 68 Jakarta</td>
+                    <td><span class="badge badge-ringan">Ringan</span></td>
+                    <td><span class="badge badge-normal">Normal</span></td>
+                    <td>Tindak Lanjut Berjalan</td>
+                  </tr>
+                  <tr data-level="RINGAN">
+                    <td><strong>CASE-00098</strong></td>
+                    <td>SIJARA-01744 · Dimas K.</td>
+                    <td>MTsN 3 Jakarta</td>
+                    <td><span class="badge badge-ringan">Ringan</span></td>
+                    <td><span class="badge badge-ringan">Ringan</span></td>
+                    <td>Menunggu Keluarga</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Cakupan per Sekolah</h2>
+            </div>
+            <div class="school-list">
+              <div>
+                <div class="school-item-head"><span>SMPN 86 Jakarta</span><span>92%</span></div>
+                <div class="mini-bar"><div class="mini-fill" style="width: 92%;"></div></div>
+              </div>
+              <div>
+                <div class="school-item-head"><span>SMAN 34 Jakarta</span><span>81%</span></div>
+                <div class="mini-bar"><div class="mini-fill" style="width: 81%;"></div></div>
+              </div>
+              <div>
+                <div class="school-item-head"><span>SMPN 68 Jakarta</span><span>68%</span></div>
+                <div class="mini-bar"><div class="mini-fill" style="width: 68%;"></div></div>
+              </div>
+              <div>
+                <div class="school-item-head"><span>MTsN 3 Jakarta</span><span>54%</span></div>
+                <div class="mini-bar"><div class="mini-fill" style="width: 54%;"></div></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <a href="index.html" class="ref-tag">Ref 1: Klinis Tenang (Kembali ke Pembanding)</a>
+
+  <script>
+    const shell = document.getElementById("shell");
+    const sidebar = document.getElementById("sidebar");
+    const backdrop = document.getElementById("backdrop");
+
+    document.getElementById("collapseBtn").addEventListener("click", () => {
+      shell.classList.toggle("collapsed");
+    });
+    function toggleDrawer(open) {
+      sidebar.classList.toggle("open", open);
+      backdrop.classList.toggle("open", open);
+    }
+    document.getElementById("openDrawerBtn").addEventListener("click", () => toggleDrawer(true));
+    document.getElementById("closeDrawerBtn").addEventListener("click", () => toggleDrawer(false));
+    backdrop.addEventListener("click", () => toggleDrawer(false));
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") toggleDrawer(false); });
+
+    const rows = Array.from(document.querySelectorAll("#caseRows tr"));
+    const searchInput = document.getElementById("searchInput");
+    let activeFilter = "ALL";
+    function applyFilter() {
+      const q = searchInput.value.trim().toLowerCase();
+      rows.forEach((tr) => {
+        const matchLevel = activeFilter === "ALL" || tr.dataset.level === activeFilter;
+        const matchText = !q || tr.textContent.toLowerCase().includes(q);
+        tr.style.display = matchLevel && matchText ? "" : "none";
+      });
+    }
+    document.querySelectorAll(".pill-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".pill-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        activeFilter = btn.dataset.filter;
+        applyFilter();
+      });
+    });
+    searchInput.addEventListener("input", applyFilter);
+  </script>
+</body>
+</html>

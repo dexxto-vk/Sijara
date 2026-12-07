@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Referensi 3: Fokus Alur Kerja | SIJARA Puskesmas Cilandak</title>
+  <style>
+    :root {
+      --bg: #FAF9F5;
+      --surface: #FFFFFF;
+      --warm-soft: #F3F1EA;
+      --border: #E2DFD5;
+      --text: #162724;
+      --muted: #52615D;
+      --teal: #135D53;
+      --teal-dark: #0D473F;
+      --mint: #E2F2EF;
+      --amber: #B45309;
+      --amber-bg: #FEF3C7;
+      --danger-bg: #FEE2E2;
+      --danger-fg: #991B1B;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      overflow-x: hidden;
+    }
+    button, a { font-family: inherit; }
+    button:focus-visible, a:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 268px 1fr;
+      min-height: 100vh;
+    }
+    .rail {
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      padding: 20px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .brand-card {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand-card img { height: 34px; width: auto; object-fit: contain; }
+    .brand-card .title { font-size: 18px; font-weight: 800; color: var(--teal); line-height: 1.1; }
+    .brand-card .sub { font-size: 12px; color: var(--muted); }
+
+    .portal-switch {
+      background: var(--warm-soft);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 4px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+    }
+    .portal-btn {
+      border: 0;
+      background: transparent;
+      padding: 8px 6px;
+      min-height: 40px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .portal-btn.active {
+      background: var(--surface);
+      color: var(--teal-dark);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    }
+
+    .nav-list { display: flex; flex-direction: column; gap: 4px; }
+    .nav-item {
+      border: 0;
+      background: transparent;
+      text-align: left;
+      padding: 10px 12px;
+      min-height: 44px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .nav-item:hover { background: var(--warm-soft); }
+    .nav-item.active { background: var(--mint); color: var(--teal-dark); }
+
+    .partner-foot {
+      margin-top: auto;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .partner-foot img { height: 26px; width: auto; object-fit: contain; }
+
+    /* Main Content */
+    .main {
+      padding: 28px 34px 72px;
+      max-width: 1120px;
+      width: 100%;
+      margin: 0 auto;
+    }
+    .top-strip {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 24px;
+    }
+    .top-strip h1 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -0.02em; }
+    .top-strip p { margin: 4px 0 0; font-size: 14px; color: var(--muted); }
+    .cta-row { display: flex; gap: 10px; flex-wrap: wrap; }
+    .btn-primary {
+      background: var(--teal);
+      color: #FFFFFF;
+      border: 0;
+      padding: 10px 18px;
+      min-height: 44px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-primary:hover { background: var(--teal-dark); }
+
+    /* Real 4-Stage Workflow Strip */
+    .workflow-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    .stage-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .stage-card.highlight { border-color: var(--amber); background: #FFFDF7; }
+    .stage-num { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .stage-val { font-size: 28px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.1; }
+    .stage-desc { font-size: 13px; color: var(--muted); }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: 7fr 5fr;
+      gap: 18px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .card h2 { margin: 0 0 14px; font-size: 16px; font-weight: 800; }
+
+    .timeline { display: flex; flex-direction: column; gap: 14px; }
+    .tl-item {
+      border-left: 3px solid var(--teal);
+      padding-left: 12px;
+    }
+    .tl-item.warn { border-left-color: var(--amber); }
+    .tl-title { font-size: 14px; font-weight: 700; }
+    .tl-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+    .privacy-box {
+      background: var(--mint);
+      color: var(--teal-dark);
+      border: 1px solid #C2E3DC;
+      border-radius: 10px;
+      padding: 14px 16px;
+      font-size: 13px;
+      margin-bottom: 18px;
+    }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th {
+      text-align: left;
+      font-size: 12px;
+      color: var(--muted);
+      padding: 10px 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    td { padding: 11px 8px; border-bottom: 1px solid var(--warm-soft); }
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .b-ok { background: var(--mint); color: var(--teal-dark); }
+    .b-warn { background: var(--amber-bg); color: var(--amber); }
+
+    .hidden { display: none; }
+    .ref-tag {
+      position: fixed;
+      bottom: 14px;
+      right: 14px;
+      background: var(--text);
+      color: #FFFFFF;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 8px 14px;
+      border-radius: 8px;
+      text-decoration: none;
+      z-index: 40;
+    }
+    @media (max-width: 960px) {
+      .layout { grid-template-columns: 1fr; }
+      .rail { border-right: 0; border-bottom: 1px solid var(--border); }
+      .workflow-strip { grid-template-columns: repeat(2, 1fr); }
+      .two-col { grid-template-columns: 1fr; }
+      .main { padding: 20px 16px 72px; }
+    }
+    @media (max-width: 480px) {
+      .workflow-strip { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="rail" aria-label="Navigasi dan pemilih portal">
+      <div class="brand-card">
+        <img src="../../static/img/logo_pkm_cilandak.png" alt="Logo Puskesmas Cilandak">
+        <div>
+          <div class="title">SIJARA</div>
+          <div class="sub">Puskesmas Cilandak</div>
+        </div>
+      </div>
+
+      <div>
+        <div style="font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; margin-bottom: 6px;">Simulasi Tampilan Portal</div>
+        <div class="portal-switch" role="tablist" aria-label="Pilih tampilan portal">
+          <button type="button" class="portal-btn active" id="btnPkm" role="tab" aria-selected="true">Puskesmas</button>
+          <button type="button" class="portal-btn" id="btnGuru" role="tab" aria-selected="false">Portal Sekolah</button>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="navPkm">
+        <button type="button" class="nav-item active"><span>Ringkasan Alur Kerja</span></button>
+        <button type="button" class="nav-item"><span>Import Spreadsheet</span></button>
+        <button type="button" class="nav-item"><span>Hasil Skrining MMYS</span></button>
+        <button type="button" class="nav-item"><span>Kasus Tindak Lanjut</span><span class="badge b-warn">6</span></button>
+        <button type="button" class="nav-item"><span>Analitik &amp; Laporan</span></button>
+        <button type="button" class="nav-item"><span>Retensi &amp; Persetujuan</span></button>
+      </nav>
+
+      <nav class="nav-list hidden" id="navGuru">
+        <button type="button" class="nav-item active"><span>Dashboard Sekolah</span></button>
+        <button type="button" class="nav-item"><span>Status Skrining Siswa</span></button>
+        <button type="button" class="nav-item"><span>Perlu Koordinasi</span></button>
+        <button type="button" class="nav-item"><span>Dokumen Arahan</span></button>
+      </nav>
+
+      <div class="partner-foot">
+        <span style="font-size: 11px; color: var(--muted);">Kolaborasi Akademik</span>
+        <img src="../../static/img/logo_trisakti.png" alt="Logo Universitas Trisakti">
+      </div>
+    </aside>
+
+    <main class="main">
+      <!-- PORTAL PUSKESMAS VIEW -->
+      <div id="viewPkm">
+        <div class="top-strip">
+          <div>
+            <h1>Alur Kerja Skrining 2026</h1>
+            <p>Pantau progres dari unggah data sekolah sampai koordinasi tindak lanjut dalam satu layar.</p>
+          </div>
+          <div class="cta-row">
+            <button type="button" class="btn-primary" onclick="alert('Demo: Mulai unggah berkas Excel/CSV')">Unggah Data Baru</button>
+          </div>
+        </div>
+
+        <section class="workflow-strip" aria-label="Tahapan alur kerja">
+          <div class="stage-card">
+            <div class="stage-num">1. Impor Data</div>
+            <div class="stage-val" style="color: var(--teal);">12</div>
+            <div class="stage-desc">Batch tersimpan bulan ini</div>
+          </div>
+          <div class="stage-card">
+            <div class="stage-num">2. Skoring MMYS</div>
+            <div class="stage-val">1.855</div>
+            <div class="stage-desc">Siswa selesai diskoring</div>
+          </div>
+          <div class="stage-card highlight">
+            <div class="stage-num">3. Triase Kasus</div>
+            <div class="stage-val" style="color: var(--amber);">6</div>
+            <div class="stage-desc">Kasus menunggu prioritas</div>
+          </div>
+          <div class="stage-card">
+            <div class="stage-num">4. Koordinasi Sekolah</div>
+            <div class="stage-val" style="color: var(--teal);">9</div>
+            <div class="stage-desc">Salinan arahan terotorisasi</div>
+          </div>
+        </section>
+
+        <section class="two-col">
+          <div class="card">
+            <h2>Aktivitas Tindak Lanjut Terbaru</h2>
+            <div class="timeline">
+              <div class="tl-item warn">
+                <div class="tl-title">CASE-00104 dibuka untuk penilaian prioritas</div>
+                <div class="tl-meta">SMPN 86 Jakarta · Penanda asesmen keselamatan Q8-Q10 · 15 menit lalu</div>
+              </div>
+              <div class="tl-item">
+                <div class="tl-title">Salinan arahan sekolah diterbitkan untuk SMPN 68</div>
+                <div class="tl-meta">Dokumen tersanitasi tanpa detail klinis rahasia · 1 jam lalu</div>
+              </div>
+              <div class="tl-item">
+                <div class="tl-title">Batch BATCH-20261207-004 selesai diproses worker</div>
+                <div class="tl-meta">420 baris hasil skrining tersimpan dan terskoring · 2 jam lalu</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Sekolah Prioritas Cakupan</h2>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Sekolah</th><th>Cakupan</th></tr></thead>
+                <tbody>
+                  <tr><td>MTsN 3 Jakarta</td><td><span class="badge b-warn">54%</span></td></tr>
+                  <tr><td>SMPN 68 Jakarta</td><td><span class="badge b-warn">68%</span></td></tr>
+                  <tr><td>SMAN 34 Jakarta</td><td><span class="badge b-ok">81%</span></td></tr>
+                  <tr><td>SMPN 86 Jakarta</td><td><span class="badge b-ok">92%</span></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- PORTAL GURU VIEW (Privacy-safe n<5 demo) -->
+      <div id="viewGuru" class="hidden">
+        <div class="top-strip">
+          <div>
+            <h1>Dashboard Sekolah · SMPN 86 Jakarta</h1>
+            <p>Ringkasan baca saja khusus sekolah Anda dengan proteksi privasi kelompok kecil.</p>
+          </div>
+        </div>
+
+        <div class="privacy-box">
+          <strong>Akses baca saja:</strong> Halaman ini tidak menampilkan NIK, kategori klinis individual, atau detail indikator risiko spesifik. Nilai 1 sampai 4 disamarkan dari backend.
+        </div>
+
+        <section class="two-col">
+          <div class="card">
+            <h2>Distribusi Sekolah (Proteksi n &lt; 5)</h2>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Kategori</th><th>Ansietas</th><th>Depresi</th></tr></thead>
+                <tbody>
+                  <tr><td>Normal</td><td>184</td><td>190</td></tr>
+                  <tr><td>Ringan</td><td>Disamarkan demi privasi</td><td>&lt;5 (disamarkan demi privasi)</td></tr>
+                  <tr><td>Berat</td><td>&lt;5 (disamarkan demi privasi)</td><td>Disamarkan demi privasi</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Status Koordinasi Siswa</h2>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Siswa</th><th>Kelengkapan</th><th>Koordinasi</th></tr></thead>
+                <tbody>
+                  <tr><td>Nadira P. (Kls 8)</td><td>Lengkap</td><td><span class="badge b-warn">Perlu evaluasi Puskesmas</span></td></tr>
+                  <tr><td>Alya S. (Kls 8)</td><td>Lengkap</td><td><span class="badge b-ok">Terpantau</span></td></tr>
+                  <tr><td>Bima R. (Kls 7)</td><td>Lengkap</td><td><span class="badge b-ok">Terpantau</span></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <a href="index.html" class="ref-tag">Ref 3: Fokus Alur Kerja (Kembali ke Pembanding)</a>
+
+  <script>
+    const btnPkm = document.getElementById("btnPkm");
+    const btnGuru = document.getElementById("btnGuru");
+    const viewPkm = document.getElementById("viewPkm");
+    const viewGuru = document.getElementById("viewGuru");
+    const navPkm = document.getElementById("navPkm");
+    const navGuru = document.getElementById("navGuru");
+
+    function setPortal(mode) {
+      const isPkm = mode === "pkm";
+      btnPkm.classList.toggle("active", isPkm);
+      btnGuru.classList.toggle("active", !isPkm);
+      btnPkm.setAttribute("aria-selected", String(isPkm));
+      btnGuru.setAttribute("aria-selected", String(!isPkm));
+      viewPkm.classList.toggle("hidden", !isPkm);
+      viewGuru.classList.toggle("hidden", isPkm);
+      navPkm.classList.toggle("hidden", !isPkm);
+      navGuru.classList.toggle("hidden", isPkm);
+    }
+    btnPkm.addEventListener("click", () => setPortal("pkm"));
+    btnGuru.addEventListener("click", () => setPortal("guru"));
+  </script>
+</body>
+</html>

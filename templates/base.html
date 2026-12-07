@@ -7,7 +7,7 @@
   <title>{% block title %}SIJARA | Puskesmas Kecamatan Cilandak{% endblock %}</title>
   <link href="{% static 'vendor/bootstrap/bootstrap.min.css' %}" rel="stylesheet">
   <script src="{% static 'vendor/htmx/htmx.min.js' %}" defer></script>
-  <link rel="stylesheet" href="{% static 'css/sijara.css' %}?v=0.8.3">
+  <link rel="stylesheet" href="{% static 'css/sijara.css' %}?v=0.9.0">
 </head>
 <body>
   <header class="sijara-navbar sticky-top py-2 px-3">
@@ -28,12 +28,12 @@
         </button>
         {% endif %}
         <div>
-          <div class="fw-bold fs-5" style="color: var(--sijara-teal); line-height: 1.1;">SIJARA</div>
+          <div class="fs-5 sijara-brand-title">SIJARA</div>
           <small class="text-muted">Sistem Informasi Kesehatan Jiwa</small>
         </div>
         {% if request.user.is_authenticated and request.user.is_puskesmas_staff %}
         <form method="get" action="{% url 'participants:list' %}" class="d-none d-xl-flex align-items-center" role="search">
-          <input type="search" name="q" class="form-control form-control-sm" placeholder="Cari peserta / ID SIJARA..." style="width: 210px;">
+          <input type="search" name="q" class="form-control form-control-sm sijara-search-input" placeholder="Cari peserta / ID SIJARA..." style="width: 230px;">
         </form>
         {% endif %}
       </div>
@@ -68,8 +68,8 @@
     </div>
   </header>
 
-  <div class="container-fluid">
-    <div class="row">
+  <div class="container-fluid p-0">
+    <div class="row g-0 sijara-shell-row">
       {% if request.user.is_authenticated and request.user.is_approved %}
       <div id="sijaraSidebarBackdrop" class="sijara-sidebar-backdrop" aria-hidden="true"></div>
       <nav id="sijaraSidebar" class="col-lg-2 col-md-3 sijara-sidebar py-3 px-2" aria-label="Navigasi utama">
@@ -77,6 +77,11 @@
           <span class="sijara-portal-label">
             {% if request.user.is_guru_role %}Portal Sekolah{% else %}Portal Puskesmas{% endif %}
           </span>
+          <button type="button" id="sijaraSidebarCollapse" class="sijara-menu-toggle d-none d-md-inline-flex" aria-pressed="false" aria-label="Lipat navigasi sidebar" title="Lipat navigasi">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/>
+            </svg>
+          </button>
           <button type="button" id="sijaraDrawerClose" class="sijara-menu-toggle d-md-none" aria-label="Tutup menu navigasi">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
@@ -86,21 +91,46 @@
 
         {% if request.user.is_guru_role %}
           <ul class="nav flex-column gap-1">
-            <li class="nav-item"><a class="nav-link {% if active_nav == 'guru_dashboard' %}active{% endif %}" {% if active_nav == 'guru_dashboard' %}aria-current="page"{% endif %} href="{% url 'accounts:guru_dashboard' %}">Dashboard Sekolah</a></li>
-            <li class="nav-item"><a class="nav-link {% if active_nav == 'guru_hasil' %}active{% endif %}" {% if active_nav == 'guru_hasil' %}aria-current="page"{% endif %} href="{% url 'accounts:guru_hasil' %}">Hasil Skrining</a></li>
-            <li class="nav-item"><a class="nav-link {% if active_nav == 'guru_risiko' %}active{% endif %}" {% if active_nav == 'guru_risiko' %}aria-current="page"{% endif %} href="{% url 'accounts:guru_risiko' %}">Indikator Risiko</a></li>
-            <li class="nav-item"><a class="nav-link {% if active_nav == 'guru_dokumentasi' %}active{% endif %}" {% if active_nav == 'guru_dokumentasi' %}aria-current="page"{% endif %} href="{% url 'accounts:guru_dokumentasi' %}">Dokumentasi</a></li>
-            <li class="nav-item mt-2"><a class="nav-link {% if active_nav == 'profile' %}active{% endif %}" {% if active_nav == 'profile' %}aria-current="page"{% endif %} href="{% url 'accounts:profile' %}">Profil Pengguna</a></li>
+            <li class="nav-item">
+              <a class="nav-link {% if active_nav == 'guru_dashboard' %}active{% endif %}" {% if active_nav == 'guru_dashboard' %}aria-current="page"{% endif %} href="{% url 'accounts:guru_dashboard' %}" title="Dashboard Sekolah">
+                <svg class="sijara-nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>
+                <span class="sijara-nav-text">Dashboard Sekolah</span>
+              </a>
+            </li>
+            <li class="nav-item">
+              <a class="nav-link {% if active_nav == 'guru_hasil' %}active{% endif %}" {% if active_nav == 'guru_hasil' %}aria-current="page"{% endif %} href="{% url 'accounts:guru_hasil' %}" title="Hasil Skrining">
+                <svg class="sijara-nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>
+                <span class="sijara-nav-text">Hasil Skrining</span>
+              </a>
+            </li>
+            <li class="nav-item">
+              <a class="nav-link {% if active_nav == 'guru_risiko' %}active{% endif %}" {% if active_nav == 'guru_risiko' %}aria-current="page"{% endif %} href="{% url 'accounts:guru_risiko' %}" title="Indikator Risiko">
+                <svg class="sijara-nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>
+                <span class="sijara-nav-text">Indikator Risiko</span>
+              </a>
+            </li>
+            <li class="nav-item">
+              <a class="nav-link {% if active_nav == 'guru_dokumentasi' %}active{% endif %}" {% if active_nav == 'guru_dokumentasi' %}aria-current="page"{% endif %} href="{% url 'accounts:guru_dokumentasi' %}" title="Dokumentasi">
+                <svg class="sijara-nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                <span class="sijara-nav-text">Dokumentasi</span>
+              </a>
+            </li>
+            <li class="nav-item mt-2">
+              <a class="nav-link {% if active_nav == 'profile' %}active{% endif %}" {% if active_nav == 'profile' %}aria-current="page"{% endif %} href="{% url 'accounts:profile' %}" title="Profil Pengguna">
+                <svg class="sijara-nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                <span class="sijara-nav-text">Profil Pengguna</span>
+              </a>
+            </li>
           </ul>
         {% else %}
           <!-- A. Dashboard (langsung dapat diakses tanpa perlu expand) -->
           <ul class="nav flex-column mb-1">
             <li class="nav-item">
-              <a class="nav-link {% if active_nav == 'dashboard' %}active{% endif %}" {% if active_nav == 'dashboard' %}aria-current="page"{% endif %} href="{% url 'accounts:puskesmas_dashboard' %}">
+              <a class="nav-link {% if active_nav == 'dashboard' %}active{% endif %}" {% if active_nav == 'dashboard' %}aria-current="page"{% endif %} href="{% url 'accounts:puskesmas_dashboard' %}" title="Dashboard Utama">
                 <svg class="sijara-nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>
                 </svg>
-                <span>Dashboard Utama</span>
+                <span class="sijara-nav-text">Dashboard Utama</span>
               </a>
             </li>
           </ul>
@@ -111,6 +141,7 @@
             <button
               type="button"
               class="sijara-nav-group-btn"
+              title="Data Master & Sasaran"
               aria-expanded="{% if is_master_active == 'schools' or is_master_active == 'participants' or is_master_active == 'targets' %}true{% else %}false{% endif %}"
               aria-controls="nav-submenu-master"
             >
@@ -118,7 +149,7 @@
                 <svg class="sijara-nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>
                 </svg>
-                <span>Data Master &amp; Sasaran</span>
+                <span class="sijara-nav-text">Data Master &amp; Sasaran</span>
               </span>
               <svg class="sijara-nav-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="m6 9 6 6 6-6"/>
@@ -140,6 +171,7 @@
             <button
               type="button"
               class="sijara-nav-group-btn"
+              title="Skrining & Penilaian"
               aria-expanded="{% if is_scr_active == 'screenings' or is_scr_active == 'scoring_results' or is_scr_active == 'imports' %}true{% else %}false{% endif %}"
               aria-controls="nav-submenu-screening"
             >
@@ -147,7 +179,7 @@
                 <svg class="sijara-nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/>
                 </svg>
-                <span>Skrining &amp; Penilaian</span>
+                <span class="sijara-nav-text">Skrining &amp; Penilaian</span>
               </span>
               <svg class="sijara-nav-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="m6 9 6 6 6-6"/>
@@ -169,6 +201,7 @@
             <button
               type="button"
               class="sijara-nav-group-btn"
+              title="Manajemen Kasus"
               aria-expanded="{% if is_case_active == 'cases_dashboard' or is_case_active == 'cases_list' or is_case_active == 'cases_assignments' or is_case_active == 'cases_referrals' or is_case_active == 'documents' or is_case_active == 'cases_search' or is_case_active == 'cases_export' or is_case_active == 'notifications' %}true{% else %}false{% endif %}"
               aria-controls="nav-submenu-cases"
             >
@@ -176,7 +209,7 @@
                 <svg class="sijara-nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M12 11v4"/><path d="M14 13h-4"/><path d="M16 6V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/><rect width="20" height="14" x="2" y="6" rx="2"/>
                 </svg>
-                <span>Manajemen Kasus</span>
+                <span class="sijara-nav-text">Manajemen Kasus</span>
               </span>
               <svg class="sijara-nav-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="m6 9 6 6 6-6"/>
@@ -203,6 +236,7 @@
             <button
               type="button"
               class="sijara-nav-group-btn"
+              title="Analitik & Pelaporan"
               aria-expanded="{% if is_ana_active == 'analytics_master' or is_ana_active == 'analytics_coverage' or is_ana_active == 'analytics_risk_cases' or is_ana_active == 'analytics_dq' or is_ana_active == 'analytics_builder' or is_ana_active == 'analytics_reports' %}true{% else %}false{% endif %}"
               aria-controls="nav-submenu-analytics"
             >
@@ -210,7 +244,7 @@
                 <svg class="sijara-nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>
                 </svg>
-                <span>Analitik &amp; Pelaporan</span>
+                <span class="sijara-nav-text">Analitik &amp; Pelaporan</span>
               </span>
               <svg class="sijara-nav-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="m6 9 6 6 6-6"/>
@@ -235,6 +269,7 @@
             <button
               type="button"
               class="sijara-nav-group-btn"
+              title="Pengaturan & Administrasi"
               aria-expanded="{% if is_adm_active == 'retention_dashboard' or is_adm_active == 'retention_archives' or is_adm_active == 'retention_policy' or is_adm_active == 'audit' or is_adm_active == 'profile' or is_adm_active == 'algorithms' or is_adm_active == 'approvals' %}true{% else %}false{% endif %}"
               aria-controls="nav-submenu-admin"
             >
@@ -242,7 +277,7 @@
                 <svg class="sijara-nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>
                 </svg>
-                <span>Pengaturan &amp; Administrasi</span>
+                <span class="sijara-nav-text">Pengaturan &amp; Administrasi</span>
               </span>
               <svg class="sijara-nav-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="m6 9 6 6 6-6"/>
@@ -270,10 +305,19 @@
           </div>
           {% endwith %}
         {% endif %}
+
+        <div class="sijara-sidebar-footer">
+          <img src="{% static 'img/logo_pkm_cilandak.png' %}" alt="Puskesmas Kecamatan Cilandak">
+          <div class="sijara-sidebar-footer-text">
+            <div class="small fw-bold lh-sm">Puskesmas Cilandak</div>
+            <div class="text-muted" style="font-size: 0.72rem;">SIJARA v0.9.0</div>
+          </div>
+        </div>
       </nav>
       {% endif %}
 
-      <main class="{% if request.user.is_authenticated and request.user.is_approved %}col-lg-10 col-md-9{% else %}col-12{% endif %} p-3 p-md-4">
+      <main class="sijara-main {% if request.user.is_authenticated and request.user.is_approved %}col-lg-10 col-md-9{% else %}col-12{% endif %} p-3 p-md-4">
+        <div class="sijara-main-inner">
         {% if simulation_warning %}
           <div class="alert alert-warning border-warning d-flex align-items-center gap-2 py-2 small mb-3" role="status">
             <strong>Mode Simulasi:</strong>
@@ -289,10 +333,11 @@
           {% endfor %}
         {% endif %}
         {% block content %}{% endblock %}
+        </div>
       </main>
     </div>
   </div>
   <script src="{% static 'vendor/bootstrap/bootstrap.bundle.min.js' %}" defer></script>
-  <script src="{% static 'js/sidebar.js' %}?v=0.8.3" defer></script>
+  <script src="{% static 'js/sidebar.js' %}?v=0.9.0" defer></script>
 </body>
 </html>

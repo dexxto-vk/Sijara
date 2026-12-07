@@ -1,106 +1,143 @@
 {% extends "base.html" %}
 {% block title %}Dashboard | SIJARA{% endblock %}
 {% block content %}
-<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+<div class="d-flex justify-content-between align-items-end flex-wrap gap-3 mb-4">
   <div>
-    <h1 class="h3 fw-bold mb-0">Dashboard</h1>
-    <p class="small text-muted mb-0">{{ current_reporting_period }} · Puskesmas Kecamatan Cilandak</p>
+    <h1 class="h3 fw-bold mb-1">Dashboard</h1>
+    <p class="small text-muted mb-0">{{ current_reporting_period }} · Ringkasan skrining dan antrean tindak lanjut Puskesmas Kecamatan Cilandak.</p>
   </div>
   <div class="d-flex gap-2 flex-wrap">
-    <a href="{% url 'cases:dashboard' %}" class="btn btn-sijara btn-sm">Dashboard Kasus</a>
+    <a href="{% url 'imports:center' %}" class="btn btn-outline-secondary btn-sm">Import Data</a>
     <a href="{% url 'screening:results' %}" class="btn btn-outline-secondary btn-sm">Hasil Skoring MMYS</a>
     {% if request.user.is_admin_role %}
       <a href="{% url 'accounts:admin_approvals' %}" class="btn btn-outline-secondary btn-sm">Persetujuan Akun ({{ pending_count }})</a>
     {% endif %}
+    <a href="{% url 'cases:dashboard' %}" class="btn btn-sijara btn-sm">Buka Dashboard Kasus</a>
   </div>
 </div>
 
+<!-- Baris 1 Asimetris (Ref 1: Klinis Tenang) -->
 <div class="row g-3 mb-4">
-  <div class="col-md-3 col-sm-6">
-    <div class="sijara-card p-3 h-100">
-      <div class="small text-muted fw-semibold">Jumlah Sekolah</div>
-      <div class="fs-2 fw-bold" style="color: var(--sijara-teal);">{{ schools_count }}</div>
-      <div class="small text-muted">Data aktual database</div>
+  <div class="col-lg-7">
+    <div class="sijara-card sijara-priority-banner p-4 h-100 d-flex flex-column justify-content-between gap-3">
+      <div>
+        <div class="sijara-eyebrow">Antrean &amp; Tindak Lanjut Kasus</div>
+        <p class="small text-muted mb-0 mt-1">
+          Pantau kasus aktif yang memerlukan penetapan prioritas staf, penugasan, atau tindak lanjut klinis.
+        </p>
+      </div>
+      <div class="d-flex flex-wrap gap-4">
+        <div>
+          <div class="sijara-stat-big" style="color: var(--sijara-danger-fg);">{{ case_stats.active_cases }}</div>
+          <div class="small text-muted">Kasus aktif</div>
+        </div>
+        <div>
+          <div class="sijara-stat-big" style="color: var(--sijara-warn-fg);">{{ case_stats.urgent_attention }}</div>
+          <div class="small text-muted">Perlu segera</div>
+        </div>
+        <div>
+          <div class="sijara-stat-big text-secondary">{{ case_stats.unassigned }}</div>
+          <div class="small text-muted">Belum ditugaskan</div>
+        </div>
+        <div>
+          <div class="sijara-stat-big" style="color: var(--sijara-teal);">{{ case_stats.completed }}</div>
+          <div class="small text-muted">Selesai</div>
+        </div>
+      </div>
     </div>
   </div>
-  <div class="col-md-3 col-sm-6">
-    <div class="sijara-card p-3 h-100">
-      <div class="small text-muted fw-semibold">Jumlah Sasaran</div>
-      <div class="fs-2 fw-bold" style="color: var(--sijara-teal);">{{ total_targets }}</div>
-      <div class="small text-muted">{{ participants_count }} peserta terdaftar</div>
-    </div>
-  </div>
-  <div class="col-md-3 col-sm-6">
-    <div class="sijara-card p-3 h-100">
-      <div class="small text-muted fw-semibold">Diskrining (Peserta Unik)</div>
-      <div class="fs-2 fw-bold" style="color: var(--sijara-teal);">{{ scoring_stats.unique_participants }}</div>
-      <div class="small text-muted">{{ scoring_stats.total_screenings }} total catatan · Cakupan {{ coverage_pct }}%</div>
-    </div>
-  </div>
-  <div class="col-md-3 col-sm-6">
-    <div class="sijara-card p-3 h-100">
-      <div class="small text-muted fw-semibold">Kasus Aktif &amp; Tindak Lanjut</div>
-      <div class="fs-2 fw-bold text-danger">{{ case_stats.active_cases }}</div>
-      <div class="small text-muted">Mendesak: {{ case_stats.urgent_attention }} · Belum ditugaskan: {{ case_stats.unassigned }} · Selesai: {{ case_stats.completed }}</div>
-    </div>
-  </div>
-</div>
 
-<div class="row g-3 mb-4">
-  <div class="col-md-6">
-    <div class="sijara-card p-3 h-100">
-      <h2 class="h6 fw-bold mb-3">Distribusi Gejala Ansietas (Q1–Q3)</h2>
-      <div class="d-flex justify-content-between small py-1 border-bottom">
-        <span>Normal</span><strong>{{ scoring_stats.anxiety_dist.NORMAL }}</strong>
+  <div class="col-lg-5">
+    <div class="sijara-card p-4 h-100 d-flex flex-column justify-content-between">
+      <div>
+        <div class="sijara-eyebrow">Cakupan Skrining</div>
+        <div class="d-flex align-items-baseline justify-content-between flex-wrap gap-2 mt-2">
+          <div class="sijara-stat-big" style="color: var(--sijara-teal);">{{ coverage_pct }}%</div>
+          <div class="small text-muted">{{ scoring_stats.unique_participants }} dari {{ total_targets }} sasaran</div>
+        </div>
+        <div class="sijara-meter my-3" role="progressbar" aria-label="Cakupan skrining" aria-valuenow="{{ coverage_pct|floatformat:0 }}" aria-valuemin="0" aria-valuemax="100">
+          <div class="sijara-meter-fill" style="width: {% if coverage_pct > 100 %}100{% else %}{{ coverage_pct|floatformat:0 }}{% endif %}%;"></div>
+        </div>
       </div>
-      <div class="d-flex justify-content-between small py-1 border-bottom">
-        <span>Kemungkinan gejala ringan</span><strong class="text-warning">{{ scoring_stats.anxiety_dist.RINGAN }}</strong>
-      </div>
-      <div class="d-flex justify-content-between small py-1 border-bottom">
-        <span>Kemungkinan gejala berat</span><strong class="text-danger">{{ scoring_stats.anxiety_dist.BERAT }}</strong>
-      </div>
-      <div class="d-flex justify-content-between small py-1">
-        <span>Tidak lengkap / tidak valid</span><strong class="text-muted">{{ scoring_stats.anxiety_dist.INCOMPLETE }}</strong>
-      </div>
-    </div>
-  </div>
-  <div class="col-md-6">
-    <div class="sijara-card p-3 h-100">
-      <h2 class="h6 fw-bold mb-3">Distribusi Gejala Depresi (Q4–Q6)</h2>
-      <div class="d-flex justify-content-between small py-1 border-bottom">
-        <span>Normal</span><strong>{{ scoring_stats.depression_dist.NORMAL }}</strong>
-      </div>
-      <div class="d-flex justify-content-between small py-1 border-bottom">
-        <span>Kemungkinan gejala ringan</span><strong class="text-warning">{{ scoring_stats.depression_dist.RINGAN }}</strong>
-      </div>
-      <div class="d-flex justify-content-between small py-1 border-bottom">
-        <span>Kemungkinan gejala berat</span><strong class="text-danger">{{ scoring_stats.depression_dist.BERAT }}</strong>
-      </div>
-      <div class="d-flex justify-content-between small py-1">
-        <span>Tidak lengkap / tidak valid</span><strong class="text-muted">{{ scoring_stats.depression_dist.INCOMPLETE }}</strong>
+      <div class="d-flex justify-content-between flex-wrap gap-2 small text-muted pt-2 border-top">
+        <span><strong>{{ schools_count }}</strong> sekolah aktif</span>
+        <span><strong>{{ participants_count }}</strong> peserta terdaftar</span>
+        <span><strong>{{ scoring_stats.total_screenings }}</strong> catatan skrining</span>
       </div>
     </div>
   </div>
 </div>
 
-<div class="sijara-card p-3">
-  <h2 class="h6 fw-bold mb-3">Aktivitas Audit Terbaru</h2>
-  <div class="table-responsive">
-    <table class="table table-sm align-middle mb-0">
-      <thead><tr><th>Waktu</th><th>Pengguna</th><th>Aksi</th><th>Ringkasan</th></tr></thead>
-      <tbody>
-        {% for ev in recent_audits %}
-        <tr>
-          <td class="text-nowrap small">{{ ev.created_at|date:"d/m/Y H:i" }}</td>
-          <td class="small fw-semibold">{% if ev.actor %}{{ ev.actor.full_name }}{% else %}Sistem{% endif %}</td>
-          <td><span class="badge text-bg-light border">{{ ev.action }}</span></td>
-          <td class="small">{{ ev.summary }}</td>
-        </tr>
-        {% empty %}
-        <tr><td colspan="4" class="text-center text-muted py-3">Belum ada catatan audit.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
+<!-- Baris 2 Asimetris: Aktivitas Audit & Distribusi MMYS -->
+<div class="row g-3">
+  <div class="col-lg-8">
+    <div class="sijara-card p-3 p-md-4 h-100">
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+        <h2 class="h6 fw-bold mb-0">Aktivitas Audit Terbaru</h2>
+        <a href="{% url 'accounts:audit_log' %}" class="small fw-semibold text-decoration-none" style="color: var(--sijara-teal);">Lihat semua log</a>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead><tr><th>Waktu</th><th>Pengguna</th><th>Aksi</th><th>Ringkasan</th></tr></thead>
+          <tbody>
+            {% for ev in recent_audits %}
+            <tr>
+              <td class="text-nowrap small text-muted">{{ ev.created_at|date:"d/m/Y H:i" }}</td>
+              <td class="small fw-semibold">{% if ev.actor %}{{ ev.actor.full_name }}{% else %}Sistem{% endif %}</td>
+              <td><span class="badge text-bg-light border">{{ ev.action }}</span></td>
+              <td class="small">{{ ev.summary }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="4" class="text-center text-muted py-4">Belum ada catatan audit.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="vstack gap-3">
+      <div class="sijara-card p-3 p-md-4">
+        <h2 class="h6 fw-bold mb-3">Distribusi Gejala Ansietas (Q1-Q3)</h2>
+        <div class="d-flex justify-content-between align-items-center small py-2 border-bottom">
+          <span>Normal</span>
+          <span class="badge rounded-pill sijara-badge-normal">{{ scoring_stats.anxiety_dist.NORMAL }}</span>
+        </div>
+        <div class="d-flex justify-content-between align-items-center small py-2 border-bottom">
+          <span>Kemungkinan gejala ringan</span>
+          <span class="badge rounded-pill sijara-badge-ringan">{{ scoring_stats.anxiety_dist.RINGAN }}</span>
+        </div>
+        <div class="d-flex justify-content-between align-items-center small py-2 border-bottom">
+          <span>Kemungkinan gejala berat</span>
+          <span class="badge rounded-pill sijara-badge-berat">{{ scoring_stats.anxiety_dist.BERAT }}</span>
+        </div>
+        <div class="d-flex justify-content-between align-items-center small pt-2">
+          <span>Belum lengkap / tidak valid</span>
+          <span class="badge rounded-pill text-bg-light border">{{ scoring_stats.anxiety_dist.INCOMPLETE }}</span>
+        </div>
+      </div>
+
+      <div class="sijara-card p-3 p-md-4">
+        <h2 class="h6 fw-bold mb-3">Distribusi Gejala Depresi (Q4-Q6)</h2>
+        <div class="d-flex justify-content-between align-items-center small py-2 border-bottom">
+          <span>Normal</span>
+          <span class="badge rounded-pill sijara-badge-normal">{{ scoring_stats.depression_dist.NORMAL }}</span>
+        </div>
+        <div class="d-flex justify-content-between align-items-center small py-2 border-bottom">
+          <span>Kemungkinan gejala ringan</span>
+          <span class="badge rounded-pill sijara-badge-ringan">{{ scoring_stats.depression_dist.RINGAN }}</span>
+        </div>
+        <div class="d-flex justify-content-between align-items-center small py-2 border-bottom">
+          <span>Kemungkinan gejala berat</span>
+          <span class="badge rounded-pill sijara-badge-berat">{{ scoring_stats.depression_dist.BERAT }}</span>
+        </div>
+        <div class="d-flex justify-content-between align-items-center small pt-2">
+          <span>Belum lengkap / tidak valid</span>
+          <span class="badge rounded-pill text-bg-light border">{{ scoring_stats.depression_dist.INCOMPLETE }}</span>
+        </div>
+      </div>
+    </div>
   </div>
 </div>
 {% endblock %}
