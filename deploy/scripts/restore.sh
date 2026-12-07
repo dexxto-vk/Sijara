@@ -81,6 +81,7 @@ done
 
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 PRIVATE_DIR="${PRIVATE_STORAGE_ROOT:-/data/private_storage}"
+ARCHIVE_DIR="${ARCHIVE_ROOT:-}"
 
 # 1. Fail-closed explicit SIJARA_ENVIRONMENT validation (NO implicit default!)
 RAW_ENV="${SIJARA_ENVIRONMENT:-}"
@@ -103,10 +104,8 @@ if [ -z "${DATABASE_URL:-}" ]; then
     echo "[RESTORE] BLOCKED (fail-closed): DATABASE_URL wajib diisi." >&2
     exit 2
 fi
-if [ -z "${BACKUP_ENCRYPTION_KEY:-}" ]; then
-    echo "[RESTORE] BLOCKED (fail-closed): BACKUP_ENCRYPTION_KEY wajib diisi." >&2
-    exit 2
-fi
+# Validate operational key contract consistently with Django & backup_crypto (fail-closed, never prints secrets)
+"${PYTHON_BIN}" -m config.settings.crypto_keys check-restore --environment "${ENV_NAME}"
 
 # 2. Extract and verify target database identity (host & name)
 DB_IDENTITY="$("${PYTHON_BIN}" -c "import os, urllib.parse as u; p=u.urlparse(os.environ['DATABASE_URL']); print((p.hostname or '') + '|' + p.path.lstrip('/'))")"
@@ -146,13 +145,15 @@ if [ "${ENV_NAME}" = "PRODUCTION" ]; then
     "${PYTHON_BIN}" - "${PROD_APPROVAL_FILE}" "${TARGET_DB_NAME}" "${TARGET_DB_HOST}" << 'PYEOF'
 import datetime, hashlib, hmac, json, os, sys
 from pathlib import Path
+from config.settings.crypto_keys import ImproperlyConfigured, resolve_ops_key
 
 approval_path = Path(sys.argv[1])
 target_db = sys.argv[2]
 target_host = sys.argv[3]
-key = os.environ.get("DELETION_LEDGER_HMAC_KEY", "").strip()
-if not key:
-    print("[RESTORE] BLOCKED: DELETION_LEDGER_HMAC_KEY wajib tersedia untuk memverifikasi approval produksi.", file=sys.stderr)
+try:
+    key = resolve_ops_key(os.environ, "DELETION_LEDGER_HMAC_KEY", environment="PRODUCTION")
+except ImproperlyConfigured as exc:
+    print(f"[RESTORE] BLOCKED: {exc}", file=sys.stderr)
     sys.exit(2)
 
 data = json.loads(approval_path.read_text(encoding="utf-8"))
@@ -235,12 +236,22 @@ echo "[RESTORE] Phase 1b: Verifying SHA-256 + AES-256-GCM integrity and decrypti
 
 SNAPSHOT_TS="$("${PYTHON_BIN}" -c "import json, sys; print(json.load(open(sys.argv[1], encoding='utf-8')).get('created_at_utc', ''))" "${MANIFEST_PATH}")"
 
-# 7. PHASE 2 (ISOLATED STAGING): Extract private storage & restore + reconcile + verify attachments in ISOLATION!
+# 7. PHASE 2 (ISOLATED STAGING): Extract private storage (+ optional archives) & restore + reconcile + verify attachments in ISOLATION!
 STAGED_PRIVATE_DIR="${WORK_TMP}/staged_private_storage"
+STAGED_ARCHIVE_DIR="${WORK_TMP}/staged_archives"
 echo "[RESTORE] Phase 2a: Extracting private storage into isolated staging directory..."
 "${PYTHON_BIN}" -m apps.retention.backup_crypto extract-private \
     --tar "${WORK_TMP}/private_storage.tar.gz" \
     --dest "${STAGED_PRIVATE_DIR}"
+
+HAS_STAGED_ARCHIVES="0"
+if [ -f "${WORK_TMP}/archives.tar.gz" ]; then
+    echo "[RESTORE] Phase 2a-archives: Extracting encrypted archive volume into isolated staging directory..."
+    "${PYTHON_BIN}" -m apps.retention.backup_crypto extract-private \
+        --tar "${WORK_TMP}/archives.tar.gz" \
+        --dest "${STAGED_ARCHIVE_DIR}"
+    HAS_STAGED_ARCHIVES="1"
+fi
 
 if [ -n "${STAGING_DATABASE_URL}" ]; then
     EFFECTIVE_STAGING_DB_URL="${STAGING_DATABASE_URL}"
@@ -378,6 +389,24 @@ if ! mv "${STAGED_PRIVATE_DIR}" "${PRIVATE_DIR}"; then
     exit 1
 fi
 rm -rf "${PREV_PRIVATE_BAK}"
+
+if [ "${HAS_STAGED_ARCHIVES}" = "1" ] && [ -n "${ARCHIVE_DIR}" ]; then
+    echo "[RESTORE] Phase 3c-archives: Promoting verified archive storage into ${ARCHIVE_DIR}..."
+    mkdir -p "$(dirname "${ARCHIVE_DIR}")"
+    PREV_ARCHIVE_BAK="${ARCHIVE_DIR}.prev_bak_$$"
+    rm -rf "${PREV_ARCHIVE_BAK}"
+    if [ -d "${ARCHIVE_DIR}" ]; then
+        mv "${ARCHIVE_DIR}" "${PREV_ARCHIVE_BAK}"
+    fi
+    if ! mv "${STAGED_ARCHIVE_DIR}" "${ARCHIVE_DIR}"; then
+        if [ -d "${PREV_ARCHIVE_BAK}" ]; then
+            mv "${PREV_ARCHIVE_BAK}" "${ARCHIVE_DIR}"
+        fi
+        echo "[RESTORE] ERROR: Gagal mempromosikan direktori ARCHIVE_ROOT; state sebelumnya dipulihkan." >&2
+        exit 1
+    fi
+    rm -rf "${PREV_ARCHIVE_BAK}"
+fi
 
 echo "[RESTORE] Phase 3d: Final post-promotion verification on target..."
 "${PYTHON_BIN}" -m django reconcile_deletions --verify-attachments --private-storage-root "${PRIVATE_DIR}" "$@"

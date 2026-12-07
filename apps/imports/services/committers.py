@@ -20,12 +20,21 @@ from apps.participants.models import (
     TargetMember,
     TargetSet,
 )
-from apps.participants.normalizers import compute_age_and_bnba_range, normalize_name, parse_flexible_date
+from apps.participants.normalizers import (
+    compute_age_and_bnba_range,
+    evaluate_clinical_age_eligibility,
+    normalize_name,
+    parse_flexible_date,
+)
 from apps.participants.security import decrypt_nik
 from apps.participants.services import update_participant_profile
 from apps.schools.models import School, SchoolAlias, normalize_school_name
-from apps.screening.models import RiskIndicator, ScoringExecution, ScreeningResult
-from apps.screening.services import evaluate_answers_against_rules, get_active_algorithm
+from apps.screening.models import Instrument, RiskIndicator, ScoringExecution, ScreeningResult
+from apps.screening.services import (
+    assert_algorithm_authorized_for_scoring,
+    evaluate_answers_against_rules,
+    get_active_algorithm,
+)
 
 
 def _allocate_unique_codes(
@@ -459,6 +468,18 @@ def commit_import_batch(
             now_ts = timezone.now()
             instrument_code = batch.instrument_code or "MMYS_10_18"
             active_algo = get_active_algorithm(instrument_code)
+            if active_algo is not None:
+                active_algo = assert_algorithm_authorized_for_scoring(
+                    algo=active_algo,
+                    instrument_code=instrument_code,
+                )
+            instrument_obj = (
+                active_algo.instrument
+                if active_algo is not None
+                else Instrument.objects.filter(code=instrument_code).first()
+            )
+            inst_min_age = instrument_obj.min_age if instrument_obj else 10
+            inst_max_age = instrument_obj.max_age if instrument_obj else 18
 
             new_screenings: list[ScreeningRecord] = []
             new_results: list[ScreeningResult] = []
@@ -473,13 +494,35 @@ def commit_import_batch(
                 eff_scr_date = scr_date or today
                 age_info = compute_age_and_bnba_range(target_p.dob, eff_scr_date, school, target_p.age_years)
                 consent_status = nd.get("consent_status") or ScreeningRecord.ConsentStatus.UNKNOWN
+                if consent_status not in ScreeningRecord.ConsentStatus.values:
+                    consent_status = ScreeningRecord.ConsentStatus.UNKNOWN
+
+                is_declined = consent_status == ScreeningRecord.ConsentStatus.DECLINED
                 consent_ts = (
                     now_ts
                     if consent_status
                     in {ScreeningRecord.ConsentStatus.OBTAINED, ScreeningRecord.ConsentStatus.DECLINED}
                     else None
                 )
-                raw_responses = nd.get("raw_responses") or {}
+                raw_responses = {} if is_declined else (nd.get("raw_responses") or {})
+
+                age_elig = evaluate_clinical_age_eligibility(
+                    dob=target_p.dob,
+                    screening_date=eff_scr_date,
+                    min_age=inst_min_age,
+                    max_age=inst_max_age,
+                    explicit_age=target_p.age_years,
+                )
+
+                initial_ver_status = (
+                    ScreeningRecord.VerificationStatus.VERIFIED
+                    if is_declined
+                    else (
+                        ScreeningRecord.VerificationStatus.NEEDS_REVIEW
+                        if (consent_status != ScreeningRecord.ConsentStatus.OBTAINED or not age_elig["eligible"])
+                        else ScreeningRecord.VerificationStatus.PENDING
+                    )
+                )
 
                 scr = ScreeningRecord(
                     id=uuid.uuid4(),
@@ -505,15 +548,16 @@ def commit_import_batch(
                     age_estimated=age_info["age_estimated"],
                     source=ScreeningRecord.Source.IMPORT,
                     import_batch_code=batch.batch_code,
-                    verification_status=ScreeningRecord.VerificationStatus.PENDING,
+                    verification_status=initial_ver_status,
                     created_by=safe_actor,
                 )
 
-                # Deterministic in-memory clinical scoring (zero DB round-trips per row!)
+                # Deterministic in-memory clinical scoring ONLY when algorithm is authorized, consent == OBTAINED, AND age is eligible
                 if (
                     active_algo is not None
                     and raw_responses
-                    and consent_status != ScreeningRecord.ConsentStatus.DECLINED
+                    and consent_status == ScreeningRecord.ConsentStatus.OBTAINED
+                    and age_elig["eligible"]
                 ):
                     evaluated = evaluate_answers_against_rules(raw_responses, active_algo.scoring_rules)
                     checksum = hashlib.sha256(

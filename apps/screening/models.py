@@ -1,4 +1,6 @@
 """Database models for configurable instruments, versioned immutable algorithms, screening results, risk indicators, and scoring executions."""
+import hashlib
+import json
 import uuid
 
 from django.conf import settings
@@ -6,6 +8,22 @@ from django.core.exceptions import ValidationError
 from django.db import models
 
 from apps.participants.models import ScreeningRecord
+
+
+def compute_algorithm_rules_hash(
+    *,
+    question_definitions,
+    response_options,
+    scoring_rules,
+    interpretation_categories,
+) -> str:
+    payload = {
+        "question_definitions": question_definitions or [],
+        "response_options": response_options or [],
+        "scoring_rules": scoring_rules or {},
+        "interpretation_categories": interpretation_categories or {},
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 class Instrument(models.Model):
@@ -51,6 +69,7 @@ class AlgorithmVersion(models.Model):
     interpretation_categories = models.JSONField(default=dict)
     reference_document = models.CharField(max_length=255, blank=True, default="")
     change_description = models.TextField(blank=True, default="")
+    rules_integrity_hash = models.CharField(max_length=64, blank=True, default="")
     validation_passed = models.BooleanField(default=False)
     validation_report = models.JSONField(default=dict, blank=True)
     handbook_reviewed = models.BooleanField(default=False)
@@ -82,19 +101,38 @@ class AlgorithmVersion(models.Model):
     def is_immutable(self) -> bool:
         return self.status != self.Status.DRAFT
 
+    def compute_current_rules_hash(self) -> str:
+        return compute_algorithm_rules_hash(
+            question_definitions=self.question_definitions,
+            response_options=self.response_options,
+            scoring_rules=self.scoring_rules,
+            interpretation_categories=self.interpretation_categories,
+        )
+
     def save(self, *args, **kwargs):
+        current_hash = self.compute_current_rules_hash()
         if self.pk and AlgorithmVersion.objects.filter(pk=self.pk).exists():
             orig = AlgorithmVersion.objects.get(pk=self.pk)
-            if orig.is_immutable:
-                if (
-                    orig.scoring_rules != self.scoring_rules
-                    or orig.question_definitions != self.question_definitions
-                    or orig.response_options != self.response_options
-                    or orig.interpretation_categories != self.interpretation_categories
-                ):
+            rules_changed = (
+                orig.scoring_rules != self.scoring_rules
+                or orig.question_definitions != self.question_definitions
+                or orig.response_options != self.response_options
+                or orig.interpretation_categories != self.interpretation_categories
+            )
+            if rules_changed:
+                if orig.is_immutable:
                     raise ValidationError(
                         "Versi algoritma yang sudah dipublikasikan bersifat immutable; buat versi baru untuk mengubah aturan."
                     )
+                # Editing a DRAFT's rules or question definitions invalidates any prior validation/sign-off metadata
+                self.validation_passed = False
+                self.validation_report = {}
+                self.handbook_reviewed = False
+                self.clinical_sign_off_by = None
+                self.clinical_sign_off_at = None
+                self.clinical_sign_off_notes = ""
+        if not self.rules_integrity_hash or self.status == self.Status.DRAFT:
+            self.rules_integrity_hash = current_hash
         super().save(*args, **kwargs)
 
     def __str__(self) -> str:

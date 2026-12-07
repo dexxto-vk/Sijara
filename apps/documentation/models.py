@@ -81,6 +81,9 @@ class CaseDocument(models.Model):
     file_extension = models.CharField(max_length=12)
     file_size = models.PositiveBigIntegerField()
     sha256_hash = models.CharField(max_length=64)
+    is_encrypted = models.BooleanField(default=False)
+    encryption_key_id = models.CharField(max_length=32, blank=True, default="")
+    stored_sha256_hash = models.CharField(max_length=64, blank=True, default="")
     description = models.TextField(blank=True, default="")
 
     visibility = models.CharField(max_length=32, choices=Visibility.choices, default=Visibility.HEALTHCARE_ONLY)

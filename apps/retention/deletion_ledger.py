@@ -24,6 +24,12 @@ from pathlib import Path
 from django.conf import settings
 from django.core.exceptions import ValidationError
 
+from config.settings.crypto_keys import (
+    ImproperlyConfigured,
+    resolve_ops_key,
+    resolve_previous_domain_keys,
+)
+
 try:
     import fcntl
 except ImportError:  # pragma: no cover - Windows fallback
@@ -123,6 +129,11 @@ def _get_active_hmac_key_pair() -> tuple[str, bytes]:
     key_id = (getattr(settings, "DELETION_LEDGER_HMAC_KEY_ID", "lk1") or "lk1").strip()
     raw = getattr(settings, "DELETION_LEDGER_HMAC_KEY", "") or os.environ.get("DELETION_LEDGER_HMAC_KEY", "")
     if not raw or not str(raw).strip():
+        try:
+            raw = resolve_ops_key(os.environ, "DELETION_LEDGER_HMAC_KEY")
+        except ImproperlyConfigured as exc:
+            raise ValidationError(str(exc)) from exc
+    if not raw or not str(raw).strip():
         raise ValidationError("DELETION_LEDGER_HMAC_KEY wajib dikonfigurasi (fail-closed).")
     return key_id, str(raw).encode("utf-8")
 
@@ -135,7 +146,7 @@ def _get_all_hmac_keys() -> dict[str, bytes]:
     prev_raw = getattr(settings, "DELETION_LEDGER_HMAC_KEY_PREVIOUS", "") or os.environ.get(
         "DELETION_LEDGER_HMAC_KEY_PREVIOUS", ""
     )
-    for item in (prev_raw or "").split(","):
+    for idx, item in enumerate((prev_raw or "").split(","), start=1):
         item = item.strip()
         if not item:
             continue
@@ -143,7 +154,20 @@ def _get_all_hmac_keys() -> dict[str, bytes]:
             kid, kval = item.split(":", 1)
             keys[kid.strip()] = kval.strip().encode("utf-8")
         else:
-            keys["prev"] = item.encode("utf-8")
+            keys[f"prev{idx}"] = item.encode("utf-8")
+
+    env_snapshot = {
+        "DELETION_LEDGER_HMAC_KEY_PREVIOUS": str(prev_raw or ""),
+        "SIJARA_MASTER_KEY_PREVIOUS": str(
+            getattr(settings, "SIJARA_MASTER_KEY_PREVIOUS", "") or os.environ.get("SIJARA_MASTER_KEY_PREVIOUS", "")
+        ),
+    }
+    for idx, (kid, kval) in enumerate(
+        resolve_previous_domain_keys(env_snapshot, "DELETION_LEDGER_HMAC_KEY"), start=1
+    ):
+        target_id = kid or f"mprev{idx}"
+        if target_id not in keys:
+            keys[target_id] = kval.encode("utf-8")
     return keys
 
 

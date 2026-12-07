@@ -1,6 +1,7 @@
 """Services for participant identity, 4-tier duplicate matching, profile change tracking, school transfers, screening encounters, and PostgreSQL pg_trgm search."""
 import datetime
 
+from django.core.exceptions import ValidationError
 from django.db import connection, transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
@@ -257,10 +258,35 @@ def record_screening_encounter(
     source: str = ScreeningRecord.Source.MANUAL,
     import_batch_code: str = "",
 ) -> ScreeningRecord:
-    """Create a new historical ScreeningRecord without ever overwriting previous encounters or assuming consent, then auto-score if an active algorithm exists."""
+    """
+    Create a new historical ScreeningRecord without ever overwriting previous encounters or assuming consent:
+      - Rejects invalid consent_status values (fail-closed).
+      - DECLINED: strips clinical raw_responses to {}, never scores, never creates risk indicators.
+      - UNKNOWN / PENDING: holds automatic clinical scoring (verification_status=NEEDS_REVIEW).
+      - OBTAINED: enforces clinical age eligibility (dob vs screening_date) & authorized active algorithm before scoring.
+    """
+    if consent_status not in ScreeningRecord.ConsentStatus.values:
+        raise ValidationError(f"Status persetujuan tidak valid: '{consent_status}'.")
+
+    is_declined = consent_status == ScreeningRecord.ConsentStatus.DECLINED
+    effective_raw_responses = {} if is_declined else (raw_responses or {})
+
     age_info = compute_age_and_bnba_range(participant.dob, screening_date, school, participant.age_years)
     safe_actor = actor if getattr(actor, "is_authenticated", False) else None
-    ts = consent_timestamp or (timezone.now() if consent_status in {ScreeningRecord.ConsentStatus.OBTAINED, ScreeningRecord.ConsentStatus.DECLINED} else None)
+    ts = consent_timestamp or (
+        timezone.now()
+        if consent_status in {ScreeningRecord.ConsentStatus.OBTAINED, ScreeningRecord.ConsentStatus.DECLINED}
+        else None
+    )
+    initial_verification = (
+        ScreeningRecord.VerificationStatus.VERIFIED
+        if is_declined
+        else (
+            ScreeningRecord.VerificationStatus.NEEDS_REVIEW
+            if consent_status != ScreeningRecord.ConsentStatus.OBTAINED
+            else ScreeningRecord.VerificationStatus.PENDING
+        )
+    )
     rec = ScreeningRecord.objects.create(
         participant=participant,
         school=school,
@@ -268,15 +294,16 @@ def record_screening_encounter(
         screening_date=screening_date,
         instrument_code=instrument_code,
         instrument_version=instrument_version,
-        raw_responses=raw_responses or {},
+        raw_responses=effective_raw_responses,
         consent_status=consent_status,
-        consent_source=consent_source,
+        consent_source=(consent_source or "").strip()[:120],
         consent_timestamp=ts,
         consent_recorded_by=safe_actor if consent_status != ScreeningRecord.ConsentStatus.UNKNOWN else None,
         bnba_age_range=age_info["bnba_age_range"],
         age_estimated=age_info["age_estimated"],
         source=source,
         import_batch_code=import_batch_code,
+        verification_status=initial_verification,
         created_by=safe_actor,
     )
     record_audit(
@@ -284,9 +311,9 @@ def record_screening_encounter(
         action="screening.recorded",
         object_type="ScreeningRecord",
         object_id=rec.id,
-        summary=f"Mencatat skrining {rec.screening_code} untuk {participant.sijara_id} ({instrument_code})",
+        summary=f"Mencatat skrining {rec.screening_code} untuk {participant.sijara_id} ({instrument_code}, consent={consent_status})",
     )
-    if rec.raw_responses and rec.consent_status != ScreeningRecord.ConsentStatus.DECLINED:
+    if rec.raw_responses and rec.consent_status == ScreeningRecord.ConsentStatus.OBTAINED:
         from apps.screening.services import score_screening_record
 
         score_screening_record(screening=rec, actor=actor, execution_source=source)

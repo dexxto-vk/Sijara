@@ -22,9 +22,11 @@ from apps.screening.services import (
     create_algorithm_draft,
     ensure_default_mmys_instrument,
     get_active_algorithm,
+    get_clinical_environment,
     recalculate_all_for_algorithm,
     record_clinical_sign_off,
     submit_for_clinical_sign_off,
+    update_screening_consent,
     validate_algorithm_version,
 )
 
@@ -92,6 +94,7 @@ def algorithm_management(request):
     instruments = Instrument.objects.all()
     versions = AlgorithmVersion.objects.select_related("instrument", "created_by", "clinical_sign_off_by", "approved_by")
     active_mmys = get_active_algorithm("MMYS_10_18")
+    env_name = get_clinical_environment()
     return render(
         request,
         "screening/algorithms.html",
@@ -99,6 +102,8 @@ def algorithm_management(request):
             "instruments": instruments,
             "versions": versions,
             "active_mmys": active_mmys,
+            "is_production_env": env_name == "PRODUCTION",
+            "production_algo_missing": env_name == "PRODUCTION" and active_mmys is None,
             "active_nav": "algorithms",
         },
     )
@@ -106,32 +111,62 @@ def algorithm_management(request):
 
 @require_roles(User.Role.ADMIN, User.Role.PJ_KESWA, User.Role.NAKES)
 def scoring_results_list(request):
-    if request.method == "POST" and request.POST.get("action") == "manual_mmys":
-        participant = get_object_or_404(Participant, id=request.POST.get("participant_id"))
-        period = get_object_or_404(ReportingPeriod, id=request.POST.get("period_id"))
-        enr = participant.current_enrollment
-        if not enr:
-            messages.error(request, "Peserta belum memiliki penugasan sekolah aktif.")
+    if request.method == "POST":
+        action = request.POST.get("action")
+        if action == "update_consent":
+            scr = get_object_or_404(ScreeningRecord, id=request.POST.get("screening_id"))
+            try:
+                update_screening_consent(
+                    actor=request.user,
+                    screening=scr,
+                    new_status=request.POST.get("consent_status", ""),
+                    consent_source=request.POST.get("consent_source", ""),
+                    reason=request.POST.get("reason", ""),
+                )
+                messages.success(request, f"Status persetujuan {scr.screening_code} berhasil diperbarui.")
+            except (ValidationError, PermissionDenied) as exc:
+                msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+                messages.error(request, msg)
             return redirect("screening:results")
-        scr_date, err = parse_flexible_date(request.POST.get("screening_date"))
-        if err or not scr_date:
-            scr_date = timezone.localdate()
-        raw_responses = {f"q{i}": request.POST.get(f"q{i}", "") for i in range(1, 12)}
-        consent_status = request.POST.get("consent_status", ScreeningRecord.ConsentStatus.UNKNOWN)
-        rec = record_screening_encounter(
-            actor=request.user,
-            participant=participant,
-            school=enr.school,
-            period=period,
-            screening_date=scr_date,
-            instrument_code="MMYS_10_18",
-            raw_responses=raw_responses,
-            consent_status=consent_status,
-            consent_source="Formulir Skrining MMYS Manual",
-            source=ScreeningRecord.Source.MANUAL,
-        )
-        messages.success(request, f"Skrining {rec.screening_code} disimpan dan diproses oleh mesin skoring.")
-        return redirect("screening:results")
+
+        if action == "manual_mmys":
+            participant = get_object_or_404(Participant, id=request.POST.get("participant_id"))
+            period = get_object_or_404(ReportingPeriod, id=request.POST.get("period_id"))
+            enr = participant.current_enrollment
+            if not enr:
+                messages.error(request, "Peserta belum memiliki penugasan sekolah aktif.")
+                return redirect("screening:results")
+            scr_date, err = parse_flexible_date(request.POST.get("screening_date"))
+            if err or not scr_date:
+                scr_date = timezone.localdate()
+            raw_responses = {f"q{i}": request.POST.get(f"q{i}", "") for i in range(1, 12)}
+            consent_status = request.POST.get("consent_status", ScreeningRecord.ConsentStatus.UNKNOWN)
+            try:
+                rec = record_screening_encounter(
+                    actor=request.user,
+                    participant=participant,
+                    school=enr.school,
+                    period=period,
+                    screening_date=scr_date,
+                    instrument_code="MMYS_10_18",
+                    raw_responses=raw_responses,
+                    consent_status=consent_status,
+                    consent_source=request.POST.get("consent_source", "Formulir Skrining MMYS Manual"),
+                    source=ScreeningRecord.Source.MANUAL,
+                )
+                if rec.consent_status == ScreeningRecord.ConsentStatus.DECLINED:
+                    messages.info(request, f"Penolakan persetujuan untuk {rec.screening_code} dicatat tanpa menyimpan jawaban klinis.")
+                elif rec.results.exists():
+                    messages.success(request, f"Skrining {rec.screening_code} disimpan dan diproses oleh mesin skoring.")
+                else:
+                    messages.warning(
+                        request,
+                        f"Skrining {rec.screening_code} disimpan dengan status ditahan (periksa persetujuan OBTAINED, batas usia 10-18 tahun, atau ketersediaan algoritma aktif).",
+                    )
+            except (ValidationError, PermissionDenied) as exc:
+                msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+                messages.error(request, msg)
+            return redirect("screening:results")
 
     school_id = request.GET.get("school", "")
     period_id = request.GET.get("period", "")

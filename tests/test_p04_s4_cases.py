@@ -34,7 +34,7 @@ from apps.documentation.services import (
     validate_attachment_file,
 )
 from apps.notifications.models import Notification
-from apps.participants.models import ReportingPeriod
+from apps.participants.models import ReportingPeriod, ScreeningRecord
 from apps.participants.services import create_participant_with_enrollment, record_screening_encounter
 from apps.schools.models import School, SchoolMembership
 from apps.screening.mmys_reference import MMYS_10_18_SCORING_RULES
@@ -111,7 +111,7 @@ def test_p04_case_creation_q7_q11_snapshot_dedup_and_historical_preservation():
     _activate_sim_mmys(admin, "v1.0-s4")
 
     p = create_participant_with_enrollment(
-        actor=nakes, full_name="Siswa Kasus S4", school=school, grade=8, nik_plain="3174060101120011"
+        actor=nakes, full_name="Siswa Kasus S4", school=school, grade=8, dob=datetime.date(2012, 5, 10), nik_plain="3174060101120011"
     )
     scr = record_screening_encounter(
         actor=nakes,
@@ -119,6 +119,7 @@ def test_p04_case_creation_q7_q11_snapshot_dedup_and_historical_preservation():
         school=school,
         period=period,
         screening_date=datetime.date(2026, 11, 15),
+        consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
         raw_responses={
             "Q1": "Ya", "Q2": "Ya", "Q3": "Ya",
             "Q4": "Tidak", "Q5": "Tidak", "Q6": "Tidak",

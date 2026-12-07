@@ -23,8 +23,8 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from apps.documentation.models import CaseDocument
+from apps.documentation.services import verify_stored_case_document
 from apps.participants.models import ScreeningRecord
-from apps.retention.backup_crypto import sha256_file
 from apps.retention.crypto import sha256_hex
 from apps.retention.deletion_ledger import (
     EVENT_RETENTION_PURGE,
@@ -75,33 +75,27 @@ def verify_db_deletion_manifests() -> dict:
 def verify_active_attachments(private_storage_root: Path) -> dict:
     """
     Verify every active CaseDocument in DB points to an existing file inside private_storage_root
-    with zero path traversal and an exact SHA-256 hash match (fail-closed).
+    with zero path traversal, AES-256-GCM tag authentication (including previous-key support),
+    anti-downgrade protection, and exact plaintext SHA-256 match (fail-closed).
+    Supports both SIJARA_DOC_V1 encrypted documents and authentic legacy pre-v0.9.0 plaintext files.
     """
     root = private_storage_root.resolve()
     checked = 0
+    encrypted_count = 0
+    legacy_plaintext_count = 0
     for doc in CaseDocument.objects.all().order_by("id"):
-        rel = (doc.stored_relative_path or "").strip()
-        if not rel or rel.startswith("/") or ".." in Path(rel).parts:
-            raise ValidationError(
-                f"Relasi lampiran tidak aman untuk CaseDocument {doc.document_code}: '{rel}'."
-            )
-        fpath = (root / rel).resolve()
-        if not str(fpath).startswith(str(root) + "/") and not str(fpath).startswith(str(root) + "\\") and fpath != root:
-            raise ValidationError(
-                f"Path lampiran keluar dari PRIVATE_STORAGE_ROOT untuk CaseDocument {doc.document_code}."
-            )
-        if not fpath.exists() or not fpath.is_file():
-            raise ValidationError(
-                f"Lampiran aktif hilang di storage untuk CaseDocument {doc.document_code}: {rel}"
-            )
-        actual_sha = sha256_file(fpath)
-        if doc.sha256_hash and actual_sha != doc.sha256_hash:
-            raise ValidationError(
-                f"Hash SHA-256 lampiran tidak cocok untuk CaseDocument {doc.document_code}: "
-                f"diharapkan {doc.sha256_hash[:12]}..., ditemukan {actual_sha[:12]}..."
-            )
+        res = verify_stored_case_document(doc, private_storage_root=root)
         checked += 1
-    return {"attachments_verified": checked, "private_storage_root": str(root)}
+        if res["is_encrypted"]:
+            encrypted_count += 1
+        else:
+            legacy_plaintext_count += 1
+    return {
+        "attachments_verified": checked,
+        "encrypted_attachments_verified": encrypted_count,
+        "legacy_plaintext_attachments_verified": legacy_plaintext_count,
+        "private_storage_root": str(root),
+    }
 
 
 class Command(BaseCommand):

@@ -2,6 +2,7 @@
 import hashlib
 import json
 
+from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
@@ -9,6 +10,7 @@ from django.utils import timezone
 from apps.accounts.models import User
 from apps.audit.services import record_audit
 from apps.participants.models import ScreeningRecord
+from apps.participants.normalizers import evaluate_clinical_age_eligibility
 from apps.screening.mmys_reference import (
     MMYS_10_18_QUESTIONS,
     MMYS_10_18_SCORING_RULES,
@@ -16,6 +18,161 @@ from apps.screening.mmys_reference import (
     MMYS_VALIDATION_VECTORS,
 )
 from apps.screening.models import AlgorithmVersion, Instrument, RiskIndicator, ScoringExecution, ScreeningResult
+
+VALID_CLINICAL_ENVIRONMENTS = {"LOCAL", "SIMULATION", "STAGING", "PRODUCTION", "TEST"}
+
+
+def get_clinical_environment() -> str:
+    """Return authoritative SIJARA_ENVIRONMENT (fail-closed if missing or unrecognized)."""
+    env = (getattr(settings, "SIJARA_ENVIRONMENT", "") or "").strip().upper()
+    if env not in VALID_CLINICAL_ENVIRONMENTS:
+        raise ValidationError(
+            "Konfigurasi SIJARA_ENVIRONMENT tidak valid atau kosong; eksekusi skoring klinis diblokir (fail-closed)."
+        )
+    return env
+
+
+def assert_algorithm_authorized_for_scoring(
+    *,
+    algo: AlgorithmVersion | None,
+    instrument_code: str,
+    environment: str | None = None,
+) -> AlgorithmVersion:
+    """
+    Single authoritative algorithm authorization check used by ALL scoring, import, worker,
+    view, and recalculation pathways (P08-CRIT-03):
+      - Rejects None, instrument mismatch, unvalidated versions, or tampered rules_integrity_hash.
+      - Rejects DRAFT, DEACTIVATED, VALIDATED_SIMULATION, and PENDING_CLINICAL_SIGN_OFF in ALL environments.
+      - In PRODUCTION: ONLY allows ACTIVE_PRODUCTION with complete validation, handbook review,
+        independent PJ Keswa sign-off, separate ADMIN activation (clinical_sign_off_by != approved_by),
+        and intact rules_integrity_hash. NEVER falls back to ACTIVE_SIMULATION.
+    """
+    env = (environment or get_clinical_environment()).strip().upper()
+    if env not in VALID_CLINICAL_ENVIRONMENTS:
+        raise ValidationError(f"Lingkungan klinis '{env}' tidak dikenali (fail-closed).")
+
+    if algo is None:
+        raise ValidationError(
+            f"Tidak ada versi algoritma klinis yang sah untuk instrumen {instrument_code} pada lingkungan {env}."
+        )
+
+    if algo.instrument.code != instrument_code:
+        raise ValidationError(
+            f"Ketidakcocokan instrumen algoritma: skrining menggunakan {instrument_code}, "
+            f"tetapi algoritma adalah {algo.instrument.code} ({algo.version_number})."
+        )
+
+    if not algo.validation_passed:
+        raise ValidationError(
+            f"Algoritma {algo.instrument.code} {algo.version_number} belum lolos validasi test vector."
+        )
+
+    expected_hash = algo.compute_current_rules_hash()
+    if algo.rules_integrity_hash and algo.rules_integrity_hash != expected_hash:
+        raise ValidationError(
+            f"Integritas aturan algoritma {algo.instrument.code} {algo.version_number} berubah pasca-validasi; "
+            "validasi dan persetujuan klinis lama tidak lagi berlaku."
+        )
+
+    if env == "PRODUCTION":
+        if algo.status != AlgorithmVersion.Status.ACTIVE_PRODUCTION:
+            raise ValidationError(
+                f"Lingkungan PRODUCTION hanya mengizinkan algoritma berstatus ACTIVE_PRODUCTION; "
+                f"menolak {algo.instrument.code} {algo.version_number} ({algo.status})."
+            )
+        if not algo.handbook_reviewed:
+            raise ValidationError(
+                f"Algoritma produksi {algo.version_number} tidak memenuhi syarat: tinjauan buku saku belum dikonfirmasi."
+            )
+        if not algo.clinical_sign_off_by_id or not algo.clinical_sign_off_at:
+            raise ValidationError(
+                f"Algoritma produksi {algo.version_number} tidak memenuhi syarat: belum ada sign-off klinis PJ Keswa."
+            )
+        if not algo.approved_by_id or not algo.activated_at:
+            raise ValidationError(
+                f"Algoritma produksi {algo.version_number} tidak memenuhi syarat: belum ada aktivasi resmi Administrator."
+            )
+        if algo.clinical_sign_off_by_id == algo.approved_by_id:
+            raise ValidationError(
+                "Pelanggaran pemisahan kewenangan: pemberi sign-off klinis tidak boleh sama dengan pengaktif produksi."
+            )
+        return algo
+
+    # Non-production environments: allow ACTIVE_PRODUCTION (with full checks) or ACTIVE_SIMULATION only
+    if algo.status == AlgorithmVersion.Status.ACTIVE_PRODUCTION:
+        if (
+            not algo.handbook_reviewed
+            or not algo.clinical_sign_off_by_id
+            or not algo.clinical_sign_off_at
+            or not algo.approved_by_id
+            or algo.clinical_sign_off_by_id == algo.approved_by_id
+        ):
+            raise ValidationError(
+                f"Algoritma ACTIVE_PRODUCTION {algo.version_number} tidak memiliki metadata otorisasi yang utuh."
+            )
+        return algo
+
+    if algo.status == AlgorithmVersion.Status.ACTIVE_SIMULATION:
+        return algo
+
+    raise ValidationError(
+        f"Algoritma berstatus {algo.status} ({algo.instrument.code} {algo.version_number}) "
+        "tidak diizinkan untuk menghasilkan skor operasional."
+    )
+
+
+def evaluate_screening_eligibility_for_scoring(
+    screening: ScreeningRecord,
+    *,
+    instrument: Instrument | None = None,
+) -> dict:
+    """
+    Centralized consent + clinical age eligibility gate before ANY automated scoring or recalculation.
+    Returns dict with keys: eligible (bool), reason_code (str), message (str), age_years (int|None).
+    """
+    if screening.consent_status == ScreeningRecord.ConsentStatus.DECLINED:
+        return {
+            "eligible": False,
+            "reason_code": "CONSENT_DECLINED",
+            "message": "Peserta/wali menolak persetujuan; skoring klinis diblokir.",
+            "age_years": None,
+        }
+    if screening.consent_status != ScreeningRecord.ConsentStatus.OBTAINED:
+        return {
+            "eligible": False,
+            "reason_code": "CONSENT_NOT_OBTAINED",
+            "message": (
+                f"Status persetujuan adalah {screening.consent_status}; "
+                "skoring klinis otomatis ditahan sampai persetujuan OBTAINED diverifikasi."
+            ),
+            "age_years": None,
+        }
+
+    inst = instrument or Instrument.objects.filter(code=screening.instrument_code).first()
+    min_age = inst.min_age if inst else 10
+    max_age = inst.max_age if inst else 18
+
+    age_check = evaluate_clinical_age_eligibility(
+        dob=screening.participant.dob,
+        screening_date=screening.screening_date,
+        min_age=min_age,
+        max_age=max_age,
+        explicit_age=screening.participant.age_years,
+    )
+    if not age_check["eligible"]:
+        return {
+            "eligible": False,
+            "reason_code": age_check["reason_code"],
+            "message": age_check["message"],
+            "age_years": age_check["age_years"],
+        }
+
+    return {
+        "eligible": True,
+        "reason_code": "ELIGIBLE",
+        "message": "",
+        "age_years": age_check["age_years"],
+    }
 
 YES_SYNONYMS = {"ya", "y", "yes", "1", "true", "benar"}
 NO_SYNONYMS = {"tidak", "t", "no", "0", "false", "salah"}
@@ -153,15 +310,41 @@ def ensure_default_mmys_instrument(*, actor=None) -> tuple[Instrument, Algorithm
 
 
 def get_active_algorithm(instrument_code: str = "MMYS_10_18") -> AlgorithmVersion | None:
-    """Prefer ACTIVE_PRODUCTION, otherwise fallback to ACTIVE_SIMULATION."""
-    prod = AlgorithmVersion.objects.filter(
-        instrument__code=instrument_code, status=AlgorithmVersion.Status.ACTIVE_PRODUCTION
-    ).first()
-    if prod:
-        return prod
-    return AlgorithmVersion.objects.filter(
-        instrument__code=instrument_code, status=AlgorithmVersion.Status.ACTIVE_SIMULATION
-    ).first()
+    """
+    Return the authorized active algorithm for the current SIJARA_ENVIRONMENT:
+      - PRODUCTION: ONLY a fully verified ACTIVE_PRODUCTION version (NEVER falls back to ACTIVE_SIMULATION).
+      - Non-PRODUCTION: prefers valid ACTIVE_PRODUCTION, otherwise valid ACTIVE_SIMULATION.
+    """
+    env = get_clinical_environment()
+    prod = (
+        AlgorithmVersion.objects.select_related("instrument")
+        .filter(instrument__code=instrument_code, status=AlgorithmVersion.Status.ACTIVE_PRODUCTION)
+        .first()
+    )
+    if prod is not None:
+        try:
+            return assert_algorithm_authorized_for_scoring(
+                algo=prod, instrument_code=instrument_code, environment=env
+            )
+        except ValidationError:
+            return None
+
+    if env == "PRODUCTION":
+        return None
+
+    sim = (
+        AlgorithmVersion.objects.select_related("instrument")
+        .filter(instrument__code=instrument_code, status=AlgorithmVersion.Status.ACTIVE_SIMULATION)
+        .first()
+    )
+    if sim is not None:
+        try:
+            return assert_algorithm_authorized_for_scoring(
+                algo=sim, instrument_code=instrument_code, environment=env
+            )
+        except ValidationError:
+            return None
+    return None
 
 
 @transaction.atomic
@@ -236,9 +419,10 @@ def validate_algorithm_version(*, admin_user: User, algo: AlgorithmVersion) -> d
     }
     algo.validation_passed = all_passed
     algo.validation_report = report
+    algo.rules_integrity_hash = algo.compute_current_rules_hash()
     if all_passed:
         algo.status = AlgorithmVersion.Status.VALIDATED_SIMULATION
-    algo.save(update_fields=["validation_passed", "validation_report", "status", "updated_at"])
+    algo.save(update_fields=["validation_passed", "validation_report", "rules_integrity_hash", "status", "updated_at"])
 
     record_audit(
         actor=admin_user,
@@ -254,8 +438,14 @@ def validate_algorithm_version(*, admin_user: User, algo: AlgorithmVersion) -> d
 def activate_simulation_version(*, admin_user: User, algo: AlgorithmVersion) -> AlgorithmVersion:
     if not admin_user.is_admin_role:
         raise PermissionDenied("Hanya Administrator yang dapat mengaktifkan algoritma simulasi.")
+    if get_clinical_environment() == "PRODUCTION":
+        raise ValidationError(
+            "Aktivasi algoritma SIMULASI diblokir pada lingkungan PRODUCTION (fail-closed)."
+        )
     if not algo.validation_passed or algo.status != AlgorithmVersion.Status.VALIDATED_SIMULATION:
         raise ValidationError("Algoritma harus lolos seluruh test vector validasi sebelum aktif di simulasi.")
+    if algo.rules_integrity_hash and algo.rules_integrity_hash != algo.compute_current_rules_hash():
+        raise ValidationError("Aturan algoritma berubah setelah validasi; jalankan ulang validasi test vector.")
 
     AlgorithmVersion.objects.filter(
         instrument=algo.instrument, status=AlgorithmVersion.Status.ACTIVE_SIMULATION
@@ -328,6 +518,14 @@ def activate_production_version(*, admin_user: User, algo: AlgorithmVersion) -> 
         raise ValidationError("Aktivasi produksi ditolak: Buku Saku Skrining 2026 belum ditinjau.")
     if not algo.clinical_sign_off_by or not algo.clinical_sign_off_at:
         raise ValidationError("Aktivasi produksi ditolak: belum ada sign-off klinis dari PJ Keswa.")
+    if algo.clinical_sign_off_by_id == admin_user.id:
+        raise ValidationError(
+            "Aktivasi produksi ditolak: pihak yang memberikan sign-off klinis tidak dapat mengaktifkan versinya sendiri."
+        )
+    if algo.rules_integrity_hash and algo.rules_integrity_hash != algo.compute_current_rules_hash():
+        raise ValidationError(
+            "Aktivasi produksi ditolak: integritas aturan algoritma berubah setelah validasi/sign-off."
+        )
     if algo.status != AlgorithmVersion.Status.PENDING_CLINICAL_SIGN_OFF:
         raise ValidationError("Algoritma harus berstatus Menunggu Sign-Off Klinis sebelum aktivasi produksi.")
 
@@ -358,12 +556,56 @@ def score_screening_record(
     execution_source: str = "AUTO",
     allow_recalculate: bool = False,
 ) -> ScreeningResult | None:
-    """Deterministically score a ScreeningRecord and persist ScreeningResult + RiskIndicator + ScoringExecution."""
-    if screening.consent_status == ScreeningRecord.ConsentStatus.DECLINED:
+    """
+    Deterministically score a ScreeningRecord and persist ScreeningResult + RiskIndicator + ScoringExecution.
+    Enforces:
+      1. Strict algorithm authorization via assert_algorithm_authorized_for_scoring (P08-CRIT-03).
+      2. Strict consent (OBTAINED only; DECLINED blocked; UNKNOWN/PENDING held) and clinical age eligibility.
+      3. Rejecting an unauthorized explicit algorithm raises ValidationError WITHOUT touching existing results.
+    """
+    env = get_clinical_environment()
+
+    # Validate explicit algorithm FIRST (fail-closed before any DB mutation!)
+    if algorithm is not None:
+        algo = assert_algorithm_authorized_for_scoring(
+            algo=algorithm,
+            instrument_code=screening.instrument_code,
+            environment=env,
+        )
+    else:
+        algo = get_active_algorithm(screening.instrument_code)
+
+    eligibility = evaluate_screening_eligibility_for_scoring(
+        screening,
+        instrument=algo.instrument if algo is not None else None,
+    )
+    if not eligibility["eligible"]:
+        if screening.consent_status == ScreeningRecord.ConsentStatus.DECLINED:
+            if screening.raw_responses:
+                screening.raw_responses = {}
+                screening.save(update_fields=["raw_responses"])
+            return None
+        if screening.verification_status != ScreeningRecord.VerificationStatus.NEEDS_REVIEW:
+            screening.verification_status = ScreeningRecord.VerificationStatus.NEEDS_REVIEW
+            screening.save(update_fields=["verification_status"])
         return None
-    algo = algorithm or get_active_algorithm(screening.instrument_code)
+
     if algo is None:
+        if screening.verification_status == ScreeningRecord.VerificationStatus.VERIFIED:
+            return None
+        screening.verification_status = ScreeningRecord.VerificationStatus.PENDING
+        screening.save(update_fields=["verification_status"])
         return None
+
+    # Re-verify algorithm authorization even when resolved via get_active_algorithm
+    algo = assert_algorithm_authorized_for_scoring(
+        algo=algo,
+        instrument_code=screening.instrument_code,
+        environment=env,
+    )
+
+    # Row lock prevents concurrent scoring/recalculation races on the same screening
+    screening = ScreeningRecord.objects.select_for_update().get(pk=screening.pk)
 
     existing = ScreeningResult.objects.filter(screening=screening, algorithm_version=algo).first()
     if existing and not allow_recalculate:
@@ -466,16 +708,22 @@ def recalculate_all_for_algorithm(*, admin_user: User, algo: AlgorithmVersion) -
     """Controlled Administrator-only recalculation preserving original algorithm versions on historical records."""
     if not admin_user.is_admin_role:
         raise PermissionDenied("Hanya Administrator yang dapat menjalankan rekalkulasi historis.")
+    # Enforce algorithm production/status/integrity authorization BEFORE touching any screening records!
+    algo = assert_algorithm_authorized_for_scoring(
+        algo=algo,
+        instrument_code=algo.instrument.code,
+    )
     count = 0
-    for scr in ScreeningRecord.objects.filter(instrument_code=algo.instrument.code):
-        score_screening_record(
+    for scr in ScreeningRecord.objects.select_related("participant").filter(instrument_code=algo.instrument.code):
+        res = score_screening_record(
             screening=scr,
             algorithm=algo,
             actor=admin_user,
             execution_source="ADMIN_RECALCULATION",
             allow_recalculate=True,
         )
-        count += 1
+        if res is not None:
+            count += 1
     record_audit(
         actor=admin_user,
         action="algorithm.recalculated",
@@ -484,3 +732,69 @@ def recalculate_all_for_algorithm(*, admin_user: User, algo: AlgorithmVersion) -
         summary=f"Rekalkulasi terkontrol {algo.instrument.code} {algo.version_number} ({count} catatan skrining)",
     )
     return count
+
+
+@transaction.atomic
+def update_screening_consent(
+    *,
+    actor: User,
+    screening: ScreeningRecord,
+    new_status: str,
+    consent_source: str,
+    reason: str,
+) -> ScreeningRecord:
+    """Audited consent review workflow for resolving UNKNOWN/PENDING consent records safely."""
+    if not actor or not getattr(actor, "is_authenticated", False) or not actor.is_puskesmas_staff:
+        raise PermissionDenied("Hanya staf Puskesmas berwenang yang dapat memverifikasi status persetujuan.")
+    if new_status not in ScreeningRecord.ConsentStatus.values:
+        raise ValidationError(f"Status persetujuan tidak valid: '{new_status}'.")
+    if not (reason or "").strip():
+        raise ValidationError("Alasan perubahan status persetujuan wajib diisi.")
+    if new_status == ScreeningRecord.ConsentStatus.OBTAINED and not (consent_source or "").strip():
+        raise ValidationError("Sumber/bukti persetujuan wajib dicatat untuk status OBTAINED.")
+
+    screening = ScreeningRecord.objects.select_for_update().get(pk=screening.pk)
+    prev_status = screening.consent_status
+    screening.consent_status = new_status
+    screening.consent_source = (consent_source or "").strip()[:120]
+    screening.consent_recorded_by = actor
+    screening.consent_timestamp = (
+        timezone.now()
+        if new_status in {ScreeningRecord.ConsentStatus.OBTAINED, ScreeningRecord.ConsentStatus.DECLINED}
+        else None
+    )
+
+    if new_status == ScreeningRecord.ConsentStatus.DECLINED:
+        # Remove raw clinical answers on refusal; never retain unauthorized clinical answers
+        screening.raw_responses = {}
+        screening.verification_status = ScreeningRecord.VerificationStatus.VERIFIED
+    elif new_status in {ScreeningRecord.ConsentStatus.UNKNOWN, ScreeningRecord.ConsentStatus.PENDING}:
+        screening.verification_status = ScreeningRecord.VerificationStatus.NEEDS_REVIEW
+
+    screening.save(
+        update_fields=[
+            "consent_status",
+            "consent_source",
+            "consent_recorded_by",
+            "consent_timestamp",
+            "raw_responses",
+            "verification_status",
+        ]
+    )
+    record_audit(
+        actor=actor,
+        action="screening.consent_updated",
+        object_type="ScreeningRecord",
+        object_id=screening.id,
+        summary=f"Memperbarui persetujuan {screening.screening_code}: {prev_status} -> {new_status}",
+        metadata={
+            "previous_status": prev_status,
+            "new_status": new_status,
+            "consent_source": screening.consent_source,
+            "reason": reason.strip()[:200],
+        },
+    )
+
+    if new_status == ScreeningRecord.ConsentStatus.OBTAINED and screening.raw_responses:
+        score_screening_record(screening=screening, actor=actor, execution_source="CONSENT_REVIEW")
+    return screening

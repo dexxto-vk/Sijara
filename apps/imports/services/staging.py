@@ -18,6 +18,7 @@ from apps.imports.services.parsers import inspect_workbook_sheets, parse_tabular
 from apps.participants.models import Enrollment, Participant, ReportingPeriod, ScreeningRecord
 from apps.participants.normalizers import (
     compute_age_and_bnba_range,
+    evaluate_clinical_age_eligibility,
     normalize_grade,
     normalize_name,
     normalize_nik,
@@ -25,6 +26,7 @@ from apps.participants.normalizers import (
 )
 from apps.participants.security import _legacy_hash_nik, decrypt_nik, encrypt_nik, hash_nik, mask_nik
 from apps.schools.models import School
+from apps.screening.models import Instrument
 
 _CONSENT_DECLINED_RE = re.compile(
     r"\b(tidak\s+bersedia|tidak\s+setuju|menolak|tolak|declined|refused|no|tidak)\b"
@@ -32,19 +34,57 @@ _CONSENT_DECLINED_RE = re.compile(
 _CONSENT_OBTAINED_RE = re.compile(
     r"\b(bersedia|setuju|ya|iya|yes|obtained|agreed)\b"
 )
+_CONSENT_EMPTY_MARKERS = {"", "-", "--", "none", "null", "n/a", "na", "kosong"}
 _RAW_NIK_16_RE = re.compile(r"^\d{16}$")
+_QUESTION_COL_RE = re.compile(r"^(q\d+|pertanyaan\s*\d+)", re.IGNORECASE)
+
+
+def parse_consent_with_diagnostics(raw_consent: str) -> tuple[str, str | None]:
+    """
+    Parse raw consent string into (ConsentStatus, diagnostic_warning_or_None).
+    Handles empty, DECLINED, OBTAINED, conflicting phrases, and unrecognized values safely.
+    """
+    s = (raw_consent or "").strip().lower()
+    if s in _CONSENT_EMPTY_MARKERS:
+        return ScreeningRecord.ConsentStatus.UNKNOWN, None
+
+    has_declined = bool(_CONSENT_DECLINED_RE.search(s))
+    if has_declined:
+        # Check for genuine conflict (e.g., 'ya / tidak' or 'bersedia dan menolak') rather than 'tidak bersedia'
+        stripped_neg = re.sub(r"\btidak\s+(bersedia|setuju)\b", "", s)
+        if _CONSENT_OBTAINED_RE.search(stripped_neg):
+            return (
+                ScreeningRecord.ConsentStatus.UNKNOWN,
+                f"Nilai persetujuan bertentangan ('{raw_consent.strip()}'); ditahan untuk review petugas.",
+            )
+        return ScreeningRecord.ConsentStatus.DECLINED, None
+
+    if _CONSENT_OBTAINED_RE.search(s):
+        return ScreeningRecord.ConsentStatus.OBTAINED, None
+
+    return (
+        ScreeningRecord.ConsentStatus.UNKNOWN,
+        f"Nilai persetujuan tidak dikenali ('{raw_consent.strip()}'); ditahan untuk review petugas.",
+    )
 
 
 def _parse_consent_from_row(raw_consent: str) -> str:
-    s = (raw_consent or "").strip().lower()
-    if not s:
-        return ScreeningRecord.ConsentStatus.UNKNOWN
-    # Check explicit refusal/negation BEFORE affirmative tokens (word-bounded to avoid matching 'saya' -> 'ya').
-    if _CONSENT_DECLINED_RE.search(s):
-        return ScreeningRecord.ConsentStatus.DECLINED
-    if _CONSENT_OBTAINED_RE.search(s):
-        return ScreeningRecord.ConsentStatus.OBTAINED
-    return ScreeningRecord.ConsentStatus.UNKNOWN
+    status, _ = parse_consent_with_diagnostics(raw_consent)
+    return status
+
+
+def _redact_clinical_answers_from_raw(safe_raw: dict, effective_map: dict) -> dict:
+    """When consent is DECLINED, remove clinical Q1-Q11 answers from staged raw_data so they are never persisted."""
+    question_mapped_cols = {
+        effective_map.get(f"q{i}") for i in range(1, 12) if effective_map.get(f"q{i}")
+    }
+    redacted = {}
+    for col, val in safe_raw.items():
+        if col in question_mapped_cols or _QUESTION_COL_RE.match(str(col).strip()):
+            redacted[col] = "[REDACTED: CONSENT_DECLINED]" if str(val or "").strip() else ""
+        else:
+            redacted[col] = val
+    return redacted
 
 
 def _sanitize_raw_row_for_staging(raw: dict, nik_col: str | None) -> dict:
@@ -319,6 +359,9 @@ def _populate_batch_rows(
         )
 
     today = timezone.localdate()
+    instrument_obj = Instrument.objects.filter(code=batch.instrument_code or "MMYS_10_18").first()
+    inst_min_age = instrument_obj.min_age if instrument_obj else 10
+    inst_max_age = instrument_obj.max_age if instrument_obj else 18
 
     for row_num, raw in rows:
         safe_raw = _sanitize_raw_row_for_staging(raw, nik_col)
@@ -451,18 +494,40 @@ def _populate_batch_rows(
         if age_info.get("warning"):
             warnings.append(age_info["warning"])
 
-        raw_responses = {}
-        for qk in [f"q{i}" for i in range(1, 12)]:
-            val = _pick(raw, qk)
-            if val:
-                raw_responses[qk] = val
-        for col_hdr, col_val in raw.items():
-            if col_hdr in mapped_source_cols or not col_val:
-                continue
-            if re.match(r"^(q\d+|pertanyaan\s*\d+)", col_hdr.strip().lower()):
-                raw_responses[col_hdr] = col_val
+        consent_status, consent_warning = parse_consent_with_diagnostics(_pick(raw, "consent"))
+        if consent_warning:
+            warnings.append(consent_warning)
 
-        consent_status = _parse_consent_from_row(_pick(raw, "consent"))
+        if consent_status == ScreeningRecord.ConsentStatus.DECLINED:
+            # Section 4.5: NEVER retain Q1-Q11 clinical answers in raw_data or normalized_data when DECLINED
+            raw_responses = {}
+            safe_raw = _redact_clinical_answers_from_raw(safe_raw, effective_map)
+        else:
+            raw_responses = {}
+            for qk in [f"q{i}" for i in range(1, 12)]:
+                val = _pick(raw, qk)
+                if val:
+                    raw_responses[qk] = val
+            for col_hdr, col_val in raw.items():
+                if col_hdr in mapped_source_cols or not col_val:
+                    continue
+                if _QUESTION_COL_RE.match(col_hdr.strip()):
+                    raw_responses[col_hdr] = col_val
+
+        if batch.dataset_type == ImportBatch.DatasetType.SCREENING_RESULTS:
+            if consent_status == ScreeningRecord.ConsentStatus.UNKNOWN:
+                warnings.append("Status persetujuan UNKNOWN; skoring klinis otomatis akan ditahan hingga diverifikasi.")
+            elif consent_status == ScreeningRecord.ConsentStatus.OBTAINED:
+                age_elig = evaluate_clinical_age_eligibility(
+                    dob=dob,
+                    screening_date=scr_date or today,
+                    min_age=inst_min_age,
+                    max_age=inst_max_age,
+                    explicit_age=explicit_age,
+                )
+                if not age_elig["eligible"]:
+                    warnings.append(age_elig["message"])
+
         nik_hash_val = hash_nik(nik_plain) if nik_plain else None
         legacy_nik_hash_val = _legacy_hash_nik(nik_plain) if nik_plain else None
         sex_raw = _pick(raw, "sex")

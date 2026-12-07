@@ -189,7 +189,9 @@ def test_p0_teacher_portal_hides_individual_severity_and_prevents_q7_q11_subtrac
         end_date=datetime.date(2026, 12, 31),
     )
     # Normal Anxiety + Normal Depression, but Q8 = Ya
-    p = create_participant_with_enrollment(actor=admin, full_name="Siswa Normal Q8", school=school, grade=9)
+    p = create_participant_with_enrollment(
+        actor=admin, full_name="Siswa Normal Q8", school=school, grade=9, dob=datetime.date(2011, 5, 10)
+    )
     record_screening_encounter(
         actor=admin,
         participant=p,

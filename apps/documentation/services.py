@@ -24,6 +24,7 @@ from apps.cases.models import FollowUpCase, ReferralRecord
 from apps.core.security import resolve_safe_private_path
 from apps.documentation.models import CaseDocument, FollowUpRecord, Visibility
 from apps.schools.selectors import authorized_school_ids
+from config.settings.crypto_keys import resolve_previous_domain_keys
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
 MAX_PDF_BYTES = 10 * 1024 * 1024   # 10 MB
@@ -147,57 +148,206 @@ def _derive_doc_key(raw_key: str) -> bytes:
     return hmac.new(raw_key.encode("utf-8"), b"sijara:case-doc-aes256gcm:v1", hashlib.sha256).digest()
 
 
-def _encrypt_document_bytes(plain_bytes: bytes) -> bytes:
-    """Encrypt private case document payload at rest using AES-256-GCM (SIJARA_DOC_V1)."""
+def _get_doc_decryption_candidates(envelope_key_id: str | None = None) -> list[str]:
+    """Collect active and previous archive/document encryption keys (supporting kid:secret and SIJARA_MASTER_KEY_PREVIOUS)."""
+    active_key_id = (getattr(settings, "ARCHIVE_ENCRYPTION_KEY_ID", "ak1") or "ak1").strip()
+    active_key = getattr(settings, "ARCHIVE_ENCRYPTION_KEY", "") or settings.SECRET_KEY
+
+    by_kid: dict[str, str] = {active_key_id: active_key}
+    ordered: list[str] = []
+
+    env_snapshot = {
+        "ARCHIVE_ENCRYPTION_KEY_PREVIOUS": str(getattr(settings, "ARCHIVE_ENCRYPTION_KEY_PREVIOUS", "") or ""),
+        "SIJARA_MASTER_KEY_PREVIOUS": str(
+            getattr(settings, "SIJARA_MASTER_KEY_PREVIOUS", "") or os.environ.get("SIJARA_MASTER_KEY_PREVIOUS", "")
+        ),
+    }
+    prev_pairs = resolve_previous_domain_keys(env_snapshot, "ARCHIVE_ENCRYPTION_KEY")
+    for kid, kval in prev_pairs:
+        if kid and kid not in by_kid:
+            by_kid[kid] = kval
+
+    if envelope_key_id and envelope_key_id in by_kid:
+        ordered.append(by_kid[envelope_key_id])
+    if active_key not in ordered:
+        ordered.append(active_key)
+    for _, kval in prev_pairs:
+        if kval not in ordered:
+            ordered.append(kval)
+    return ordered
+
+
+def is_encrypted_document_bytes(stored_bytes: bytes) -> bool:
+    return bool(stored_bytes and stored_bytes.startswith(DOC_ENVELOPE_PREFIX))
+
+
+def parse_document_envelope_key_id(stored_bytes: bytes) -> str | None:
+    if not is_encrypted_document_bytes(stored_bytes):
+        return None
+    rest = stored_bytes[len(DOC_ENVELOPE_PREFIX):]
+    sep_idx = rest.find(b":")
+    if sep_idx <= 0:
+        return None
+    try:
+        return rest[:sep_idx].decode("ascii", errors="strict")
+    except UnicodeDecodeError:
+        return None
+
+
+def encrypt_document_bytes(plain_bytes: bytes) -> tuple[bytes, str]:
+    """Encrypt private case document payload at rest using AES-256-GCM (SIJARA_DOC_V1). Returns (envelope, key_id)."""
     key_id = (getattr(settings, "ARCHIVE_ENCRYPTION_KEY_ID", "ak1") or "ak1").strip()
     raw_key = getattr(settings, "ARCHIVE_ENCRYPTION_KEY", "") or settings.SECRET_KEY
     nonce = os.urandom(12)
     aad = f"SIJARA_DOC_V1:{key_id}".encode()
     ct = AESGCM(_derive_doc_key(raw_key)).encrypt(nonce, plain_bytes, aad)
-    return DOC_ENVELOPE_PREFIX + key_id.encode("ascii") + b":" + nonce + ct
+    return DOC_ENVELOPE_PREFIX + key_id.encode("ascii") + b":" + nonce + ct, key_id
 
 
-def _decrypt_document_bytes(stored_bytes: bytes) -> bytes:
-    """Decrypt SIJARA_DOC_V1 envelope (supports key rotation) with seamless fallback for legacy plaintext files."""
+def _encrypt_document_bytes(plain_bytes: bytes) -> bytes:
+    """Backward-compatible wrapper returning encrypted SIJARA_DOC_V1 bytes."""
+    envelope, _ = encrypt_document_bytes(plain_bytes)
+    return envelope
+
+
+def decrypt_document_bytes(
+    stored_bytes: bytes,
+    *,
+    allow_legacy_plaintext: bool = True,
+) -> tuple[bytes, bool, str | None]:
+    """
+    Authenticate & decrypt SIJARA_DOC_V1 envelope (supports active + previous keys and SIJARA_MASTER_KEY_PREVIOUS).
+    Returns (plaintext_bytes, was_encrypted, key_id_or_None).
+    Rejects plaintext if allow_legacy_plaintext=False (anti-downgrade protection).
+    """
     if not stored_bytes.startswith(DOC_ENVELOPE_PREFIX):
-        return stored_bytes
+        if not allow_legacy_plaintext:
+            raise ValidationError(
+                "Penurunan format enkripsi dokumen privat ke plaintext ditolak (fail-closed)."
+            )
+        return stored_bytes, False, None
+
     rest = stored_bytes[len(DOC_ENVELOPE_PREFIX):]
     sep_idx = rest.find(b":")
     if sep_idx <= 0 or len(rest) < sep_idx + 1 + 12 + 16:
         raise ValidationError("Format enkripsi berkas dokumen privat tidak valid.")
-    key_id = rest[:sep_idx].decode("ascii", errors="strict")
+    try:
+        key_id = rest[:sep_idx].decode("ascii", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise ValidationError("Header key_id enkripsi dokumen privat tidak valid.") from exc
+
     body = rest[sep_idx + 1:]
     nonce, ct = body[:12], body[12:]
     aad = f"SIJARA_DOC_V1:{key_id}".encode()
 
-    candidates = [getattr(settings, "ARCHIVE_ENCRYPTION_KEY", "") or settings.SECRET_KEY]
-    prev_raw = getattr(settings, "ARCHIVE_ENCRYPTION_KEY_PREVIOUS", "") or ""
-    for item in prev_raw.split(","):
-        item = item.strip()
-        if item:
-            candidates.append(item)
-
-    for cand in candidates:
+    for cand in _get_doc_decryption_candidates(envelope_key_id=key_id):
         try:
-            return AESGCM(_derive_doc_key(cand)).decrypt(nonce, ct, aad)
+            plain = AESGCM(_derive_doc_key(cand)).decrypt(nonce, ct, aad)
+            return plain, True, key_id
         except InvalidTag:
             continue
     raise ValidationError("Gagal mendekripsi dokumen privat (kunci tidak cocok atau berkas rusak).")
 
 
-def _store_private_bytes(*, case: FollowUpCase, file_bytes: bytes, ext: str) -> tuple[str, Path]:
+def _decrypt_document_bytes(stored_bytes: bytes) -> bytes:
+    """Backward-compatible wrapper returning decrypted plaintext bytes."""
+    plain, _, _ = decrypt_document_bytes(stored_bytes, allow_legacy_plaintext=True)
+    return plain
+
+
+def verify_stored_case_document(
+    doc: CaseDocument,
+    *,
+    private_storage_root: Path | None = None,
+    stored_bytes: bytes | None = None,
+) -> dict:
+    """
+    Centralized fail-closed document verification used by downloads, reconcile_deletions (--verify-attachments),
+    restore.sh, archive creation, and archive reconstruction:
+      1. Enforces path containment inside PRIVATE_STORAGE_ROOT when reading from disk.
+      2. Blocks unauthorized downgrade from encrypted (is_encrypted=True) to plaintext.
+      3. Verifies stored_sha256_hash (ciphertext digest) if recorded.
+      4. Authenticates AES-GCM tag (supporting current & previous keys) BEFORE inspecting plaintext.
+      5. Verifies plaintext SHA-256 against doc.sha256_hash (consistent across encrypted & legacy plaintext docs).
+    """
+    if stored_bytes is None:
+        rel = (doc.stored_relative_path or "").strip()
+        if not rel or rel.startswith("/") or ".." in Path(rel).parts:
+            raise ValidationError(
+                f"Relasi lampiran tidak aman untuk CaseDocument {doc.document_code}: '{rel}'."
+            )
+        root = (private_storage_root or Path(settings.PRIVATE_STORAGE_ROOT)).resolve()
+        fpath = (root / rel).resolve()
+        if not str(fpath).startswith(str(root) + os.sep) and fpath != root:
+            raise ValidationError(
+                f"Path lampiran keluar dari PRIVATE_STORAGE_ROOT untuk CaseDocument {doc.document_code}."
+            )
+        if not fpath.exists() or not fpath.is_file():
+            raise ValidationError(
+                f"Lampiran aktif hilang di storage untuk CaseDocument {doc.document_code}: {rel}"
+            )
+        raw_bytes = fpath.read_bytes()
+    else:
+        raw_bytes = stored_bytes
+
+    actual_stored_sha = hashlib.sha256(raw_bytes).hexdigest()
+    if doc.stored_sha256_hash and actual_stored_sha != doc.stored_sha256_hash:
+        raise ValidationError(
+            f"Checksum penyimpanan (ciphertext) tidak cocok untuk CaseDocument {doc.document_code}: "
+            f"diharapkan {doc.stored_sha256_hash[:12]}..., ditemukan {actual_stored_sha[:12]}..."
+        )
+
+    # Anti-downgrade guard: encrypted documents MUST stay encrypted on disk
+    allow_legacy = not bool(doc.is_encrypted)
+    plain_bytes, was_encrypted, key_id = decrypt_document_bytes(
+        raw_bytes,
+        allow_legacy_plaintext=allow_legacy,
+    )
+
+    actual_plain_sha = hashlib.sha256(plain_bytes).hexdigest()
+    if doc.sha256_hash and actual_plain_sha != doc.sha256_hash:
+        raise ValidationError(
+            f"Hash SHA-256 plaintext lampiran tidak cocok untuk CaseDocument {doc.document_code}: "
+            f"diharapkan {doc.sha256_hash[:12]}..., ditemukan {actual_plain_sha[:12]}..."
+        )
+
+    return {
+        "raw_bytes": raw_bytes,
+        "plaintext_bytes": plain_bytes,
+        "plaintext_sha256": actual_plain_sha,
+        "stored_sha256": actual_stored_sha,
+        "is_encrypted": was_encrypted,
+        "encryption_key_id": key_id or "",
+    }
+
+
+def rotate_document_envelope(stored_bytes: bytes, *, expected_plaintext_sha256: str = "") -> tuple[bytes, str, str, str]:
+    """
+    Decrypt a stored document (legacy plaintext or previous-key SIJARA_DOC_V1) and re-encrypt under the active key.
+    Returns (new_envelope_bytes, new_key_id, new_stored_sha256, plaintext_sha256).
+    """
+    plain_bytes, _, _ = decrypt_document_bytes(stored_bytes, allow_legacy_plaintext=True)
+    plain_sha = hashlib.sha256(plain_bytes).hexdigest()
+    if expected_plaintext_sha256 and plain_sha != expected_plaintext_sha256:
+        raise ValidationError("Hash SHA-256 plaintext dokumen tidak cocok saat rotasi kunci.")
+    new_env, new_key_id = encrypt_document_bytes(plain_bytes)
+    return new_env, new_key_id, hashlib.sha256(new_env).hexdigest(), plain_sha
+
+
+def _store_private_bytes(*, case: FollowUpCase, file_bytes: bytes, ext: str) -> tuple[str, Path, bytes, str]:
     root = Path(settings.PRIVATE_STORAGE_ROOT)
     rel_dir = Path("case_documents") / case.case_code
     abs_dir = root / rel_dir
     abs_dir.mkdir(parents=True, exist_ok=True)
     rel_path = rel_dir / f"{uuid.uuid4().hex}{ext}"
     abs_path = root / rel_path
-    abs_path.write_bytes(_encrypt_document_bytes(file_bytes))
+    encrypted_bytes, key_id = encrypt_document_bytes(file_bytes)
+    abs_path.write_bytes(encrypted_bytes)
     try:
         os.chmod(abs_path, 0o600)
     except OSError:
         pass
-    return rel_path.as_posix(), abs_path
+    return rel_path.as_posix(), abs_path, encrypted_bytes, key_id
 
 
 @transaction.atomic
@@ -276,8 +426,9 @@ def upload_case_document(
         raise ValidationError("Catatan rujukan yang ditautkan tidak berasal dari kasus yang sama.")
 
     ext, mime = validate_attachment_file(file_bytes=file_bytes, original_filename=original_filename)
-    rel_path, abs_path = _store_private_bytes(case=case, file_bytes=file_bytes, ext=ext)
+    rel_path, abs_path, encrypted_bytes, key_id = _store_private_bytes(case=case, file_bytes=file_bytes, ext=ext)
     digest = hashlib.sha256(file_bytes).hexdigest()
+    stored_digest = hashlib.sha256(encrypted_bytes).hexdigest()
 
     try:
         if replaces_document is not None:
@@ -294,6 +445,9 @@ def upload_case_document(
             file_extension=ext,
             file_size=len(file_bytes),
             sha256_hash=digest,
+            is_encrypted=True,
+            encryption_key_id=key_id,
+            stored_sha256_hash=stored_digest,
             description=(description or "").strip(),
             visibility=Visibility.HEALTHCARE_ONLY,
             is_sanitized_school_copy=False,
@@ -357,8 +511,9 @@ def create_authorized_school_copy(
         ext, mime = validate_attachment_file(file_bytes=final_bytes, original_filename="arahan_sekolah.pdf")
         fname = f"arahan_sekolah_{case.case_code}.pdf"
 
-    rel_path, abs_path = _store_private_bytes(case=case, file_bytes=final_bytes, ext=ext)
+    rel_path, abs_path, encrypted_bytes, key_id = _store_private_bytes(case=case, file_bytes=final_bytes, ext=ext)
     digest = hashlib.sha256(final_bytes).hexdigest()
+    stored_digest = hashlib.sha256(encrypted_bytes).hexdigest()
 
     try:
         doc = CaseDocument.objects.create(
@@ -370,6 +525,9 @@ def create_authorized_school_copy(
             file_extension=ext,
             file_size=len(final_bytes),
             sha256_hash=digest,
+            is_encrypted=True,
+            encryption_key_id=key_id,
+            stored_sha256_hash=stored_digest,
             description=(summary_text or f"Salinan tersanitasi untuk koordinasi {case.school.name}").strip()[:255],
             visibility=Visibility.AUTHORIZED_SCHOOL_VIEW,
             is_sanitized_school_copy=True,
@@ -411,10 +569,10 @@ def can_access_document(*, user: User, doc: CaseDocument) -> bool:
 def read_private_document_bytes(*, user: User, doc: CaseDocument) -> bytes:
     if not can_access_document(user=user, doc=doc):
         raise PermissionDenied("Anda tidak memiliki izin mengunduh dokumen ini.")
-    target = resolve_safe_private_path(doc.stored_relative_path)
-    if not target.exists():
-        raise ValidationError("Berkas dokumen tidak ditemukan di penyimpanan privat.")
-    plain_bytes = _decrypt_document_bytes(target.read_bytes())
+    # Validate path traversal guard first, then run centralized AES-GCM + anti-downgrade + SHA-256 verification
+    resolve_safe_private_path(doc.stored_relative_path)
+    verified = verify_stored_case_document(doc)
+    plain_bytes = verified["plaintext_bytes"]
     record_audit(
         actor=user,
         action="document.downloaded",

@@ -81,8 +81,8 @@ def test_p2_rollback_scored_screening_batch_succeeds_and_case_blocks_cleanly():
     school, period = _setup_scoring_env(admin)
 
     csv_content = (
-        "Nama Lengkap,NIK,Sekolah,Kelas,Tanggal Skrining,Persetujuan,Q1,Q2,Q3,Q4,Q5,Q6,Q8\n"
-        f"Siswa Rollback 1,3174061111120091,{school.name},8,15/05/2026,Bersedia,Ya,Ya,Ya,Ya,Ya,Ya,Ya\n"
+        "Nama Lengkap,NIK,Tanggal Lahir,Sekolah,Kelas,Tanggal Skrining,Persetujuan,Q1,Q2,Q3,Q4,Q5,Q6,Q8\n"
+        f"Siswa Rollback 1,3174061111120091,10/05/2012,{school.name},8,15/05/2026,Bersedia,Ya,Ya,Ya,Ya,Ya,Ya,Ya\n"
     ).encode()
 
     batch = stage_import_batch(

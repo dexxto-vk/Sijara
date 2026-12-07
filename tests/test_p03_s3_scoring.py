@@ -10,7 +10,7 @@ from django.urls import reverse
 from apps.accounts.models import User
 from apps.imports.models import ImportBatch
 from apps.imports.services import commit_import_batch, stage_import_batch
-from apps.participants.models import ReportingPeriod
+from apps.participants.models import ReportingPeriod, ScreeningRecord
 from apps.participants.services import create_participant_with_enrollment, record_screening_encounter
 from apps.schools.models import School, SchoolMembership
 from apps.screening.mmys_reference import MMYS_10_18_SCORING_RULES
@@ -252,6 +252,7 @@ def test_auto_scoring_reproducibility_history_and_recalculation():
         full_name="Siswa Uji Auto Skor",
         school=school,
         grade=8,
+        dob=datetime.date(2012, 5, 10),
         nik_plain="3174061010120001",
     )
     rec = record_screening_encounter(
@@ -260,6 +261,7 @@ def test_auto_scoring_reproducibility_history_and_recalculation():
         school=school,
         period=period,
         screening_date=datetime.date(2026, 11, 15),
+        consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
         raw_responses={
             "Q1": "Ya", "Q2": "Tidak", "Q3": "Ya",
             "Q4": "Ya", "Q5": "Ya", "Q6": "Ya",
@@ -309,6 +311,7 @@ def test_teacher_portal_strict_isolation_and_q7_q11_hiding(client):
         full_name="Siswa Rahasia Sekolah A",
         school=school_a,
         grade=8,
+        dob=datetime.date(2012, 5, 10),
         nik_plain="3174061111120009",
     )
     p_b = create_participant_with_enrollment(
@@ -316,6 +319,7 @@ def test_teacher_portal_strict_isolation_and_q7_q11_hiding(client):
         full_name="Siswa Sekolah Lain B",
         school=school_b,
         grade=9,
+        dob=datetime.date(2011, 5, 10),
         nik_plain="3174062222120008",
     )
     record_screening_encounter(
@@ -324,6 +328,7 @@ def test_teacher_portal_strict_isolation_and_q7_q11_hiding(client):
         school=school_a,
         period=period,
         screening_date=datetime.date(2026, 11, 16),
+        consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
         raw_responses={
             "Q1": "Tidak", "Q2": "Tidak", "Q3": "Tidak",
             "Q4": "Tidak", "Q5": "Tidak", "Q6": "Tidak",
@@ -336,6 +341,7 @@ def test_teacher_portal_strict_isolation_and_q7_q11_hiding(client):
         school=school_b,
         period=period,
         screening_date=datetime.date(2026, 11, 16),
+        consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
         raw_responses={
             "Q1": "Ya", "Q2": "Ya", "Q3": "Ya",
             "Q4": "Ya", "Q5": "Ya", "Q6": "Ya",
@@ -394,7 +400,9 @@ def test_dashboard_anti_double_counting_and_csv_import_auto_scoring(client):
     _setup_active_simulation_mmys(admin, version="v1.0-sim")
 
     # 1 participant screened twice -> total_screenings=2, unique_participants=1
-    p = create_participant_with_enrollment(actor=admin, full_name="Peserta Ganda", school=school, grade=8)
+    p = create_participant_with_enrollment(
+        actor=admin, full_name="Peserta Ganda", school=school, grade=8, dob=datetime.date(2012, 5, 10)
+    )
     for day in (10, 20):
         record_screening_encounter(
             actor=admin,
@@ -402,6 +410,7 @@ def test_dashboard_anti_double_counting_and_csv_import_auto_scoring(client):
             school=school,
             period=period,
             screening_date=datetime.date(2026, 11, day),
+            consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
             raw_responses={"Q1": "Tidak", "Q2": "Tidak", "Q3": "Tidak", "Q4": "Tidak", "Q5": "Tidak", "Q6": "Tidak"},
         )
 

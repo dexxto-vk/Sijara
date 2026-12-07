@@ -113,3 +113,78 @@ def compute_age_and_bnba_range(dob: datetime.date | None, ref_date: datetime.dat
         "age_estimated": True,
         "warning": f"Tanggal lahir kosong; dipetakan ke rentang {fallback_range} berdasarkan jenjang sekolah.",
     }
+
+
+def compute_exact_age_years(dob: datetime.date, ref_date: datetime.date) -> int:
+    """Compute completed integer years on ref_date (handles exact birthdays and Feb 29 leap-year DOB)."""
+    return ref_date.year - dob.year - ((ref_date.month, ref_date.day) < (dob.month, dob.day))
+
+
+def evaluate_clinical_age_eligibility(
+    *,
+    dob: datetime.date | None,
+    screening_date: datetime.date | None,
+    min_age: int = 10,
+    max_age: int = 18,
+    explicit_age: int | None = None,
+) -> dict:
+    """
+    Strict clinical age eligibility evaluation based on Participant.dob and screening service date.
+    Never guesses clinical age eligibility from school level when DOB cannot be verified.
+    Handles:
+      - Missing DOB -> ineligible (MISSING_DOB)
+      - Missing screening date -> ineligible (MISSING_SCREENING_DATE)
+      - DOB > screening_date or implausible -> ineligible (INVALID_DOB)
+      - Conflicting explicit_age vs DOB (> 1 year difference) -> ineligible (CONFLICTING_AGE)
+      - Exact age < min_age or > max_age -> ineligible (OUT_OF_AGE_RANGE)
+      - Exact birthdays & Feb 29 leap-year DOBs
+    """
+    if screening_date is None:
+        return {
+            "eligible": False,
+            "age_years": None,
+            "reason_code": "MISSING_SCREENING_DATE",
+            "message": "Tanggal pelayanan skrining kosong; usia klinis tidak dapat diverifikasi.",
+        }
+    if dob is None:
+        return {
+            "eligible": False,
+            "age_years": None,
+            "reason_code": "MISSING_DOB",
+            "message": "Tanggal lahir (DOB) peserta belum tersedia; skoring klinis ditahan sampai usia diverifikasi.",
+        }
+    if dob > screening_date:
+        return {
+            "eligible": False,
+            "age_years": None,
+            "reason_code": "INVALID_DOB",
+            "message": f"Tanggal lahir ({dob.isoformat()}) melebihi tanggal skrining ({screening_date.isoformat()}).",
+        }
+    age = compute_exact_age_years(dob, screening_date)
+    if age < 0 or age > 120:
+        return {
+            "eligible": False,
+            "age_years": age,
+            "reason_code": "INVALID_DOB",
+            "message": f"Usia hasil perhitungan tidak valid ({age} tahun).",
+        }
+    if explicit_age is not None and abs(int(explicit_age) - age) > 1:
+        return {
+            "eligible": False,
+            "age_years": age,
+            "reason_code": "CONFLICTING_AGE",
+            "message": f"Konflik usia: tanggal lahir menunjukkan {age} tahun sedangkan usia tercatat {explicit_age} tahun.",
+        }
+    if age < min_age or age > max_age:
+        return {
+            "eligible": False,
+            "age_years": age,
+            "reason_code": "OUT_OF_AGE_RANGE",
+            "message": f"Usia peserta pada tanggal skrining adalah {age} tahun (di luar rentang instrumen {min_age}-{max_age} tahun).",
+        }
+    return {
+        "eligible": True,
+        "age_years": age,
+        "reason_code": "ELIGIBLE",
+        "message": "",
+    }

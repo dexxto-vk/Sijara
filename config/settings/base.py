@@ -1,9 +1,11 @@
-"""Base settings for SIJARA modular monolith (v0.9.0)."""
+"""Base settings for SIJARA modular monolith."""
 import json
 import os
 from pathlib import Path
 
 import dj_database_url
+
+from config.version import SIJARA_VERSION  # noqa: F401
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -173,11 +175,14 @@ LOGGING = {
     "root": {"handlers": ["console"], "level": "INFO"},
 }
 
-# Cryptographic key separation (5 mandatory distinct keys in staging/production)
+# Cryptographic key separation (4 independent secrets or 5+ distinct explicit keys in staging/production)
+SIJARA_MASTER_KEY = os.environ.get("SIJARA_MASTER_KEY", "")
+SIJARA_MASTER_KEY_PREVIOUS = os.environ.get("SIJARA_MASTER_KEY_PREVIOUS", "")
 NIK_ENCRYPTION_KEY = os.environ.get("NIK_ENCRYPTION_KEY", SECRET_KEY)
 NIK_ENCRYPTION_KEY_ID = os.environ.get("NIK_ENCRYPTION_KEY_ID", "k1")
 NIK_ENCRYPTION_KEY_PREVIOUS = os.environ.get("NIK_ENCRYPTION_KEY_PREVIOUS", "")
 NIK_HASH_PEPPER = os.environ.get("NIK_HASH_PEPPER", SECRET_KEY)
+NIK_HASH_PEPPER_PREVIOUS = os.environ.get("NIK_HASH_PEPPER_PREVIOUS", "")
 
 ARCHIVE_ENCRYPTION_KEY = os.environ.get("ARCHIVE_ENCRYPTION_KEY", f"{SECRET_KEY}:archive-dev-separate")
 ARCHIVE_ENCRYPTION_KEY_ID = os.environ.get("ARCHIVE_ENCRYPTION_KEY_ID", "ak1")

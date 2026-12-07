@@ -8,7 +8,7 @@ SIJARA_ENVIRONMENT = "PRODUCTION"
 DEBUG = False
 REQUIRE_PRIVILEGED_MFA = True
 
-_CRYPTO_KEYS = resolve_strict_crypto_keys(os.environ)
+_CRYPTO_KEYS = resolve_strict_crypto_keys(os.environ, require_independent_ops_keys=True)
 SECRET_KEY = _CRYPTO_KEYS["SECRET_KEY"]
 NIK_ENCRYPTION_KEY = _CRYPTO_KEYS["NIK_ENCRYPTION_KEY"]
 NIK_HASH_PEPPER = _CRYPTO_KEYS["NIK_HASH_PEPPER"]
