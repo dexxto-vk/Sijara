@@ -104,8 +104,6 @@ if [ -z "${DATABASE_URL:-}" ]; then
     echo "[RESTORE] BLOCKED (fail-closed): DATABASE_URL wajib diisi." >&2
     exit 2
 fi
-# Validate operational key contract consistently with Django & backup_crypto (fail-closed, never prints secrets)
-"${PYTHON_BIN}" -m config.settings.crypto_keys check-restore --environment "${ENV_NAME}"
 
 # 2. Extract and verify target database identity (host & name)
 DB_IDENTITY="$("${PYTHON_BIN}" -c "import os, urllib.parse as u; p=u.urlparse(os.environ['DATABASE_URL']); print((p.hostname or '') + '|' + p.path.lstrip('/'))")"
@@ -176,6 +174,9 @@ if not hmac.compare_digest(expected, str(data["approval_hmac"])):
 print(f"[RESTORE] Production approval verified: {data['approval_id']} (ticket={data['ticket_ref']}, by={data['approved_by']})")
 PYEOF
 fi
+
+# 4b. Validate operational key contract consistently with Django & backup_crypto (fail-closed, never prints secrets)
+"${PYTHON_BIN}" -m config.settings.crypto_keys check-restore --environment "${ENV_NAME}"
 
 # 5. Ensure ledger & checkpoint are OUTSIDE PRIVATE_STORAGE_ROOT (unless --allow-legacy-ledger-path)
 if [ "${ALLOW_LEGACY_LEDGER}" != "1" ]; then

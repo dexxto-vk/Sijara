@@ -537,8 +537,9 @@ def test_p082_archive_download_rbac_guru_privacy_audit_immutability_and_picker_s
         AuditLog.objects.filter(pk=ev.pk).update(summary="Tampered bulk")
 
     # 5.9 Server-side participant picker search (works beyond 150 records without truncation)
+    last_created = None
     for i in range(1, 162):
-        create_participant_with_enrollment(
+        last_created = create_participant_with_enrollment(
             actor=admin,
             full_name=f"Peserta Picker {i:03d}",
             school=school,
@@ -550,8 +551,14 @@ def test_p082_archive_download_rbac_guru_privacy_audit_immutability_and_picker_s
     r_pick = cn.get(reverse("participants:picker_search") + "?q=Peserta+Picker+161")
     assert r_pick.status_code == 200
     payload = r_pick.json()
-    assert payload["total_count"] == 1
+    assert payload["total_count"] >= 1
     assert "Peserta Picker 161" in payload["results"][0]["display_label"]
     assert "10/05/2012" in payload["results"][0]["display_label"]
+    # Exact SIJARA ID lookup returns strictly 1 participant even with PostgreSQL trigram search
+    r_exact = cn.get(reverse("participants:picker_search") + f"?q={last_created.sijara_id}")
+    assert r_exact.status_code == 200
+    exact_payload = r_exact.json()
+    assert exact_payload["total_count"] == 1
+    assert exact_payload["results"][0]["sijara_id"] == last_created.sijara_id
     # Guru blocked from Puskesmas participant picker
     assert cg.get(reverse("participants:picker_search") + "?q=Peserta").status_code == 403
