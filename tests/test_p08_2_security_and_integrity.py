@@ -474,6 +474,7 @@ def test_p082_archive_download_rbac_guru_privacy_audit_immutability_and_picker_s
                 period=period,
                 screening_date=datetime.date(2026, 5, 20),
                 consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+                respondent_type=ScreeningRecord.RespondentType.SELF,
                 raw_responses={"q1": "Ya", "q2": "Ya", "q3": "Ya", "q4": "Tidak", "q5": "Tidak", "q6": "Tidak", "q8": "Ya"},
             )
 

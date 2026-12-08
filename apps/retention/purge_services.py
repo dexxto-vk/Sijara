@@ -23,6 +23,8 @@ from apps.retention.deletion_ledger import (
     record_purge_aborted,
     record_purge_committed,
     record_purge_intent,
+    resolve_ledger_paths,
+    verify_deletion_ledger,
 )
 from apps.retention.export_services import verify_retention_export
 from apps.retention.models import (
@@ -447,53 +449,98 @@ def execute_authorized_purge(
             "db_committed": db_committed,
         }
 
-@transaction.atomic
+def _maintenance_lock_path() -> Path:
+    base_dir = Path(getattr(settings, "DELETION_LEDGER_DIR", Path(settings.BASE_DIR) / "external_governance"))
+    return base_dir / "maintenance.lock"
+
+
+def verify_deletion_ledger_before_report_purge() -> tuple[str, int]:
+    """
+    P09-08: Fail-closed deletion ledger integrity verification enforced for EVERY
+    ReportRun purge pathway (CLI commands, dashboard POST, and direct service calls).
+    Returns (ledger_status, last_seq) or raises ValidationError on any anomaly.
+    """
+    ledger_path, checkpoint_path, used_legacy = resolve_ledger_paths()
+    has_batch_manifest = DeletionManifest.objects.filter(batch__isnull=False).exists()
+    has_purge_history = LifecycleEvent.objects.filter(event_type="purge.completed").exists()
+    ledger_expected = ledger_path.exists() or checkpoint_path.exists() or has_batch_manifest or has_purge_history
+
+    if not ledger_expected:
+        return "not_initialized", 0
+
+    if not ledger_path.exists():
+        raise ValidationError(
+            "Verifikasi integritas deletion ledger gagal (fail-closed): "
+            "riwayat purge atau checkpoint ditemukan tetapi berkas deletion ledger hilang; "
+            "seluruh operasi penghapusan dibatalkan."
+        )
+
+    verified = verify_deletion_ledger(
+        ledger_path=ledger_path,
+        checkpoint_path=checkpoint_path,
+        require_checkpoint=True,
+    )
+    return ("verified_legacy" if used_legacy else "verified"), verified["last_seq"]
+
+
 def purge_expired_report_run_files(*, actor: User | None = None, now: datetime.datetime | None = None) -> dict:
     """
     Automatically delete expired ReportRun physical files (default: 7d sensitive, 90d non-sensitive)
     calculated strictly from created_at (never reset by downloads), preserving immutable ReportRun metadata.
+    P09-08: Always acquires cross-process maintenance.lock and verifies external deletion ledger
+    fail-closed BEFORE deleting any physical ReportRun file.
     """
-    pol = get_active_retention_policy()
-    current_dt = now or timezone.now()
-    sens_cutoff = current_dt - datetime.timedelta(days=pol.sensitive_report_retention_days)
-    nonsens_cutoff = current_dt - datetime.timedelta(days=pol.nonsensitive_report_retention_days)
+    with ledger_file_lock(_maintenance_lock_path()):
+        ledger_status, ledger_seq = verify_deletion_ledger_before_report_purge()
 
-    expired_runs = list(
-        ReportRun.objects.filter(include_sensitive=True, created_at__lte=sens_cutoff).exclude(stored_relative_path="")
-    ) + list(
-        ReportRun.objects.filter(include_sensitive=False, created_at__lte=nonsens_cutoff).exclude(stored_relative_path="")
-    )
+        with transaction.atomic():
+            pol = get_active_retention_policy()
+            current_dt = now or timezone.now()
+            sens_cutoff = current_dt - datetime.timedelta(days=pol.sensitive_report_retention_days)
+            nonsens_cutoff = current_dt - datetime.timedelta(days=pol.nonsensitive_report_retention_days)
 
-    root = Path(settings.PRIVATE_STORAGE_ROOT)
-    deleted_codes = []
-    for run in expired_runs:
-        fpath = root / run.stored_relative_path
-        if fpath.exists():
-            os.remove(fpath)
-            deleted_codes.append(run.report_code)
-            LifecycleEvent.objects.create(
-                event_type="report_file.expired_purged",
-                object_type="ReportRun",
-                object_id=str(run.id),
-                summary=(
-                    f"Berkas fisik {run.report_code} ({'sensitif 7h' if run.include_sensitive else 'non-sensitif 90h'}) "
-                    "kedaluwarsa dan dihapus aman; metadata ReportRun tetap dipertahankan."
-                ),
-                actor=actor if (actor and getattr(actor, "is_authenticated", False)) else None,
+            expired_runs = list(
+                ReportRun.objects.filter(include_sensitive=True, created_at__lte=sens_cutoff).exclude(stored_relative_path="")
+            ) + list(
+                ReportRun.objects.filter(include_sensitive=False, created_at__lte=nonsens_cutoff).exclude(stored_relative_path="")
             )
 
-    manifest_code = ""
-    if deleted_codes:
-        payload = {"expired_report_run_codes": deleted_codes}
-        dm = DeletionManifest.objects.create(
-            purged_entities=payload,
-            total_purged_count=len(deleted_codes),
-            manifest_sha256=sha256_hex(json.dumps(payload, sort_keys=True).encode("utf-8")),
-            authorized_by=actor if (actor and getattr(actor, "is_authenticated", False)) else None,
-        )
-        manifest_code = dm.manifest_code
+            root = Path(settings.PRIVATE_STORAGE_ROOT)
+            deleted_codes = []
+            for run in expired_runs:
+                fpath = root / run.stored_relative_path
+                if fpath.exists():
+                    os.remove(fpath)
+                    deleted_codes.append(run.report_code)
+                    LifecycleEvent.objects.create(
+                        event_type="report_file.expired_purged",
+                        object_type="ReportRun",
+                        object_id=str(run.id),
+                        summary=(
+                            f"Berkas fisik {run.report_code} ({'sensitif 7h' if run.include_sensitive else 'non-sensitif 90h'}) "
+                            "kedaluwarsa dan dihapus aman; metadata ReportRun tetap dipertahankan."
+                        ),
+                        actor=actor if (actor and getattr(actor, "is_authenticated", False)) else None,
+                    )
 
-    return {"purged_report_files": len(deleted_codes), "report_codes": deleted_codes, "manifest_code": manifest_code}
+            manifest_code = ""
+            if deleted_codes:
+                payload = {"expired_report_run_codes": deleted_codes}
+                dm = DeletionManifest.objects.create(
+                    purged_entities=payload,
+                    total_purged_count=len(deleted_codes),
+                    manifest_sha256=sha256_hex(json.dumps(payload, sort_keys=True).encode("utf-8")),
+                    authorized_by=actor if (actor and getattr(actor, "is_authenticated", False)) else None,
+                )
+                manifest_code = dm.manifest_code
+
+        return {
+            "purged_report_files": len(deleted_codes),
+            "report_codes": deleted_codes,
+            "manifest_code": manifest_code,
+            "deletion_ledger_status": ledger_status,
+            "deletion_ledger_last_seq": ledger_seq,
+        }
 
 
 def reconcile_backup_restoration(*, admin_user: User, candidate_screening_ids: list[str]) -> dict:

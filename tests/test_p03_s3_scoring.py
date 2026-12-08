@@ -263,6 +263,7 @@ def test_auto_scoring_reproducibility_history_and_recalculation():
         period=period,
         screening_date=datetime.date(2026, 11, 15),
         consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        respondent_type=ScreeningRecord.RespondentType.SELF,
         supplemental_indicators_approved=True,
         raw_responses={
             "Q1": "Ya", "Q2": "Tidak", "Q3": "Ya",
@@ -331,6 +332,7 @@ def test_teacher_portal_strict_isolation_and_q7_q11_hiding(client):
         period=period,
         screening_date=datetime.date(2026, 11, 16),
         consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        respondent_type=ScreeningRecord.RespondentType.SELF,
         raw_responses={
             "Q1": "Tidak", "Q2": "Tidak", "Q3": "Tidak",
             "Q4": "Tidak", "Q5": "Tidak", "Q6": "Tidak",
@@ -344,6 +346,7 @@ def test_teacher_portal_strict_isolation_and_q7_q11_hiding(client):
         period=period,
         screening_date=datetime.date(2026, 11, 16),
         consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        respondent_type=ScreeningRecord.RespondentType.SELF,
         raw_responses={
             "Q1": "Ya", "Q2": "Ya", "Q3": "Ya",
             "Q4": "Ya", "Q5": "Ya", "Q6": "Ya",

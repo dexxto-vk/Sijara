@@ -205,6 +205,7 @@ def test_p0_teacher_portal_hides_individual_severity_and_prevents_q7_q11_subtrac
         period=period,
         screening_date=datetime.date(2026, 5, 12),
         consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        respondent_type=ScreeningRecord.RespondentType.SELF,
         supplemental_indicators_approved=True,
         raw_responses={
             "q1": "Tidak", "q2": "Tidak", "q3": "Tidak",

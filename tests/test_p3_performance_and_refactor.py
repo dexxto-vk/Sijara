@@ -203,6 +203,7 @@ def test_p3_dashboard_target_sum_query_count_and_guru_pagination():
             period=period,
             screening_date=datetime.date(2026, 5, 18),
             consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            respondent_type=ScreeningRecord.RespondentType.SELF,
             raw_responses={
                 "q1": "Tidak", "q2": "Tidak", "q3": "Tidak",
                 "q4": "Tidak", "q5": "Tidak", "q6": "Tidak",

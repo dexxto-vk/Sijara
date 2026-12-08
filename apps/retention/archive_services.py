@@ -144,6 +144,7 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
             "age_estimated": scr.age_estimated,
             "source": scr.source,
             "import_batch_code": scr.import_batch_code,
+            "created_by_id": str(scr.created_by_id) if scr.created_by_id else None,
             "created_at": scr.created_at.isoformat(),
         }
         res_obj = case.source_result or ScreeningResult.objects.filter(screening=scr, is_latest=True).first()
@@ -160,6 +161,7 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
                 "explanation": res_obj.explanation,
                 "processing_status": res_obj.processing_status,
                 "is_latest": res_obj.is_latest,
+                "interpreted_at": res_obj.interpreted_at.isoformat() if res_obj.interpreted_at else None,
             }
 
     audit_refs = list(
@@ -200,6 +202,8 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
             "initial_notes": case.initial_notes,
             "closure_reason": case.closure_reason,
             "episode_number": case.episode_number,
+            "created_by_id": str(case.created_by_id) if case.created_by_id else None,
+            "updated_by_id": str(case.updated_by_id) if case.updated_by_id else None,
             "created_at": case.created_at.isoformat(),
         },
         "participant": {
@@ -231,6 +235,7 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
                 "risk_category": ri.risk_category,
                 "priority_status": ri.priority_status,
                 "review_status": ri.review_status,
+                "detected_at": ri.detected_at.isoformat() if ri.detected_at else None,
             }
             for ri in case.linked_risk_indicators.all()
         ],
@@ -239,6 +244,7 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
                 "id": str(tr.id),
                 "previous_status": tr.previous_status,
                 "new_status": tr.new_status,
+                "changed_by_id": str(tr.changed_by_id) if tr.changed_by_id else None,
                 "reason": tr.reason,
                 "is_reopen": tr.is_reopen,
                 "created_at": tr.created_at.isoformat(),
@@ -250,6 +256,7 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
                 "id": str(a.id),
                 "previous_staff_id": str(a.previous_staff_id) if a.previous_staff_id else None,
                 "new_staff_id": str(a.new_staff_id) if a.new_staff_id else None,
+                "assigned_by_id": str(a.assigned_by_id) if a.assigned_by_id else None,
                 "notes": a.notes,
                 "created_at": a.created_at.isoformat(),
             }
@@ -270,6 +277,7 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
                 "visibility": fu.visibility,
                 "school_summary": fu.school_summary,
                 "responsible_staff_id": str(fu.responsible_staff_id) if fu.responsible_staff_id else None,
+                "created_by_id": str(fu.created_by_id) if fu.created_by_id else None,
                 "created_at": fu.created_at.isoformat(),
             }
             for fu in case.follow_ups.all()
@@ -288,6 +296,7 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
                 "follow_up_result": rf.follow_up_result,
                 "return_visit_date": rf.return_visit_date.isoformat() if rf.return_visit_date else None,
                 "completion_status": rf.completion_status,
+                "created_by_id": str(rf.created_by_id) if rf.created_by_id else None,
                 "created_at": rf.created_at.isoformat(),
             }
             for rf in case.referrals.all()
@@ -361,6 +370,8 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
                 "is_current": doc.is_current,
                 "replaces_document_id": str(doc.replaces_document_id) if doc.replaces_document_id else None,
                 "source_document_id": str(doc.source_document_id) if doc.source_document_id else None,
+                "uploaded_by_id": str(doc.uploaded_by_id) if doc.uploaded_by_id else None,
+                "created_at": doc.created_at.isoformat() if doc.created_at else None,
                 "zip_entry": zip_entry,
             }
             bundle["attachments"].append(att_entry)
@@ -717,6 +728,18 @@ def rotate_archive_record_key(*, admin_user: User, archive_record: ArchiveRecord
     return archive_record
 
 
+def _resolve_original_user(data: dict, field_key: str, *, legacy_fallback: User | None = None) -> User | None:
+    """
+    P09-06: Resolve original author/actor from archived bundle without impersonating the restorer.
+    If the bundle explicitly records `field_key`, return that User (or None if deleted).
+    Only falls back to `legacy_fallback` when reading older pre-RC3 bundles that omitted the field.
+    """
+    if field_key in data:
+        uid = data.get(field_key)
+        return User.objects.filter(id=uid).first() if uid else None
+    return legacy_fallback
+
+
 def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord, zip_bytes: bytes, bundle: dict) -> FollowUpCase:
     """Reconstruct FollowUpCase, ScreeningRecord, ScreeningResult, RiskIndicators, FollowUps, Referrals, and Attachments from verified archive bundle."""
     c_data = bundle["case"]
@@ -800,6 +823,7 @@ def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord,
                 if scr_data.get("consent_recorded_by_id")
                 else None
             )
+            scr_creator = _resolve_original_user(scr_data, "created_by_id", legacy_fallback=actor)
             scr_obj = ScreeningRecord.objects.create(
                 id=scr_uuid,
                 screening_code=scr_data["screening_code"],
@@ -832,8 +856,13 @@ def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord,
                 age_estimated=bool(scr_data.get("age_estimated", False)),
                 source=scr_data.get("source") or ScreeningRecord.Source.MANUAL,
                 import_batch_code=scr_data.get("import_batch_code") or "",
-                created_by=actor,
+                created_by=scr_creator,
             )
+            if scr_data.get("created_at"):
+                ScreeningRecord.objects.filter(pk=scr_obj.pk).update(
+                    created_at=datetime.datetime.fromisoformat(scr_data["created_at"])
+                )
+                scr_obj.refresh_from_db()
 
         res_data = bundle.get("source_result")
         if res_data:
@@ -864,13 +893,19 @@ def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord,
                     processing_status=res_data.get("processing_status") or "PROCESSED",
                     is_latest=bool(res_data.get("is_latest", True)),
                 )
+                if res_data.get("interpreted_at"):
+                    ScreeningResult.objects.filter(pk=res_obj.pk).update(
+                        interpreted_at=datetime.datetime.fromisoformat(res_data["interpreted_at"])
+                    )
+                    res_obj.refresh_from_db()
 
-    # 5. Reconstruct FollowUpCase with original UUID & case_code
+    # 5. Reconstruct FollowUpCase with original UUID, case_code, creator & timestamp
     assigned_staff = (
         User.objects.filter(id=c_data["assigned_staff_id"]).first()
         if c_data.get("assigned_staff_id")
         else None
     )
+    case_creator = _resolve_original_user(c_data, "created_by_id", legacy_fallback=actor)
     case = FollowUpCase.objects.create(
         id=orig_case_uuid,
         case_code=orig_case_code,
@@ -895,9 +930,14 @@ def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord,
         episode_number=int(c_data.get("episode_number") or 1),
         is_archived=False,
         archived_at=None,
-        created_by=actor,
+        created_by=case_creator,
         updated_by=actor,
     )
+    if c_data.get("created_at"):
+        FollowUpCase.objects.filter(pk=case.pk).update(
+            created_at=datetime.datetime.fromisoformat(c_data["created_at"])
+        )
+        case.refresh_from_db()
 
     # 6. Reconstruct RiskIndicators, Status History, Assignments, FollowUps, Referrals, SchoolSupportAuthorizations, and Attachments
     if scr_obj and res_obj:
@@ -927,33 +967,52 @@ def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord,
                     "review_status": ri.get("review_status") or RiskIndicator.ReviewStatus.OPEN,
                 },
             )
+            if ri.get("detected_at"):
+                RiskIndicator.objects.filter(pk=ri_obj.pk).update(
+                    detected_at=datetime.datetime.fromisoformat(ri["detected_at"])
+                )
             case.linked_risk_indicators.add(ri_obj)
 
     for tr in bundle.get("status_history", []):
-        CaseStatusTransition.objects.create(
+        tr_changed_by = _resolve_original_user(tr, "changed_by_id", legacy_fallback=actor)
+        tr_obj = CaseStatusTransition.objects.create(
             case=case,
             previous_status=tr["previous_status"],
             new_status=tr["new_status"],
-            changed_by=actor,
+            changed_by=tr_changed_by,
             reason=tr.get("reason") or "Restorasi dari arsip terenkripsi",
             is_reopen=bool(tr.get("is_reopen", False)),
         )
+        if tr.get("created_at"):
+            CaseStatusTransition.objects.filter(pk=tr_obj.pk).update(
+                created_at=datetime.datetime.fromisoformat(tr["created_at"])
+            )
 
     for a in bundle.get("assignment_history", []):
         new_s = User.objects.filter(id=a["new_staff_id"]).first() if a.get("new_staff_id") else None
         prev_s = User.objects.filter(id=a["previous_staff_id"]).first() if a.get("previous_staff_id") else None
-        CaseAssignmentHistory.objects.create(
+        asgn_by = _resolve_original_user(a, "assigned_by_id", legacy_fallback=actor)
+        a_obj = CaseAssignmentHistory.objects.create(
             case=case,
             previous_staff=prev_s,
             new_staff=new_s,
-            assigned_by=actor,
+            assigned_by=asgn_by,
             notes=a.get("notes") or "",
         )
+        if a.get("created_at"):
+            CaseAssignmentHistory.objects.filter(pk=a_obj.pk).update(
+                created_at=datetime.datetime.fromisoformat(a["created_at"])
+            )
 
     for fu in bundle.get("follow_ups", []):
         if not FollowUpRecord.objects.filter(follow_up_code=fu["follow_up_code"]).exists():
             resp_s = User.objects.filter(id=fu["responsible_staff_id"]).first() if fu.get("responsible_staff_id") else None
-            FollowUpRecord.objects.create(
+            fu_creator = _resolve_original_user(fu, "created_by_id", legacy_fallback=actor)
+            fu_uuid = uuid.UUID(fu["id"]) if fu.get("id") else uuid.uuid4()
+            if FollowUpRecord.objects.filter(id=fu_uuid).exists():
+                fu_uuid = uuid.uuid4()
+            fu_obj = FollowUpRecord.objects.create(
+                id=fu_uuid,
                 follow_up_code=fu["follow_up_code"],
                 case=case,
                 activity_date=datetime.date.fromisoformat(fu["activity_date"]),
@@ -971,8 +1030,12 @@ def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord,
                 visibility=fu.get("visibility") or "HEALTHCARE_ONLY",
                 school_summary=fu.get("school_summary") or "",
                 responsible_staff=resp_s,
-                created_by=actor,
+                created_by=fu_creator,
             )
+            if fu.get("created_at"):
+                FollowUpRecord.objects.filter(pk=fu_obj.pk).update(
+                    created_at=datetime.datetime.fromisoformat(fu["created_at"])
+                )
 
     for rf in bundle.get("referrals", []):
         if not ReferralRecord.objects.filter(referral_code=rf["referral_code"]).exists():
@@ -981,7 +1044,12 @@ def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord,
                 if rf.get("responsible_staff_id")
                 else None
             )
-            ReferralRecord.objects.create(
+            rf_creator = _resolve_original_user(rf, "created_by_id", legacy_fallback=actor)
+            rf_uuid = uuid.UUID(rf["id"]) if rf.get("id") else uuid.uuid4()
+            if ReferralRecord.objects.filter(id=rf_uuid).exists():
+                rf_uuid = uuid.uuid4()
+            rf_obj = ReferralRecord.objects.create(
+                id=rf_uuid,
                 referral_code=rf["referral_code"],
                 case=case,
                 referring_facility=rf.get("referring_facility") or "Puskesmas Kecamatan Cilandak",
@@ -998,8 +1066,12 @@ def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord,
                     else None
                 ),
                 completion_status=rf.get("completion_status") or "OPEN",
-                created_by=actor,
+                created_by=rf_creator,
             )
+            if rf.get("created_at"):
+                ReferralRecord.objects.filter(pk=rf_obj.pk).update(
+                    created_at=datetime.datetime.fromisoformat(rf["created_at"])
+                )
 
     for sa in bundle.get("school_support_authorizations", []):
         sa_id = uuid.UUID(sa["id"]) if sa.get("id") else uuid.uuid4()
@@ -1102,6 +1174,7 @@ def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord,
                 if CaseDocument.objects.filter(id=doc_uuid).exists():
                     doc_uuid = uuid.uuid4()
 
+                doc_uploader = _resolve_original_user(att, "uploaded_by_id", legacy_fallback=actor)
                 doc_obj = CaseDocument.objects.create(
                     id=doc_uuid,
                     document_code=att["document_code"],
@@ -1119,8 +1192,12 @@ def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord,
                     visibility=att.get("visibility") or "HEALTHCARE_ONLY",
                     is_sanitized_school_copy=bool(att.get("is_sanitized_school_copy", False)),
                     is_current=bool(att.get("is_current", True)),
-                    uploaded_by=actor,
+                    uploaded_by=doc_uploader,
                 )
+                if att.get("created_at"):
+                    CaseDocument.objects.filter(pk=doc_obj.pk).update(
+                        created_at=datetime.datetime.fromisoformat(att["created_at"])
+                    )
                 if att.get("id"):
                     restored_docs_by_old_id[str(att["id"])] = doc_obj
                 pending_links.append((doc_obj, att.get("replaces_document_id"), att.get("source_document_id")))

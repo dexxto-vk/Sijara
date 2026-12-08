@@ -91,7 +91,11 @@ def retention_dashboard_view(request):
                     messages.warning(request, f"Purge selesai: {res['deleted_screenings']} skrining dihapus permanen (manifest {res['deletion_manifest_code']}).")
             elif action == "purge_expired_reports":
                 res = purge_expired_report_run_files(actor=request.user)
-                messages.info(request, f"{res['purged_report_files']} berkas ReportRun kedaluwarsa dihapus aman (metadata tetap utuh).")
+                messages.info(
+                    request,
+                    f"{res['purged_report_files']} berkas ReportRun kedaluwarsa dihapus aman "
+                    f"(metadata tetap utuh; deletion ledger: {res['deletion_ledger_status']}).",
+                )
         except (ValidationError, ValueError) as exc:
             msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
             messages.error(request, msg)

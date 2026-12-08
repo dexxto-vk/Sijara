@@ -64,6 +64,7 @@ def _mk_user(email: str, role: str, name: str) -> User:
     )
 
 
+@pytest.mark.django_db
 def test_p07_3_default_ledger_is_outside_private_storage_and_excluded_from_backup(tmp_path):
     """Default ledger/checkpoint MUST reside outside PRIVATE_STORAGE_ROOT and be excluded from backup/restore."""
     assert not is_path_inside_directory(Path(settings.DELETION_LEDGER_PATH), Path(settings.PRIVATE_STORAGE_ROOT))

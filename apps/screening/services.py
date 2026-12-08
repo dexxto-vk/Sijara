@@ -121,10 +121,41 @@ def assert_algorithm_authorized_for_scoring(
     )
 
 
+def get_algorithm_age_bounds(
+    algo: AlgorithmVersion | None,
+    instrument: Instrument | None = None,
+) -> tuple[int, int]:
+    """
+    P09-05: Enforce version-level clinical age bounds so upgrading Instrument.min_age from 10 to 7
+    NEVER silently widens a legacy 10-18 AlgorithmVersion to score 7-9 year olds.
+    """
+    inst = (algo.instrument if algo is not None else None) or instrument
+    min_age = inst.min_age if inst else 7
+    max_age = inst.max_age if inst else 18
+
+    if algo is not None:
+        rules = algo.scoring_rules or {}
+        age_range = rules.get("age_range")
+        if isinstance(age_range, dict) and age_range.get("min") is not None and age_range.get("max") is not None:
+            return int(age_range["min"]), int(age_range["max"])
+
+        inst_code = inst.code if inst is not None else ""
+        if inst_code == "MMYS_10_18":
+            qdefs = algo.question_definitions or []
+            first_q = qdefs[0] if isinstance(qdefs, list) and qdefs and isinstance(qdefs[0], dict) else {}
+            if first_q.get("is_official_mmys_v1") is True:
+                return 7, 18
+            # Legacy pre-Kemenkes2026 MMYS_10_18 version stays strictly scoped to 10-18 years
+            return 10, 18
+
+    return min_age, max_age
+
+
 def evaluate_screening_eligibility_for_scoring(
     screening: ScreeningRecord,
     *,
     instrument: Instrument | None = None,
+    algorithm: AlgorithmVersion | None = None,
 ) -> dict:
     """
     Centralized consent + clinical age eligibility gate before ANY automated scoring or recalculation.
@@ -148,9 +179,12 @@ def evaluate_screening_eligibility_for_scoring(
             "age_years": None,
         }
 
-    inst = instrument or Instrument.objects.filter(code=screening.instrument_code).first()
-    min_age = inst.min_age if inst else 7
-    max_age = inst.max_age if inst else 18
+    inst = (
+        (algorithm.instrument if algorithm is not None else None)
+        or instrument
+        or Instrument.objects.filter(code=screening.instrument_code).first()
+    )
+    min_age, max_age = get_algorithm_age_bounds(algorithm, inst)
 
     age_check = evaluate_clinical_age_eligibility(
         dob=screening.participant.dob,
@@ -649,6 +683,7 @@ def score_screening_record(
     eligibility = evaluate_screening_eligibility_for_scoring(
         screening,
         instrument=algo.instrument if algo is not None else None,
+        algorithm=algo,
     )
     if not eligibility["eligible"]:
         if screening.consent_status == ScreeningRecord.ConsentStatus.DECLINED:

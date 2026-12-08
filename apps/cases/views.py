@@ -3,6 +3,7 @@ from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
+from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -271,6 +272,31 @@ def case_detail(request, case_id):
         for code, label in FollowUpCase.Status.choices
         if code in ALLOWED_TRANSITIONS.get(case.status, set())
     ]
+    school_support_authorizations = (
+        case.school_support_authorizations.select_related("authorized_by", "assigned_school_counselor")
+        .order_by("-created_at")
+    )
+    today = timezone.localdate()
+    school_counselors = (
+        User.objects.filter(
+            role=User.Role.GURU,
+            approval_status=User.ApprovalStatus.APPROVED,
+            is_active=True,
+        )
+        .filter(
+            Q(assigned_school=case.school)
+            | Q(
+                school_memberships__school=case.school,
+                school_memberships__active_to__isnull=True,
+            )
+            | Q(
+                school_memberships__school=case.school,
+                school_memberships__active_to__gte=today,
+            )
+        )
+        .distinct()
+        .order_by("full_name")
+    )
     return render(
         request,
         "cases/detail.html",
@@ -284,6 +310,8 @@ def case_detail(request, case_id):
             "visibility_choices": Visibility.choices,
             "today_str": timezone.localdate().strftime("%Y-%m-%d"),
             "staff_list": _approved_staff_qs(),
+            "school_support_authorizations": school_support_authorizations,
+            "school_counselors": school_counselors,
             "priority_options": [
                 (FollowUpCase.Priority.ROUTINE, "Rutin"),
                 (FollowUpCase.Priority.PRIORITY, "Prioritas"),
@@ -554,7 +582,7 @@ def return_school_support_view(request, auth_id):
             reason=request.POST.get("return_referral_reason", ""),
         )
         messages.success(request, f"Rujukan kembali ke Puskesmas untuk {auth.case.case_code} berhasil dicatat.")
-    except (ValidationError, PermissionDenied) as exc:
+    except ValidationError as exc:
         msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
         messages.error(request, msg)
     if request.user.role == User.Role.GURU:

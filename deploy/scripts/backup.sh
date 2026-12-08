@@ -35,12 +35,18 @@ echo "[BACKUP] Dumping PostgreSQL database into isolated temporary workspace..."
 pg_dump --format=custom --no-owner --no-privileges "${DATABASE_URL}" \
     -f "${WORK_TMP}/database.dump"
 
+echo "[BACKUP] Exporting consistent ArchiveRecord inventory from PostgreSQL (fail-closed)..."
+psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -At -c \
+    "SELECT COALESCE(json_agg(json_build_object('archive_code', archive_code, 'stored_relative_path', stored_relative_path, 'encrypted_sha256', encrypted_sha256)), '[]'::json) FROM retention_archiverecord WHERE stored_relative_path <> '';" \
+    > "${WORK_TMP}/archive_inventory.json"
+
 if [ -n "${ARCHIVE_DIR}" ]; then
     echo "[BACKUP] Encrypting database.dump + PRIVATE_STORAGE_ROOT (${PRIVATE_DIR}) + ARCHIVE_ROOT (${ARCHIVE_DIR}) with AES-256-GCM (SIJARA_BKP_V1)..."
     "${PYTHON_BIN}" -m apps.retention.backup_crypto encrypt \
         --db-dump "${WORK_TMP}/database.dump" \
         --private-dir "${PRIVATE_DIR}" \
         --archive-dir "${ARCHIVE_DIR}" \
+        --archive-inventory "${WORK_TMP}/archive_inventory.json" \
         --out-package "${OUT_PACKAGE}" \
         --out-manifest "${OUT_MANIFEST}" \
         --environment "${ENV_NAME}"
@@ -49,6 +55,7 @@ else
     "${PYTHON_BIN}" -m apps.retention.backup_crypto encrypt \
         --db-dump "${WORK_TMP}/database.dump" \
         --private-dir "${PRIVATE_DIR}" \
+        --archive-inventory "${WORK_TMP}/archive_inventory.json" \
         --out-package "${OUT_PACKAGE}" \
         --out-manifest "${OUT_MANIFEST}" \
         --environment "${ENV_NAME}"

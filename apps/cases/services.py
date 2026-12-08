@@ -667,9 +667,19 @@ def return_school_support_to_puskesmas(
     authorization: SchoolSupportAuthorization,
     reason: str,
 ) -> SchoolSupportAuthorization:
-    """Record return referral from school mentoring back to Puskesmas (Buku Saku Kemenkes 2026 hal. 7)."""
+    """Record return referral from school mentoring back to Puskesmas (Buku Saku Kemenkes 2026 hal. 7 & P09-02)."""
     if not getattr(actor, "is_authenticated", False) or not actor.is_approved:
         raise PermissionDenied("Akses ditolak.")
+    if authorization.status not in {
+        SchoolSupportAuthorization.Status.AUTHORIZED,
+        SchoolSupportAuthorization.Status.MONITORING,
+    }:
+        raise PermissionDenied("Otorisasi pendampingan tidak dalam status aktif untuk dirujuk kembali.")
+    if (
+        authorization.case.source_screening is not None
+        and authorization.case.source_screening.consent_status == ScreeningRecord.ConsentStatus.DECLINED
+    ):
+        raise PermissionDenied("Akses pendampingan dihentikan karena persetujuan skrining telah ditolak (DECLINED).")
     if actor.role == User.Role.GURU:
         from apps.schools.selectors import authorized_school_ids
 
@@ -678,6 +688,10 @@ def return_school_support_to_puskesmas(
             and authorization.school_id not in authorized_school_ids(actor)
         ):
             raise PermissionDenied("Guru hanya dapat merujuk kembali kasus dari sekolahnya sendiri.")
+        if authorization.assigned_school_counselor_id != actor.id:
+            raise PermissionDenied(
+                "Akses ditolak: hanya Guru BK yang secara eksplisit ditugaskan Puskesmas yang dapat menindaklanjuti otorisasi ini."
+            )
     if not (reason or "").strip():
         raise ValidationError("Alasan rujukan kembali ke Puskesmas wajib diisi.")
 

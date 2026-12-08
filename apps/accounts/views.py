@@ -382,11 +382,16 @@ def guru_indikator_risiko(request):
         "suppressed": 0 < raw_attention_count < 5,
     }
 
-    # Individual rows ONLY from explicitly Puskesmas-authorized SchoolCopy documents, school-visible follow-ups,
-    # or active SchoolSupportAuthorization records
+    # P09-02: Individual rows strictly restricted to authorized_teacher_case_ids(request.user)
+    # (enforces assigned_school_counselor == request.user, active status, AND excludes DECLINED consent!)
+    from apps.screening.selectors import authorized_teacher_case_ids
+
+    allowed_case_ids = authorized_teacher_case_ids(request.user)
     authorized_entries = []
     seen_case_ids = set()
     for doc in coordination.get("approved_documents", []):
+        if doc.case_id not in allowed_case_ids:
+            continue
         seen_case_ids.add(doc.case_id)
         authorized_entries.append(
             {
@@ -400,7 +405,9 @@ def guru_indikator_risiko(request):
             }
         )
     for auth in SchoolSupportAuthorization.objects.filter(
+        case_id__in=allowed_case_ids,
         school_id__in=school_ids,
+        assigned_school_counselor=request.user,
         status__in=[
             SchoolSupportAuthorization.Status.AUTHORIZED,
             SchoolSupportAuthorization.Status.MONITORING,
@@ -421,7 +428,7 @@ def guru_indikator_risiko(request):
             }
         )
     for fu in coordination.get("school_follow_ups", []):
-        if fu.case_id in seen_case_ids:
+        if fu.case_id not in allowed_case_ids or fu.case_id in seen_case_ids:
             continue
         authorized_entries.append(
             {

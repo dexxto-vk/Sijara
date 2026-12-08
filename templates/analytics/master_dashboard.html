@@ -92,6 +92,21 @@
   </div>
 </div>
 
+<div class="sijara-card p-3 mb-4">
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+    <h2 class="h6 fw-bold mb-0">Ringkasan Longitudinal &amp; Kelompok Usia (Kemenkes 2026)</h2>
+    <span class="small text-muted">Membedakan peserta unik, kejadian skrining tahunan, skrining ulang, serta mekanisme 7–9 tahun vs 10–18 tahun</span>
+  </div>
+  <div class="row g-2 small">
+    <div class="col-md-2 col-6"><div class="border rounded p-2 h-100"><div class="text-muted">Peserta Unik</div><div class="fs-5 fw-bold">{{ longitudinal.unique_participants }}</div></div></div>
+    <div class="col-md-2 col-6"><div class="border rounded p-2 h-100"><div class="text-muted">Kejadian Skrining</div><div class="fs-5 fw-bold">{{ longitudinal.total_screening_events }}</div></div></div>
+    <div class="col-md-2 col-6"><div class="border rounded p-2 h-100"><div class="text-muted">Skrining Ulang</div><div class="fs-5 fw-bold">{{ longitudinal.rescreening_events }}</div></div></div>
+    <div class="col-md-2 col-6"><div class="border rounded p-2 h-100"><div class="text-muted">Perlu Tindak Lanjut</div><div class="fs-5 fw-bold text-warning">{{ longitudinal.participants_needing_followup }}</div></div></div>
+    <div class="col-md-2 col-6"><div class="border rounded p-2 h-100"><div class="text-muted">Kasus Aktif / Selesai</div><div class="fs-5 fw-bold">{{ longitudinal.active_cases }} / {{ longitudinal.completed_cases }}</div></div></div>
+    <div class="col-md-2 col-6"><div class="border rounded p-2 h-100"><div class="text-muted">Usia 7–9 / 10–18</div><div class="fs-5 fw-bold">{{ longitudinal.age_group_breakdown.child_7_9_proxy }} / {{ longitudinal.age_group_breakdown.adolescent_10_18_self }}</div></div></div>
+  </div>
+</div>
+
 <div class="row g-3 mb-4">
   <div class="col-lg-6">
     <div class="sijara-card p-3 h-100">

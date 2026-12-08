@@ -421,6 +421,7 @@ def test_p081_crit03_production_algorithm_isolation_all_scenarios():
             period=period,
             screening_date=datetime.date(2026, 6, 1),
             consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            respondent_type=ScreeningRecord.RespondentType.SELF,
             raw_responses=answers,
         )
         assert ScreeningResult.objects.filter(screening=scr).count() == 0
@@ -759,6 +760,7 @@ def test_p081_clinical_age_validation_boundaries_birthdays_and_leap_year():
             period=period,
             screening_date=scr_date,
             consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            respondent_type=ScreeningRecord.RespondentType.SELF,
             raw_responses=ans,
         )
         assert ScreeningResult.objects.filter(screening=scr).exists() is expect_scored

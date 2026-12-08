@@ -55,9 +55,10 @@ class Command(BaseCommand):
             age_check = evaluate_clinical_age_eligibility(
                 dob=scr.participant.dob,
                 screening_date=scr.screening_date,
-                min_age=inst.min_age if inst else 10,
+                min_age=inst.min_age if inst else 7,
                 max_age=inst.max_age if inst else 18,
                 explicit_age=scr.participant.age_years,
+                respondent_type=scr.respondent_type,
             )
             if not age_check["eligible"]:
                 rc = age_check["reason_code"]

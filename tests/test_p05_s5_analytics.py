@@ -212,6 +212,7 @@ def test_p05_instrument_agnostic_comparability_risk_cases_and_data_quality():
     s_rec1 = record_screening_encounter(
         actor=admin, participant=p1, school=school, period=period, screening_date=datetime.date(2026, 11, 5),
         consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        respondent_type=ScreeningRecord.RespondentType.SELF,
         raw_responses={"Q1": "Ya", "Q2": "Ya", "Q3": "Ya", "Q4": "Tidak", "Q5": "Tidak", "Q6": "Tidak", "Q8": "Ya", "Q9": ""},
     )
     score_screening_record(screening=s_rec1, algorithm=algo1, actor=admin, allow_recalculate=True)
@@ -219,6 +220,7 @@ def test_p05_instrument_agnostic_comparability_risk_cases_and_data_quality():
     s_rec2 = record_screening_encounter(
         actor=admin, participant=p1, school=school, period=period, screening_date=datetime.date(2026, 11, 12),
         consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        respondent_type=ScreeningRecord.RespondentType.SELF,
         raw_responses={"Q1": "Tidak", "Q2": "Tidak", "Q3": "Tidak", "Q4": "Tidak", "Q5": "Tidak", "Q6": "Tidak", "Q8": "Ya", "Q10": "Mungkin"},
     )
     score_screening_record(screening=s_rec2, algorithm=algo2, actor=admin, allow_recalculate=True)
@@ -286,6 +288,7 @@ def test_p05_report_runs_csv_xlsx_pdf_immutability_rbac_and_teacher_dashboard(cl
         record_screening_encounter(
             actor=admin, participant=pt, school=school, period=period, screening_date=datetime.date(2026, 11, 10),
             consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            respondent_type=ScreeningRecord.RespondentType.SELF,
             raw_responses={"Q1": "Tidak", "Q2": "Tidak", "Q3": "Tidak", "Q4": "Tidak", "Q5": "Tidak", "Q6": "Tidak"},
         )
     for i in range(1, 3):
@@ -295,6 +298,7 @@ def test_p05_report_runs_csv_xlsx_pdf_immutability_rbac_and_teacher_dashboard(cl
         record_screening_encounter(
             actor=admin, participant=pt, school=school, period=period, screening_date=datetime.date(2026, 11, 10),
             consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            respondent_type=ScreeningRecord.RespondentType.SELF,
             raw_responses={"Q1": "Ya", "Q2": "Tidak", "Q3": "Tidak", "Q4": "Tidak", "Q5": "Tidak", "Q6": "Tidak", "Q8": "Ya"},
         )
 

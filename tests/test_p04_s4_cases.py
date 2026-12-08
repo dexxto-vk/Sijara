@@ -123,6 +123,7 @@ def test_p04_case_creation_q7_q11_snapshot_dedup_and_historical_preservation():
         period=period,
         screening_date=datetime.date(2026, 11, 15),
         consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        respondent_type=ScreeningRecord.RespondentType.SELF,
         supplemental_indicators_approved=True,
         raw_responses={
             "Q1": "Ya", "Q2": "Ya", "Q3": "Ya",

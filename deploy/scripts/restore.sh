@@ -370,27 +370,46 @@ DATABASE_URL="${EFFECTIVE_STAGING_DB_URL}" PRIVATE_STORAGE_ROOT="${STAGED_PRIVAT
     "${PYTHON_BIN}" -m django check
 
 # 8. PHASE 3 (PROMOTE TO TARGET WITH UNIFIED ROLLBACK): Only reached after 100% of isolated staging checks pass!
-echo "[RESTORE] Phase 3a: Dumping verified staging database & pre-promotion target backup for unified rollback..."
+echo "[RESTORE] Phase 3a: Dumping verified staging database & fail-closed pre-promotion target backup for unified rollback..."
 pg_dump --format=custom --no-owner --no-privileges "${EFFECTIVE_STAGING_DB_URL}" \
     -f "${WORK_TMP}/verified_reconciled.dump"
-pg_dump --format=custom --no-owner --no-privileges "${DATABASE_URL}" \
-    -f "${WORK_TMP}/pre_promote_target.dump" || true
+if ! pg_dump --format=custom --no-owner --no-privileges "${DATABASE_URL}" \
+    -f "${WORK_TMP}/pre_promote_target.dump" || [ ! -s "${WORK_TMP}/pre_promote_target.dump" ]; then
+    echo "[RESTORE] BLOCKED (fail-closed): Gagal membuat pre-promotion backup database target; promosi dibatalkan tanpa mengubah target." >&2
+    exit 1
+fi
 
 PREV_PRIVATE_BAK="${PRIVATE_DIR}.prev_bak_$$"
 PREV_ARCHIVE_BAK="${ARCHIVE_DIR}.prev_bak_$$"
 rollback_promotion() {
+    ROLLBACK_ERR=0
     echo "[RESTORE] ROLLBACK: Memulihkan database target dan direktori penyimpanan ke kondisi pra-promosi..." >&2
     if [ -d "${PREV_PRIVATE_BAK}" ]; then
-        rm -rf "${PRIVATE_DIR}"
-        mv "${PREV_PRIVATE_BAK}" "${PRIVATE_DIR}" || true
+        rm -rf "${PRIVATE_DIR}" || ROLLBACK_ERR=1
+        if ! mv "${PREV_PRIVATE_BAK}" "${PRIVATE_DIR}"; then
+            echo "[RESTORE] CRITICAL ROLLBACK ERROR: Gagal memulihkan PRIVATE_STORAGE_ROOT dari ${PREV_PRIVATE_BAK}" >&2
+            ROLLBACK_ERR=1
+        fi
     fi
     if [ -n "${ARCHIVE_DIR}" ] && [ -d "${PREV_ARCHIVE_BAK}" ]; then
-        rm -rf "${ARCHIVE_DIR}"
-        mv "${PREV_ARCHIVE_BAK}" "${ARCHIVE_DIR}" || true
+        rm -rf "${ARCHIVE_DIR}" || ROLLBACK_ERR=1
+        if ! mv "${PREV_ARCHIVE_BAK}" "${ARCHIVE_DIR}"; then
+            echo "[RESTORE] CRITICAL ROLLBACK ERROR: Gagal memulihkan ARCHIVE_ROOT dari ${PREV_ARCHIVE_BAK}" >&2
+            ROLLBACK_ERR=1
+        fi
     fi
     if [ -s "${WORK_TMP}/pre_promote_target.dump" ]; then
-        pg_restore --clean --if-exists --no-owner --no-privileges \
-            --dbname="${DATABASE_URL}" "${WORK_TMP}/pre_promote_target.dump" || true
+        if ! pg_restore --clean --if-exists --no-owner --no-privileges \
+            --dbname="${DATABASE_URL}" "${WORK_TMP}/pre_promote_target.dump"; then
+            echo "[RESTORE] CRITICAL ROLLBACK ERROR: Gagal memulihkan database target dari pre_promote_target.dump" >&2
+            ROLLBACK_ERR=1
+        fi
+    else
+        echo "[RESTORE] CRITICAL ROLLBACK ERROR: pre_promote_target.dump tidak tersedia atau kosong." >&2
+        ROLLBACK_ERR=1
+    fi
+    if [ "${ROLLBACK_ERR}" != "0" ]; then
+        echo "[RESTORE] CRITICAL: Rollback terpadu melaporkan kegagalan parsial; intervensi operator segera diperlukan!" >&2
     fi
 }
 
@@ -429,13 +448,17 @@ if ! pg_restore --clean --if-exists --no-owner --no-privileges \
     exit 1
 fi
 
+echo "[RESTORE] Phase 3d: Final post-promotion verification on target (previous backups retained until verified)..."
+if ! "${PYTHON_BIN}" -m django reconcile_deletions --verify-attachments --private-storage-root "${PRIVATE_DIR}" "$@" || \
+   ! "${PYTHON_BIN}" -m django check; then
+    rollback_promotion
+    echo "[RESTORE] ERROR: Verifikasi pasca-promosi pada target gagal; rollback terpadu ke kondisi pra-promosi selesai." >&2
+    exit 1
+fi
+
 rm -rf "${PREV_PRIVATE_BAK}"
 if [ -n "${ARCHIVE_DIR}" ]; then
     rm -rf "${PREV_ARCHIVE_BAK}"
 fi
-
-echo "[RESTORE] Phase 3d: Final post-promotion verification on target..."
-"${PYTHON_BIN}" -m django reconcile_deletions --verify-attachments --private-storage-root "${PRIVATE_DIR}" "$@"
-"${PYTHON_BIN}" -m django check
 
 echo "[RESTORE] Verified isolated restore completed cleanly in ${ENV_NAME} (${TARGET_DB_NAME}). Plaintext temp files & staging DB removed."

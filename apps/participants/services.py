@@ -279,12 +279,9 @@ def record_screening_encounter(
     effective_raw_responses = {} if is_declined else (raw_responses or {})
 
     age_info = compute_age_and_bnba_range(participant.dob, screening_date, school, participant.age_years)
-    if respondent_type is None:
-        resolved_age = age_info.get("age")
-        if resolved_age is not None and 7 <= resolved_age <= 9:
-            eff_respondent_type = ScreeningRecord.RespondentType.UNSPECIFIED
-        else:
-            eff_respondent_type = ScreeningRecord.RespondentType.SELF
+    # P09-04: NEVER guess SELF when respondent_type is missing/None; hold as UNSPECIFIED until explicitly verified.
+    if respondent_type is None or not str(respondent_type).strip():
+        eff_respondent_type = ScreeningRecord.RespondentType.UNSPECIFIED
     else:
         if respondent_type not in ScreeningRecord.RespondentType.values:
             raise ValidationError(f"Jenis responden tidak valid: '{respondent_type}'.")

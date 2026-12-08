@@ -1,113 +1,96 @@
-# SIJARA — Final Independent Audit Handover (`v1.0.0-rc.2`)
+# SIJARA — Final Independent Audit Handover (`v1.0.0-rc.3`)
 
 - **Aplikasi:** SIJARA (Sistem Informasi Kesehatan Jiwa — Puskesmas Kecamatan Cilandak)
-- **Kandidat Audit:** `v1.0.0-rc.2` (revisi penuh pasca Audit Independen P09 atas `v1.0.0-rc.1` / `3c6ae57`)
-- **Baseline Awal:** `v0.9.0` (commit `2a2a7a6a19ab2ab13df92b36be32e9624f963847`; baseline keamanan sebelumnya P07.3-R4 `d4f4a12f`)
-- **Branch Remediasi Lokal:** `remediation/p08-rc1` (branch `main` tetap utuh pada `v0.9.0`; belum dibuat tag publik)
-- **Status Rekomendasi:** **`READY FOR INDEPENDENT RE-AUDIT (ALL 17 CI POSTGRESQL 16 GATES GREEN — 146/146 PASSED)`**
-- **Pernyataan Tata Kelola:** Kandidat ini **belum** dideklarasikan *ready for production*. Otorisasi klinis PJ Keswa (`CLINICALLY_APPROVED`), aktivasi produksi terpisah oleh ADMIN (`PRODUCTION_ACTIVATED`), pengesahan DPIA/DPO UU PDP, serta eksekusi ulang CI PostgreSQL 16 + Docker build + benchmark kapasitas penuh 10k–100k tetap menjadi prasyarat sebelum produksi.
+- **Kandidat Audit:** `v1.0.0-rc.3` (remediasi penuh pasca Audit Independen P09.2 atas `v1.0.0-rc.2` / `285fede8dc12aa2b7d6c9138362bb54c3430b2ee`)
+- **Baseline Awal (`main`):** `v0.9.0` (commit `2a2a7a6a19ab2ab13df92b36be32e9624f963847`; tidak dimodifikasi)
+- **Baseline RC.2 Sebelumnya (`remediation/p08-rc1`):** `v1.0.0-rc.2` (commit `285fede8dc12aa2b7d6c9138362bb54c3430b2ee`; `sijara_v1.0.0-rc.2_source.zip` SHA-256 `78e7ad95d8530715b22d8f24c7bfe0104e901c27feffae3a7c04cd4df2f534fb`; tidak dimodifikasi)
+- **Branch Remediasi RC.3:** `remediation/p09-rc3` (belum di-push, belum di-merge ke `main`, belum dibuat tag publik)
+- **Status Rekomendasi:** **`SIAP AUDIT ULANG (MENUNGGU RUN CI POSTGRESQL 16 PADA RC.3)`**
+- **Pernyataan Tata Kelola:** Kandidat ini **belum** dideklarasikan *siap produksi*. Seluruh gerbang lokal SQLite, keamanan statis, dan reproduksi sebelum/sesudah P09.2 (8/8 gagal pada RC.2 → 8/8 lulus pada RC.3; total 147 lulus, 7 skipped PG16/POSIX, 0 gagal) telah lulus pada RC.3. Namun pembuktian PostgreSQL 16 (konkurensi 5 tes, DR `T0→T1→T2` dengan `ArchiveRecord`, upgrade `v0.8.2 → v1.0.0-rc.3`, Browser E2E Chrome/Selenium, `docker build`, dan benchmark kapasitas 10k–100k) **belum dijalankan pada commit RC.3** dan log CI RC.2 lama **tidak digunakan ulang** untuk mensertifikasi RC.3. Otorisasi klinis PJ Keswa, aktivasi produksi terpisah oleh ADMIN, penetapan kebijakan DPO/UU PDP, dan persetujuan `production_purge_approved` tetap menjadi prasyarat non-teknis sebelum produksi.
 
 ---
 
-## 1. Jejak Tahapan Remediasi (`v0.9.0` → `v1.0.0-rc.1`)
+## 1. Jejak Tahapan & Baseline Versi
 
-| Tahap | Versi | Commit Lokal | Ringkasan Lingkup |
+| Tahap | Versi | Branch / Commit | Catatan |
 |---|---|---|---|
-| Baseline UI/UX | Pre-P08.1 | `b4af151` | Pelestarian baseline UI/UX Ref 1 (`templates/base.html`, `sijara.css`, `sidebar.js`, `docs/ui_references/`) tanpa kehilangan fitur |
-| **P08.1** | `v0.9.1` | `70dd7c6` | Critical remediation (`P08-CRIT-01..04`), keselamatan klinis, consent, validasi usia 10–18 tahun, `ARCHIVE_ROOT`, *verify-before-delete* |
-| **P08.2** | `v0.9.2` | `5ee7562` | Rotasi kunci menyeluruh (`rotate_crypto_keys`), lease/fencing/reaper worker & async staging, constraint DB konkurensi, immutabilitas arsip, RBAC unduh arsip, privasi Portal Guru, `AuditEvent` append-only, hardening Django Admin/Cache/Search |
-| **P08.3** | `v0.9.3` | `2dbd722` | Zero-write `/healthz/`, restricted `/healthz/ready/`, hardening Dockerfile/docker-compose, perbaikan DR CI, paket 23 dokumentasi produksi Bahasa Indonesia |
-- **Handover (`v1.0.0-rc.1`) + Addendum Klinis Kemenkes RI 2026:** Konsolidasi versi tunggal `1.0.0-rc.1`, keselarasan penuh *Buku Saku Skrining Kesehatan Jiwa pada Anak dan Remaja* (Kemenkes RI, Jakarta, 2026, SHA-256 `48eb99044c8f93e77df891030e3b8eba51f3bbfb0fc15ebd5a8d7bdc360208cf`), uji regresi 64 kombinasi independen lintas seluruh jalur (`tests/fixtures/SIJARA-MMYS-V1-64-kasus-uji.json`), dukungan usia 7–18 tahun (7–9 perwakilan, 10–18 mandiri), pemisahan Q7–Q11, tindak lanjut Paket I/II/Konseling/Rujukan, koordinasi Guru BK–Puskesmas, dan dokumen `docs/CLINICAL_REFERENCE_VALIDATION_MMYS_2026.md`.
+| Baseline | `v0.9.0` | `main` (`2a2a7a6`) | Utuh, tidak tersentuh |
+| Remediasi P08.1–P08.3 + Addendum 2026 | `v1.0.0-rc.1` | `remediation/p08-rc1` (`3c6ae57`) | Diaudit pada P09 |
+| Remediasi P09 | `v1.0.0-rc.2` | `remediation/p08-rc1` (`285fede`) | Diaudit pada P09.2 (5 GAGAL, 3 PARSIAL, 1 LULUS) |
+| **Remediasi P09.2 (Kandidat Ini)** | **`v1.0.0-rc.3`** | **`remediation/p09-rc3`** | **Menutup seluruh 5 GAGAL + 3 PARSIAL; menjaga P09-03 & 64/64 MMYS** |
 
 ---
 
-## 2. Remediation Traceability Matrix (P08 Audit + Verifikasi Independen Codex)
+## 2. Matriks Ketertelusuran Remediasi Audit P09.2 (`285fede` → `v1.0.0-rc.3`)
 
-Status yang digunakan:
-- `FIXED AND VERIFIED` — Diperbaiki pada kode dan diverifikasi melalui pengujian otomatis aktual pada lingkungan lokal.
-- `FIXED PENDING VERIFICATION` — Diperbaiki pada kode dan terverifikasi pada unit/SQLite, namun pembuktian PostgreSQL 16 / Docker / Browser E2E menunggu eksekusi GitHub Actions CI (`PENDING CI`).
-- `PENDING EXTERNAL APPROVAL` — Membutuhkan tindakan/persetujuan di luar rekayasa perangkat lunak (PJ Keswa, Kepala Puskesmas, Dinas Kesehatan, pengujian penetrasi/UAT).
-
-| ID Temuan | Sumber | Kategori & Masalah | File / Perubahan Utama | Uji Regresi & Bukti | Status |
+| ID Temuan | Vonis P09.2 (RC.2) | Akar Masalah yang Diperbaiki pada RC.3 | Berkas Diubah | Bukti Sebelum/Sesudah & Regresi | Status RC.3 |
 |---|---|---|---|---|---|
-| **P08-CRIT-01** | P08 & Codex | Mismatch SHA-256 plaintext vs ciphertext `CaseDocument` pada `reconcile_deletions --verify-attachments`, `restore.sh`, dan `archive_services.py` | `apps/documentation/models.py`, `migrations/0002`, `apps/documentation/services.py` (`verify_stored_case_document`, `decrypt_document_bytes`), `reconcile_deletions.py`, `archive_services.py` | `tests/test_p08_1_critical_remediation.py::test_p08_crit_01_encrypted_document_verification_and_tamper_detection` + `test_p07_1_remediation.py` | `FIXED AND VERIFIED` |
-| **P08-CRIT-02** | P08 & Codex | Kontrak kunci kriptografi tidak selaras antara Django settings, `backup_crypto.py`, `deletion_ledger.py`, `backup.sh`, `restore.sh`, dan `.env.example` | `config/settings/crypto_keys.py`, `production.py`, `staging.py`, `base.py`, `.env.example`, `backup_crypto.py`, `deletion_ledger.py`, `backup.sh`, `restore.sh` | `tests/test_p08_1_critical_remediation.py::test_p08_crit_02_crypto_key_contract_enforcement` + `manage.py check --deploy --fail-level WARNING` (4 rahasia independen) | `FIXED AND VERIFIED` |
-| **P08-CRIT-03** | P08 & Codex | Risiko algoritma `ACTIVE_SIMULATION` / `DRAFT` / mismatch instrumen / same-user approval terpakai di `PRODUCTION` | `apps/screening/models.py`, `migrations/0002` (`rules_integrity_hash`), `apps/screening/services.py` (`assert_algorithm_authorized_for_scoring`) | `tests/test_p08_1_critical_remediation.py::test_p08_crit_03_clinical_algorithm_isolation_and_integrity_hash` | `FIXED AND VERIFIED` |
-| **P08-CRIT-04** | P08 & Codex | Pembuatan/restorasi arsip menerima lampiran hilang diam-diam, rentan ZIP slip/duplikat anggota, atau tidak menjaga enkripsi & rollback berkas | `apps/retention/archive_services.py` (`ARCHIVE_ROOT`, fail-closed missing attachment, ZIP slip/dup guard, atomic file rollback, multi-version chain) | `tests/test_p08_1_critical_remediation.py::test_p08_crit_04_archive_missing_attachment_and_zip_safety` | `FIXED AND VERIFIED` |
-| **P08-HIGH-01** | P08 & Codex | Kebocoran jawaban Q1–Q11 peserta `DECLINED` pada `ImportRow.raw_data` / `normalized_data` dan penanganan `UNKNOWN` consent | `apps/imports/services/staging.py`, `committers.py`, `apps/screening/services.py` (`update_screening_consent`), `audit_consent_and_age_records.py` | `tests/test_p08_1_critical_remediation.py::test_p08_1_consent_redaction_and_unknown_hold` | `FIXED AND VERIFIED` |
-| **P08-HIGH-02** | P08 & Codex | Validasi usia klinis `Participant.dob` (10–18 tahun, termasuk kabisat 29 Feb) belum ditegakkan konsisten di manual, impor, worker, dan rekalkulasi | `apps/screening/services.py` (`evaluate_clinical_age_eligibility`), `apps/imports/services/staging.py`, `committers.py` | `tests/test_p08_1_critical_remediation.py::test_p08_1_clinical_age_eligibility_boundaries` | `FIXED AND VERIFIED` |
-| **P08-HIGH-03** | P08 & Codex | `ARCHIVE_ROOT` tidak terbundle dalam backup DR dan `run_maintenance` belum *verify-before-delete* + lock lintas proses | `apps/retention/backup_crypto.py`, `backup.sh`, `restore.sh`, `apps/retention/management/commands/run_maintenance.py` (`maintenance.lock`) | `tests/test_p08_1_critical_remediation.py::test_p08_1_maintenance_verify_before_delete_blocks_on_ledger_failure` | `FIXED AND VERIFIED` |
-| **P08-HIGH-04** | P08 & Codex | Rotasi kunci `SIJARA_MASTER_KEY` / `NIK_HASH_PEPPER` belum mendukung *zero-downtime* (`*_PREVIOUS`) dan belum mencakup MFA, dokumen, arsip, serta backup | `apps/participants/security.py` (`all_nik_hashes`), `rotate_nik_keys.py`, `apps/retention/management/commands/rotate_crypto_keys.py`, `apps/accounts/mfa.py` | `tests/test_p08_2_security_and_integrity.py::test_p08_2_unified_key_rotation_and_previous_pepper_lookup` | `FIXED AND VERIFIED` |
-| **P08-HIGH-05** | P08 & Codex | Worker `ImportJob` rentan *stale lock* saat crash, *duplicate execution*, starvation maintenance, dan blocking HTTP pada staging berkas besar | `apps/imports/models.py`, `migrations/0007`, `apps/imports/services/jobs.py` (lease, fencing token, `reclaim_stale_import_jobs`, async staging >1 MB), `run_import_worker.py` | `tests/test_p08_2_security_and_integrity.py` + `tests/test_p07_2_concurrency_pg.py` (**138/138 PASS di CI PostgreSQL 16**) | `FIXED AND VERIFIED` |
-| **P08-MED-01** | P08 & Codex | Race condition duplikat `FollowUpCase` per episode skrining dan mutasi kasus yang sudah diarsipkan (`is_archived=True`) | `apps/cases/models.py`, `migrations/0003` (`uq_case_source_screening_episode`), `apps/cases/services.py` (`select_for_update`, `_assert_case_not_archived`), `apps/documentation/services.py` | `tests/test_p08_2_security_and_integrity.py::test_p08_2_case_uniqueness_and_archived_immutability` | `FIXED AND VERIFIED` |
-| **P08-MED-02** | P08 & Codex | Unduhan paket arsip klinis belum dibatasi ketat (`ADMIN`/`PJ_KESWA` via POST + justifikasi + `AuditLog`) | `apps/retention/views.py`, `apps/retention/archive_services.py` (`export_archive_for_download`) | `tests/test_p08_2_security_and_integrity.py::test_p08_2_archive_download_rbac_guru_privacy_and_audit_immutability` | `FIXED AND VERIFIED` |
-| **P08-MED-03** | P08 & Codex | Halaman `/guru/indikator-risiko/` berisiko memaparkan identitas klinis siswa yang belum diotorisasi `SchoolCopy` | `apps/accounts/views.py`, `templates/portal_guru/module.html` (supresi `n < 5` + filter ketat `SchoolCopy` / `AUTHORIZED_SCHOOL_VIEW`) | `tests/test_p08_2_security_and_integrity.py::test_p08_2_archive_download_rbac_guru_privacy_and_audit_immutability` | `FIXED AND VERIFIED` |
-| **P08-MED-04** | P08 & Codex | `AuditEvent` masih dapat diubah/dihapus melalui ORM/Admin, `/django-admin/` aktif di produksi, dan header cache sensitif belum `no-store` | `apps/lifecycle/models.py`, `apps/lifecycle/admin.py`, `config/urls.py` (`ENABLE_DJANGO_ADMIN`), `apps/core/middleware.py` (`Cache-Control: no-store, private`) | `tests/test_p08_2_security_and_integrity.py::test_p08_2_archive_download_rbac_guru_privacy_and_audit_immutability` | `FIXED AND VERIFIED` |
-| **P08-MED-05** | P08 & Codex | `/healthz/` menulis & menghapus file di disk setiap probe serta membocorkan metadata lingkungan/versi | `apps/core/views.py` (zero-write `/healthz/` + restricted `/healthz/ready/` via `ADMIN` / `X-Sijara-Health-Token`), `config/urls.py` | `tests/test_p08_3_ops_and_monitoring.py` | `FIXED AND VERIFIED` |
-| **P08-MED-06** | P08 & Codex | False-green DR test pada `.github/workflows/ci.yml` (tidak menguji `upload_case_document()` nyata & kontrak 4 kunci) dan hardening container | `.github/workflows/ci.yml`, `deploy/Dockerfile`, `deploy/docker-compose.yml` (worker healthcheck, log rotation, `ARCHIVE_ROOT`) | CI Step 13 (`dr_t0_t1_t2_pg16.log`) & Step 14 (`upgrade_v082_to_candidate.log`) **PASS di CI PostgreSQL 16** | `FIXED AND VERIFIED` |
-| **P08-MED-07** | P08 | Dropdown peserta tidak terskala pada populasi besar (50.000+ peserta) | `apps/participants/views.py` (`/peserta/cari-pilihan/` paginated server-side search), `apps/participants/urls.py` | `tests/test_p08_2_security_and_integrity.py` + `tests/test_p3_performance_and_refactor.py` | `FIXED AND VERIFIED` |
-| **P08-LOW-01** | P08 | Versi aplikasi tersebar di banyak tempat | `config/version.py` (`SIJARA_VERSION = "1.0.0-rc.1"`), `deploy/Dockerfile`, `CHANGELOG.md`, `docs/CHANGELOG.md` | Verifikasi konsistensi file & `RELEASE_MANIFEST.json` | `FIXED AND VERIFIED` |
-| **P08-LOW-02** | P08 | Kelengkapan dokumentasi operasional, DPIA, SOP insiden 3×24 jam UU PDP, dan daftar periksa validasi klinis | 23 dokumen di `docs/` (termasuk `DPIA_SUMMARY.md`, `INCIDENT_RESPONSE_RUNBOOK.md`, `KEY_ROTATION_RUNBOOK.md`, `BACKUP_RESTORE_DR_RUNBOOK.md`, `CLINICAL_VALIDATION_CHECKLIST.md`) | Paket `sijara_v1.0.0-rc.1_documentation.zip` | `FIXED AND VERIFIED` |
-| **P08-LOW-03** | P08 | Sinkronisasi pengujian lokal SQLite vs PostgreSQL 16 + Browser E2E | `.github/workflows/ci.yml`, `deploy/scripts/restore.sh`, `tests/test_p08_2_security_and_integrity.py` | CI PostgreSQL 16: **138 passed, 0 skipped, 0 failed** + Browser E2E Selenium 3 viewport (`overall_passed: true`, 16 screenshots) | `FIXED AND VERIFIED` |
-| **P08-INFO-01** | P08 | Pengesahan aturan skoring MMYS klinis (`PRODUCTION` sign-off PJ Keswa & aktivasi ADMIN) | `docs/CLINICAL_VALIDATION_CHECKLIST.md`, mekanisme 2-aktor di `apps/screening/services.py` | `production_purge_approved=False`, belum ada aktivasi produksi | `PENDING EXTERNAL APPROVAL` |
-| **P08-INFO-02** | P08 | Tata kelola hukum UU PDP (penetapan DPO, DPIA formal, perjanjian pemrosesan data, izin operasional Puskesmas/Dinkes) | `docs/DPIA_SUMMARY.md`, `docs/INCIDENT_RESPONSE_RUNBOOK.md`, `docs/DATA_RETENTION_GOVERNANCE.md` | Dokumen kerangka siap ditinjau institusi | `PENDING EXTERNAL APPROVAL` |
+| **P09-01** | **GAGAL** | Menghapus fallback regex longgar `_CONSENT_OBTAINED_RE` pada `staging.py`; hanya menerima allowlist eksak `_CONSENT_OBTAINED_EXACT` untuk `OBTAINED`; memperluas negasi informal (`tak`/`nggak`/`enggak`/`gak`/`ga`/`ndak`/`bukan`/`jangan` + `bersedia`/`setuju`/`mau`) → `DECLINED`; menahan frasa ambigu (`Kurang setuju`, `Ya atau nanti`, `Ya / Tidak`) & kosong → `UNKNOWN`. | `apps/imports/services/staging.py` | `00_rc2_before_repro.txt` (FAIL) → `00_rc3_after_repro.txt` (`test_rc3_p09_01_*` PASS) + `test_p09_remediation.py` + `test_p0_hotfixes.py` | `TERVERIFIKASI LOKAL` |
+| **P09-02** | **GAGAL** | Mengganti cakupan tingkat peserta menjadi `authorized_teacher_case_ids(user)` & `authorized_teacher_screening_ids(user)` terikat ke `assigned_school_counselor == user` dengan eksklusi `DECLINED`; memblokir Guru B satu sekolah tanpa penugasan dari `/guru/hasil-skrining/`, `/guru/indikator-risiko/`, dan `POST` `cases:return_school_support` (kini HTTP `403`, tidak lagi menelan `PermissionDenied`). | `apps/screening/selectors.py`, `apps/accounts/views.py`, `apps/cases/services.py`, `apps/cases/views.py` | `00_rc2_before_repro.txt` (FAIL) → `00_rc3_after_repro.txt` (`test_rc3_p09_02_*` PASS) + `test_p09_remediation.py` | `TERVERIFIKASI LOKAL` (E2E browser menunggu CI) |
+| **P09-03** | **LULUS** | Dipertahankan penuh tanpa regresi: 4 kombinasi persetujuan Q7–Q11 (`algo.supplemental_module_approved` × `screening.supplemental_indicators_approved`), isolasi `completion_status` inti Q1–Q6, dan notifikasi keselamatan PJ Keswa. | Tidak diubah (terjaga) | `08_mmys64_and_p09_regression.txt` (`test_p09_03_*` PASS) | `TERVERIFIKASI LOKAL` |
+| **P09-04** | **GAGAL** | Menghapus tebakan diam-diam `SELF` pada `record_screening_encounter()` bila `respondent_type=None` (selalu tersimpan `UNSPECIFIED` dan ditahan dari skoring); meneruskan `respondent_type` & `min_age` instrumen pada `audit_consent_and_age_records` (0 *false positive*). | `apps/participants/services.py`, `apps/screening/management/commands/audit_consent_and_age_records.py` | `00_rc2_before_repro.txt` (FAIL) → `00_rc3_after_repro.txt` (`test_rc3_p09_04_*` PASS) + fixture tes lama diselaraskan secara eksplisit | `TERVERIFIKASI LOKAL` |
+| **P09-05** | **PARSIAL** | Menambahkan batas usia per versi algoritma `get_algorithm_age_bounds()` di `apps/screening/services.py` agar `AlgorithmVersion` lama pra-Kemenkes 2026 tetap terkunci `10–18` tahun dan tidak pernah melebar menyekor anak usia 7–9 tahun pasca-upgrade `Instrument.min_age=7`. | `apps/screening/services.py` | `00_rc2_before_repro.txt` (FAIL) → `00_rc3_after_repro.txt` (`test_rc3_p09_05_*` PASS) | `TERVERIFIKASI LOKAL` (upgrade PG16 menunggu CI) |
+| **P09-06** | **PARSIAL** | Mempertahankan UUID asli `ReferralRecord` & `FollowUpRecord`, identitas pembuat asli (`created_by`, `uploaded_by`, `changed_by`, `assigned_by` tanpa menimpa dengan akun perestorasi), serta timestamp historis `ScreeningResult.interpreted_at` dan `RiskIndicator.detected_at`. | `apps/retention/archive_services.py` | `00_rc2_before_repro.txt` (FAIL) → `00_rc3_after_repro.txt` (`test_rc3_p09_06_*` PASS) | `TERVERIFIKASI LOKAL` |
+| **P09-07** | **GAGAL** | Menambahkan `--archive-inventory` *fail-closed* pada `backup_crypto.py` (CLI & fungsi, cross-check keberadaan + SHA-256 pada `encrypt` & `verify` meskipun `--archive-dir` tidak diisi, tidak lagi menelan error DB), mengekspor inventaris PostgreSQL *fail-closed* di `backup.sh`, menghapus `|| true` pada `pg_dump` pra-promosi di `restore.sh`, serta mempertahankan `PREV_*_BAK` sampai Phase 3d lolos dengan rollback terpadu bila Phase 3d gagal. | `apps/retention/backup_crypto.py`, `deploy/scripts/backup.sh`, `deploy/scripts/restore.sh`, `.github/workflows/ci.yml` | `00_rc2_before_repro.txt` (FAIL) → `00_rc3_after_repro.txt` (`test_rc3_p09_07_*` PASS) | `TERVERIFIKASI LOKAL — MENUNGGU CI PG16` |
+| **P09-08** | **GAGAL** | Memindahkan `ledger_file_lock(maintenance.lock)` dan verifikasi *fail-closed* deletion ledger langsung ke dalam `purge_expired_report_run_files()` (`apps/retention/purge_services.py`), mendelegasikan `run_locked_verified_report_purge()` ke sana, sehingga `POST /retensi/dashboard/` (`action=purge_expired_reports`), CLI, dan pemanggilan langsung semuanya terblokir saat ledger rusak/hilang. | `apps/retention/purge_services.py`, `apps/retention/management/commands/run_maintenance.py`, `apps/retention/views.py` | `00_rc2_before_repro.txt` (FAIL) → `00_rc3_after_repro.txt` (`test_rc3_p09_08_*` PASS) | `TERVERIFIKASI LOKAL` |
+| **P09-09** | **PARSIAL** | Menambahkan form otorisasi pendampingan Guru BK pada `templates/cases/detail.html` (konteks `school_counselors` & `school_support_authorizations` di `apps/cases/views.py`), merender kartu ringkasan longitudinal & kelompok usia `7–9` vs `10–18` pada `templates/analytics/master_dashboard.html`, menambahkan skenario `ArchiveRecord` nyata & `pip-audit` terbaca pada `.github/workflows/ci.yml`, dan menambah alur E2E Guru BK pada `scripts/browser_e2e_selenium.py`. | `apps/cases/views.py`, `templates/cases/detail.html`, `templates/analytics/master_dashboard.html`, `.github/workflows/ci.yml`, `scripts/browser_e2e_selenium.py` | `00_rc2_before_repro.txt` (FAIL) → `00_rc3_after_repro.txt` (`test_rc3_p09_09_*` PASS) | `TERVERIFIKASI LOKAL` (E2E browser menunggu CI) |
 
 ---
 
-## 2B. Matriks Remediasi Audit Independen P09 (`v1.0.0-rc.2`)
+## 3. Hasil Pengujian & Gerbang Kualitas Aktual pada `v1.0.0-rc.3` (Lingkungan Lokal)
 
-| ID Temuan | Keparahan | Ringkasan Perbaikan (`v1.0.0-rc.2`) | Uji Regresi | Status |
+Versi alat uji (`00_tool_versions.txt`):
+- **Python:** `3.15.2` (Windows via WSL2) | **Django:** `5.2.19` | **pytest:** `9.2.0` | **Ruff:** `0.17.6` | **Bandit:** `1.9.4` | **pip-audit:** `2.10.1`
+
+Seluruh log di bawah dihasilkan **baru** langsung dari kode `v1.0.0-rc.3` (100% data sintetis; nol log RC.2 yang dipakai ulang):
+
+| Gerbang Kualitas | Perintah | Exit Code | Hasil Aktual | Berkas Log |
 |---|---|---|---|---|
-| **P09-01** | KRITIS | `"Belum bersedia"`/`"Belum setuju"` → `PENDING` (bukan `OBTAINED`); `select_for_update()` + reload DB sebelum evaluasi kelayakan di `score_screening_record()`; `DECLINED` dikecualikan dari tampilan & ekspor baru sambil mempertahankan retensi historis DB | `tests/test_p09_remediation.py::test_p09_01_*` | `FIXED AND VERIFIED` |
-| **P09-02** | TINGGI | Gerbang otorisasi individual (`SchoolCopy` / `AUTHORIZED_SCHOOL_VIEW` / `SchoolSupportAuthorization` aktif) diseragamkan di `/guru/hasil-skrining/`, pencarian, dan `/guru/indikator-risiko/` | `tests/test_p09_remediation.py::test_p09_02_*` | `FIXED AND VERIFIED` |
-| **P09-03** | TINGGI | Gerbang persetujuan ganda (`algo.supplemental_module_approved` & `screening.supplemental_indicators_approved`) mengendalikan pembuatan `RiskIndicator` (tetap memicu notifikasi keselamatan ke `PJ_KESWA` untuk Q8–Q11); `completion_status` inti Q1–Q6 terisolasi penuh dari `supplemental_completion_status` | `tests/test_p09_remediation.py::test_p09_03_*` | `FIXED AND VERIFIED` |
-| **P09-04** | TINGGI | Daftar nilai pasti `parse_respondent_type_strict` (menolak `"Wali kelas"`), validasi dua arah usia–responden (7–9 hanya perwakilan, 10–18 hanya mandiri), tidak ada koersi diam-diam ke `SELF`, dan penerusan field responden di `participants/views.py` | `tests/test_p09_remediation.py::test_p09_04_and_05_*` | `FIXED AND VERIFIED` |
-| **P09-05** | TINGGI | Migrasi data eksplisit `screening.0005_align_mmys_v1_kemenkes_2026_data` memperbarui `Instrument.min_age=7`, melestarikan riwayat algoritma lama, dan membuat `v1.1-kemenkes2026` (`DRAFT`) tanpa mewarisi persetujuan sebelumnya | `tests/test_p09_remediation.py::test_p09_04_and_05_*` | `FIXED AND VERIFIED` |
-| **P09-06** | KRITIS | Restorasi arsip menyertakan `RiskIndicator.algorithm_version_id`, fail-closed bila versi algoritma asli hilang, serta memulihkan 100% field responden, bukti persetujuan, tujuan skrining ulang, `facility_tier` (`IGD_RS`), dan `SchoolSupportAuthorization` | `tests/test_p09_remediation.py::test_p09_06_07_08_09_*` | `FIXED AND VERIFIED` |
-| **P09-07** | TINGGI | Backup & `reconcile_deletions --verify-attachments` memeriksa silang seluruh `ArchiveRecord` aktif terhadap `ARCHIVE_ROOT` (fail-closed bila hilang/kosong); `restore.sh` mempromosikan direktori & DB dengan rollback terpadu | `tests/test_p09_remediation.py::test_p09_06_07_08_09_*` | `FIXED AND VERIFIED` |
-| **P09-08** | TINGGI | `run_maintenance` dan `purge_expired_reports` disatukan pada `run_locked_verified_report_purge()` (lock lintas-proses + verifikasi deletion ledger sebelum hapus berkas) | `tests/test_p09_remediation.py::test_p09_06_07_08_09_*` | `FIXED AND VERIFIED` |
-| **P09-09** | BUKTI | Rute HTTP/UI `cases:authorize_school_support` & `cases:return_school_support`, metrik `longitudinal` di dashboard analitik, pembaruan `docs/CLINICAL_VALIDATION_CHECKLIST.md` (6 butir inti + usia 7–18) | `tests/test_p09_remediation.py::test_p09_06_07_08_09_*` | `FIXED AND VERIFIED` |
+| Reproduksi Sebelum Perbaikan (RC.2 `285fede`) | `pytest -vv tests/test_p09_2_rc3_remediation.py` (pada commit `285fede`) | `1` | **8 FAILED, 0 passed** (membuktikan seluruh 8 temuan P09.2 nyata) | `00_rc2_before_repro.txt` |
+| Verifikasi Sesudah Perbaikan (RC.3) | `pytest -vv tests/test_p09_2_rc3_remediation.py` | `0` | **8 PASSED, 0 failed** (8,16 dtk) | `00_rc3_after_repro.txt` |
+| Suite Penuh Pytest (SQLite Lokal) | `pytest -vv` | `0` | **147 PASSED, 7 SKIPPED (PG16/POSIX), 0 failed** (20,84 dtk) | `01_pytest_full.txt` |
+| MMYS V.1 64 Kombinasi + P09 Regression | `pytest -vv tests/test_p08_addendum_mmys_2026.py tests/test_p09_remediation.py` | `0` | **8 PASSED, 0 failed** (64/64 pure/manual/import/bulk/worker/recalc/DB/dashboard/CSV/XLSX/PDF + P09-03) | `08_mmys64_and_p09_regression.txt` |
+| Django System Check | `python manage.py check` | `0` | **0 issues** | `02_django_check.txt` |
+| Migration Drift Check | `python manage.py makemigrations --check --dry-run` | `0` | **No changes detected** | `03_migration_drift.txt` |
+| Production Deploy Check (4 rahasia independen) | `DJANGO_SETTINGS_MODULE=config.settings.production ... manage.py check --deploy --fail-level WARNING` | `0` | **0 issues (0 silenced)** | `04_check_deploy.txt` |
+| Linter (Ruff) | `python -m ruff check apps config tests scripts` | `0` | **All checks passed!** | `05_ruff.txt` |
+| Static Security (Bandit) | `python -m bandit -r apps config -ll -x "*/migrations/*"` | `0` | **0 Medium, 0 High, 0 `#nosec`** (19.087 LOC) | `06_bandit.txt` |
+| Dependency Audit (`pip-audit`) | `python -m pip_audit -r requirements.txt` | `0` | **No known vulnerabilities found** | `07_pip_audit.txt` |
+| Benchmark Smoke SQLite (1.000 peserta / 2.000 skrining) | `scripts/benchmark_s7.py --authorize-benchmark --run-id RC3SQL --confirm-cleanup --scales 1000 --encounters-per-participant 2` | `0` | **PASS** (1.334,2 rows/s, peak 16,69 MB, cleanup 100%; bukan pengganti PG16) | `09_benchmark_sqlite_1000.json` |
 
 ---
 
-## 3. Ringkasan Hasil Pengujian Otomatis (`v1.0.0-rc.2`)
+## 4. Lingkup yang BELUM DIUJI pada RC.3 (`PENDING CI / STAGING`)
 
-Seluruh pengujian dijalankan dengan data sintetis 100% pada lingkungan terisolasi Windows Python 3.15.2 / Django 5.2.19 (log lengkap terlampir di `sijara_v1.0.0-rc.1_verification_artifacts.zip`):
+Item berikut **belum dijalankan pada commit RC.3** karena Docker Desktop offline di host lokal dan PostgreSQL 16/Chrome CI berjalan di GitHub Actions:
 
-| Gerbang Kualitas | Perintah | Hasil | Bukti Log |
-|---|---|---|---|
-| Django System Check | `python manage.py check` | **PASS** (0 issues) | `01_django_check.txt` |
-| Migration Consistency | `python manage.py makemigrations --check --dry-run` | **PASS** (No changes detected) | `02_makemigrations_check.txt` |
-| Production Deploy Check | `DJANGO_SETTINGS_MODULE=config.settings.production ... manage.py check --deploy --fail-level WARNING` (4 rahasia independen) | **PASS** (0 issues, 0 silenced) | `03_django_check_deploy.txt` |
-| Linter (Ruff) | `python -m ruff check apps config tests scripts` | **PASS** (0 errors) | `04_ruff.txt` |
-| Static Security (Bandit) | `python -m bandit -r apps config -ll -x "*/migrations/*"` | **PASS** (0 Medium, 0 High, 0 `#nosec`, 17.579 LOC) | `05_bandit.txt` |
-| Dependency Audit | `python -m pip_audit -r requirements.txt` | **PASS** (No known vulnerabilities found) | `06_pip_audit.txt` |
-| Full Pytest Suite (SQLite Lokal) | `python -m pytest -vv` | **PASS** (**139 passed, 7 skipped, 0 failed** dalam 11,88 detik) | `local_sqlite/06_pytest_vv.txt` |
-| Full Pytest + PG16 Concurrency + P09 Suite (GitHub Actions CI) | `pytest -vv` pada PostgreSQL 16 (Python 3.11) | **PASS** (**146 passed, 0 skipped, 0 failed** dalam 27,69 detik) | `ci_github_actions/logs/pytest_pg16.log` |
-| DR `T0→T1→T2` Terenkripsi + Rollback Terpadu (CI PostgreSQL 16) | `backup.sh` + `restore.sh` + `reconcile_deletions --verify-attachments` dengan `upload_case_document()` & `ArchiveRecord` | **PASS** (staging OID terisolasi, 0 data purged kembali) | `ci_github_actions/logs/dr_t0_t1_t2_pg16.log` |
-| Authentic Upgrade `v0.8.2 → v1.0.0-rc.2` (CI PostgreSQL 16) | Migrasi penuh termasuk `screening.0005_align_mmys_v1_kemenkes_2026_data` + ledger eksternal | **PASS** (seluruh migrasi sukses, 0 reintroduksi) | `ci_github_actions/logs/upgrade_v082_to_candidate.log` |
-| Browser E2E Headless Chrome + Selenium (CI PostgreSQL 16) | `scripts/browser_e2e_selenium.py` (MFA, rute nyata, privasi MMYS, 3 viewport) | **PASS** (`overall_passed: true`, 16 tangkapan layar terlampir) | `ci_github_actions/logs/browser_e2e.log` |
-| Benchmark Smoke (CI PostgreSQL 16) | `benchmark_s7.py --scales 1000 --encounters-per-participant 2` | **PASS** (1.000 peserta / 2.000 skrining, cleanup 100%) | `ci_github_actions/benchmark/benchmark_pg16_smoke.json` |
+1. **7 Tes Terlewati Lokal (PostgreSQL 16 & POSIX Shell):**
+   - 5 tes konkurensi PostgreSQL 16 di `tests/test_p07_2_concurrency_pg.py`
+   - 2 tes POSIX `deploy/scripts/restore.sh` di `tests/test_p07_2_remediation.py` dan `tests/test_p07_3_remediation.py`
+2. **Simulasi DR PostgreSQL 16 End-to-End pada RC.3:** `backup.sh` + `ArchiveRecord` nyata + tes negatif missing `ARCHIVE_ROOT` + `restore.sh` termasuk kegagalan pra-promosi & rollback Phase 3d (`.github/workflows/ci.yml` telah diperbarui untuk menjalankannya saat push diotorisasi).
+3. **Upgrade Autentik `v0.8.2 → v1.0.0-rc.3` pada PostgreSQL 16:** Menunggu eksekusi CI pada commit RC.3.
+4. **Browser E2E Real Headless Chrome + Selenium pada RC.3:** Termasuk skenario baru otorisasi Guru BK di `/kasus/<id>/`, isolasi Guru B satu sekolah di `/guru/indikator-risiko/`, dan tampilan metrik longitudinal di `/analitik/dashboard/`.
+5. **Container Image Build & Runtime (`docker build` / `docker-compose up`):** Menunggu lingkungan dengan daemon Docker aktif.
+6. **Benchmark Kapasitas Penuh PostgreSQL 16 (10.000–100.000 peserta):** Baru dijalankan smoke test SQLite 1.000 peserta secara lokal.
 
 ---
 
-## 4. Keterbatasan & Prasyarat yang Diungkapkan Secara Transparan
+## 5. Keputusan Kebijakan & Persetujuan Eksternal (Di Luar Kewenangan Teknis)
 
-1. **Lingkungan Eksekusi Kontainer & Skala Penuh:**
-   - Seluruh uji PostgreSQL 16 (138/138), DR `T0→T1→T2`, upgrade autentik `v0.8.2 → v1.0.0-rc.1`, benchmark smoke PG16 1k, dan Browser E2E Selenium 3 viewport telah **lulus hijau** pada GitHub Actions CI (`sijara-ci-verification-artifacts.zip` turut dikemas dalam `sijara_v1.0.0-rc.1_verification_artifacts.zip`).
-   - Pembangunan citra kontainer (`docker build` / `docker-compose up`) dan benchmark kapasitas penuh 10k–100k PostgreSQL 16 belum dijalankan di host lokal karena daemon Docker Desktop offline, sehingga disarankan dijalankan pada server staging Puskesmas sebelum *go-live*.
-2. **Prasyarat Non-Teknis & Otorisasi Klinis (Di Luar Kewenangan Tim Rekayasa):**
-   - Validasi & *sign-off* klinis algoritma MMYS oleh PJ Keswa + aktivasi oleh ADMIN (`PRODUCTION`).
-   - Penetapan kebijakan retensi & persetujuan formal (`production_purge_approved` tetap `False` secara default).
-   - Penyelesaian DPIA formal, penetapan DPO, dan izin operasional Puskesmas Kecamatan Cilandak / Dinas Kesehatan.
-   - Uji penetrasi eksternal & UAT bersama pengguna puskesmas dan guru sekolah.
+Sebelum operasional produksi, pihak Puskesmas Kecamatan Cilandak / Dinas Kesehatan / PJ Keswa / DPO wajib menetapkan:
+
+1. **Kebijakan Retensi Data `DECLINED` Historis:** Saat ini RC.3 menyensor Q1–Q11 pada staging & skrining `DECLINED`, memblokir skoring, dan mengecualikan dari tampilan operasional & ekspor baru, namun mempertahankan metadata baris historis (`ImportRow` & `ScreeningRecord` terenkripsi/tersensor). Institusi perlu memutuskan apakah retensi metadata ini memadai atau diperlukan kebijakan *hard purge* khusus `DECLINED` sesuai DPIA/UU PDP.
+2. **Validasi Institusional Peran Pengasuh (`CAREGIVER`, usia 7–9 tahun):** Buku Saku Kemenkes 2026 hal. 11 menyebut orang tua/wali sedangkan diagram alur hal. 7–8 juga menyebut pengasuh; kewenangan `CAREGIVER` memerlukan penetapan SOP institusi.
+3. **Sign-Off Klinis & Aktivasi Algoritma Produksi:** Validasi manual + *sign-off* PJ Keswa (`CLINICALLY_APPROVED`) untuk MMYS V.1 6 item inti (7–18 tahun) diikuti aktivasi terpisah oleh ADMIN (`PRODUCTION_ACTIVATED`). Tidak ada algoritma produksi yang diaktifkan pada paket RC.3 ini.
+4. **Persetujuan Terpisah Modul Indikator Keselamatan Lokal Q7–Q11:** Flag `AlgorithmVersion.supplemental_module_approved` default `False`; penggunaan operasional Q7–Q11 memerlukan referensi & persetujuan klinis tersendiri.
+5. **Tata Kelola Retensi & UU PDP:** `RetentionPolicy.production_purge_approved` tetap `False` secara default; pengesahan DPIA formal, penetapan DPO, peninjauan SOP insiden 3×24 jam, uji penetrasi eksternal, dan UAT pengguna tetap wajib sebelum *go-live*.
 
 ---
 
-## 5. Instruksi Verifikasi untuk Auditor Independen
+## 6. Instruksi Verifikasi untuk Auditor Independen
 
-1. Verifikasi integritas paket dengan `sha256sum -c SHA256SUMS.txt`.
-2. Periksa `RELEASE_MANIFEST.json` untuk mencocokkan `commit_sha`, `version`, `base_version`, daftar file paket, dan status gerbang.
-3. Ekstrak `sijara_v1.0.0-rc.1_source.zip` ke direktori terisolasi; pastikan tidak ada `.env`, `db.sqlite3`, `private_storage/`, `archives/`, `external_governance/`, maupun data pasien asli.
-4. Jalankan ulang pipeline `.github/workflows/ci.yml` pada lingkungan PostgreSQL 16 terisolasi (termasuk 7 tes PG-only, uji DR terenkripsi `T0→T1→T2`, dan Selenium E2E).
-5. Tinjau bukti log lokal di `sijara_v1.0.0-rc.1_verification_artifacts.zip` dan 23 dokumen di `sijara_v1.0.0-rc.1_documentation.zip`.
+1. Jalankan `sha256sum -c SHA256SUMS.txt` di direktori `dist/v1.0.0-rc.3/`.
+2. Cocokkan `commit_sha`, `base_commit_sha`, `rc2_commit_sha`, dan daftar berkas pada `RELEASE_MANIFEST.json`.
+3. Ekstrak `sijara_v1.0.0-rc.3_source.zip` ke direktori bersih; pastikan tidak ada `.env`, `db.sqlite3`, `private_storage/`, `archives/`, `external_governance/`, maupun data pasien asli.
+4. Bandingkan `00_rc2_before_repro.txt` (8/8 gagal pada RC.2 `285fede`) dengan `00_rc3_after_repro.txt` (8/8 lulus pada RC.3) di dalam `sijara_v1.0.0-rc.3_verification_artifacts.zip`.
+5. Setelah branch `remediation/p09-rc3` di-push oleh pemilik repositori, verifikasi hasil hijau GitHub Actions CI PostgreSQL 16 (termasuk 7 tes PG16/POSIX, DR `ArchiveRecord`, dan Browser E2E Guru BK) atas commit SHA RC.3 yang identik.

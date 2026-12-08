@@ -1,6 +1,6 @@
 FROM python:3.11-slim
 
-ARG SIJARA_VERSION=1.0.0-rc.2
+ARG SIJARA_VERSION=1.0.0-rc.3
 LABEL org.opencontainers.image.title="SIJARA" \
       org.opencontainers.image.description="Sistem Informasi Kesehatan Jiwa — Puskesmas Kecamatan Cilandak" \
       org.opencontainers.image.version="${SIJARA_VERSION}"

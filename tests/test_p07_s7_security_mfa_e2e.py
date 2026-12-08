@@ -311,6 +311,7 @@ def test_s7_end_to_end_workflows_a_through_i(s7_users, tmp_path):
         period=p2024,
         screening_date=datetime.date(2024, 6, 15),
         consent_status="OBTAINED",
+        respondent_type="SELF",
         raw_responses={
             "q1": "Ya", "q2": "Ya", "q3": "Ya",
             "q4": "Ya", "q5": "Ya", "q6": "Tidak",

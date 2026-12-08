@@ -30,11 +30,15 @@ from apps.schools.models import School
 from apps.screening.models import Instrument
 
 _CONSENT_DECLINED_RE = re.compile(
-    r"\b(tidak\s+bersedia|tidak\s+setuju|menolak|tolak|declined|refused|no|tidak)\b"
+    r"\b("
+    r"(?:tidak|tak|nggak|enggak|gak|ga|ndak|bukan|jangan)\s+(?:bersedia|setuju|mau)"
+    r"|menolak|tolak|declined|refused|no|tidak"
+    r")\b"
 )
 _CONSENT_PENDING_RE = re.compile(
     r"\b(belum\s+bersedia|belum\s+setuju|belum\s+memutuskan|belum|menunggu|pending)\b"
 )
+# P09-01: Strictly allowlisted positive consent phrases ONLY (substring positive words inside sentences are NEVER accepted)
 _CONSENT_OBTAINED_EXACT = {
     "ya",
     "iya",
@@ -51,6 +55,10 @@ _CONSENT_OBTAINED_EXACT = {
     "saya setuju",
     "bersedia mengikuti skrining",
     "setuju mengikuti skrining",
+    "ya, saya bersedia",
+    "ya, saya setuju",
+    "ya, saya bersedia mengisi kuesioner",
+    "ya, saya setuju mengisi kuesioner",
 }
 _CONSENT_OBTAINED_RE = re.compile(
     r"\b(bersedia|setuju|ya|iya|yes|obtained|agreed)\b"
@@ -62,10 +70,11 @@ _QUESTION_COL_RE = re.compile(r"^(q\d+|pertanyaan\s*\d+)", re.IGNORECASE)
 
 def parse_consent_with_diagnostics(raw_consent: str) -> tuple[str, str | None]:
     """
-    Parse raw consent string into (ConsentStatus, diagnostic_warning_or_None) (P09-01).
-    - Accepts ONLY unambiguous affirmative phrases as OBTAINED.
-    - Maps 'belum bersedia', 'belum setuju', 'menunggu', 'pending' -> PENDING (NEVER OBTAINED).
-    - Maps clear refusals -> DECLINED; conflicting/ambiguous values -> UNKNOWN + warning.
+    Centralized strict consent parser (P09-01):
+    - Accepts ONLY exact normalized phrases in _CONSENT_OBTAINED_EXACT as OBTAINED.
+    - Maps 'belum bersedia', 'belum setuju', 'menunggu', 'pending' -> PENDING.
+    - Maps clear refusals (including 'Saya tak bersedia', 'Saya nggak setuju', 'Tidak bersedia', 'Menolak') -> DECLINED.
+    - Maps conflicting/ambiguous/hedged phrases ('Kurang setuju', 'Ya atau nanti', 'Ya / Tidak') and blanks -> UNKNOWN (held).
     """
     s = re.sub(r"\s+", " ", (raw_consent or "").strip().lower())
     if s in _CONSENT_EMPTY_MARKERS:
@@ -79,7 +88,11 @@ def parse_consent_with_diagnostics(raw_consent: str) -> tuple[str, str | None]:
 
     has_declined = bool(_CONSENT_DECLINED_RE.search(s))
     if has_declined:
-        stripped_neg = re.sub(r"\btidak\s+(bersedia|setuju)\b", "", s)
+        stripped_neg = re.sub(
+            r"\b(?:tidak|tak|nggak|enggak|gak|ga|ndak|bukan|jangan)\s+(?:bersedia|setuju|mau)\b",
+            "",
+            s,
+        )
         if _CONSENT_OBTAINED_RE.search(stripped_neg):
             return (
                 ScreeningRecord.ConsentStatus.UNKNOWN,
@@ -87,19 +100,13 @@ def parse_consent_with_diagnostics(raw_consent: str) -> tuple[str, str | None]:
             )
         return ScreeningRecord.ConsentStatus.DECLINED, None
 
-    # Accept ONLY unambiguous affirmative consent (exact allowlist or positive phrase without negation/uncertainty)
     s_clean = s.rstrip(".! ")
     if s_clean in _CONSENT_OBTAINED_EXACT:
         return ScreeningRecord.ConsentStatus.OBTAINED, None
 
-    if _CONSENT_OBTAINED_RE.search(s_clean) and not re.search(
-        r"\b(bukan|jangan|ragu|mungkin|tanpa|kecuali|belum|tidak|menolak|tolak)\b", s_clean
-    ):
-        return ScreeningRecord.ConsentStatus.OBTAINED, None
-
     return (
         ScreeningRecord.ConsentStatus.UNKNOWN,
-        f"Nilai persetujuan tidak dikenali ('{raw_consent.strip()}'); ditahan untuk review petugas.",
+        f"Nilai persetujuan tidak termasuk frasa positif yang disahkan ('{raw_consent.strip()}'); ditahan untuk review petugas.",
     )
 
 

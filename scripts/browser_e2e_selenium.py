@@ -26,6 +26,7 @@ from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import Select
 
 BASE_URL = os.environ.get("SIJARA_E2E_BASE_URL", "http://127.0.0.1:8765")
 OUT_DIR = Path(os.environ.get("SIJARA_E2E_OUT_DIR", "ci_artifacts/screenshots_p07_3"))
@@ -33,6 +34,7 @@ ADMIN_TOTP_SECRET = os.environ.get("SIJARA_E2E_ADMIN_TOTP_SECRET", "").strip()
 PJ_TOTP_SECRET = os.environ.get("SIJARA_E2E_PJ_TOTP_SECRET", "").strip()
 ADMIN_RECOVERY_CODES = [c.strip() for c in os.environ.get("SIJARA_E2E_ADMIN_RECOVERY_CODES", "").split(",") if c.strip()]
 IMPORT_BATCH_ID = os.environ.get("SIJARA_E2E_IMPORT_BATCH_ID", "").strip()
+CASE_ID = os.environ.get("SIJARA_E2E_CASE_ID", "").strip()
 
 
 def build_driver(width: int, height: int, *, mobile: bool = False) -> webdriver.Chrome:
@@ -265,7 +267,7 @@ def main() -> int:
                 "analytics_page_desktop",
                 "/analitik/dashboard/",
                 ["main", "canvas"],
-                ["Analitik"],
+                ["Analitik", "Ringkasan Longitudinal", "Skrining Ulang"],
                 "08_analytics_page.png",
             ),
             (
@@ -409,10 +411,70 @@ def main() -> int:
             "archive_status": ar_res["http_status"],
         })
 
-        # Teacher (GURU) dashboard desktop — verify MMYS anxiety & depression primary (<5) + complementary suppression
+        # P09-09 + P09-02 Browser E2E: Nakes authorizes Guru BK A on case detail;
+        # Guru A sees authorized student & returns referral; Guru B (same school, unassigned) sees nothing!
+        if CASE_ID:
+            cd_res = navigate_and_verify_page(
+                d_desk,
+                path=f"/kasus/{CASE_ID}/",
+                expected_w=1366,
+                expected_h=768,
+                required_selectors=["#chkTrained", "#chkFeasible", "#chkCapacity", "#selCounselor"],
+                required_texts=["Otorisasi Pendampingan Guru BK", "Guru BK E2E"],
+            )
+            d_desk.find_element(By.ID, "chkTrained").click()
+            d_desk.find_element(By.ID, "chkFeasible").click()
+            d_desk.find_element(By.ID, "chkCapacity").click()
+            sel = Select(d_desk.find_element(By.ID, "selCounselor"))
+            for opt in sel.options:
+                if "guru_e2e@sijara.local" in opt.text:
+                    sel.select_by_visible_text(opt.text)
+                    break
+            d_desk.find_element(By.NAME, "sanitized_guidance_notes").send_keys("Panduan E2E khusus Guru A.")
+            d_desk.find_element(By.CSS_SELECTOR, "form[action*='otorisasi-sekolah'] button[type='submit']").click()
+            time.sleep(0.5)
+            assert "Panduan E2E khusus Guru A." in d_desk.page_source
+            p_cd = OUT_DIR / "16_case_detail_guru_bk_auth_desktop.png"
+            d_desk.save_screenshot(str(p_cd))
+            report["screenshots"].append(str(p_cd))
+            report["checks"].append({
+                "name": "nakes_case_detail_authorize_guru_bk_desktop",
+                "passed": True,
+                "http_status": cd_res["http_status"],
+            })
+
+            # Unassigned Guru B (same school) MUST NOT see Siswa E2E 0 or Guru A guidance notes!
+            logout_via_browser(d_desk)
+            login_via_browser(d_desk, "guru_b_e2e@sijara.local", "SijaraPass123!")
+            navigate_and_verify_page(
+                d_desk,
+                path="/guru/indikator-risiko/",
+                expected_w=1366,
+                expected_h=768,
+                required_selectors=["main"],
+                required_texts=["Portal Guru"],
+            )
+            assert "Siswa E2E 0" not in d_desk.page_source
+            assert "Panduan E2E khusus Guru A." not in d_desk.page_source
+            report["checks"].append({"name": "unassigned_guru_b_isolated_same_school_desktop", "passed": True})
+
+        # Teacher (GURU A) dashboard desktop — verify MMYS anxiety & depression primary (<5) + complementary suppression
         # AND prove suppressed values NEVER leak via chart JSON sent to the browser!
         logout_via_browser(d_desk)
         login_via_browser(d_desk, "guru_e2e@sijara.local", "SijaraPass123!")
+        if CASE_ID:
+            navigate_and_verify_page(
+                d_desk,
+                path="/guru/indikator-risiko/",
+                expected_w=1366,
+                expected_h=768,
+                required_selectors=["main"],
+                required_texts=["Siswa E2E 0", "Panduan E2E khusus Guru A."],
+            )
+            p_gr = OUT_DIR / "17_guru_a_authorized_risk_view_desktop.png"
+            d_desk.save_screenshot(str(p_gr))
+            report["screenshots"].append(str(p_gr))
+            report["checks"].append({"name": "assigned_guru_a_sees_authorized_case_desktop", "passed": True})
         gd_res = navigate_and_verify_page(
             d_desk,
             path="/guru/dashboard/",
