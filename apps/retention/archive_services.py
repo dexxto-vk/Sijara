@@ -19,6 +19,7 @@ from apps.cases.models import (
     CaseStatusTransition,
     FollowUpCase,
     ReferralRecord,
+    SchoolSupportAuthorization,
 )
 from apps.documentation.models import CaseDocument, FollowUpRecord
 from apps.documentation.services import (
@@ -130,8 +131,19 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
             "instrument_version": scr.instrument_version,
             "raw_responses": scr.raw_responses,
             "consent_status": scr.consent_status,
+            "consent_source": scr.consent_source,
+            "consent_timestamp": scr.consent_timestamp.isoformat() if scr.consent_timestamp else None,
+            "consent_recorded_by_id": str(scr.consent_recorded_by_id) if scr.consent_recorded_by_id else None,
+            "respondent_type": scr.respondent_type,
+            "respondent_relationship": scr.respondent_relationship,
+            "screening_purpose": scr.screening_purpose,
+            "rescreening_reason": scr.rescreening_reason,
+            "supplemental_indicators_approved": scr.supplemental_indicators_approved,
             "verification_status": scr.verification_status,
             "bnba_age_range": scr.bnba_age_range,
+            "age_estimated": scr.age_estimated,
+            "source": scr.source,
+            "import_batch_code": scr.import_batch_code,
             "created_at": scr.created_at.isoformat(),
         }
         res_obj = case.source_result or ScreeningResult.objects.filter(screening=scr, is_latest=True).first()
@@ -144,6 +156,7 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
                 "anxiety_category": res_obj.anxiety_category,
                 "depression_category": res_obj.depression_category,
                 "completion_status": res_obj.completion_status,
+                "supplemental_completion_status": res_obj.supplemental_completion_status,
                 "explanation": res_obj.explanation,
                 "processing_status": res_obj.processing_status,
                 "is_latest": res_obj.is_latest,
@@ -211,9 +224,13 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
         "risk_indicators": [
             {
                 "id": str(ri.id),
+                "algorithm_version_id": str(ri.algorithm_version_id),
                 "question_code": ri.question_code,
+                "original_response": ri.original_response,
+                "normalized_response": ri.normalized_response,
                 "risk_category": ri.risk_category,
                 "priority_status": ri.priority_status,
+                "review_status": ri.review_status,
             }
             for ri in case.linked_risk_indicators.all()
         ],
@@ -244,9 +261,12 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
                 "follow_up_code": fu.follow_up_code,
                 "activity_date": fu.activity_date.isoformat(),
                 "activity_type": fu.activity_type,
+                "execution_status": fu.execution_status,
+                "executor_name": fu.executor_name,
                 "description": fu.description,
                 "outcome": fu.outcome,
                 "next_action": fu.next_action,
+                "next_follow_up_date": fu.next_follow_up_date.isoformat() if fu.next_follow_up_date else None,
                 "visibility": fu.visibility,
                 "school_summary": fu.school_summary,
                 "responsible_staff_id": str(fu.responsible_staff_id) if fu.responsible_staff_id else None,
@@ -260,14 +280,38 @@ def _build_case_archive_zip(case: FollowUpCase) -> tuple[bytes, str, dict]:
                 "referral_code": rf.referral_code,
                 "referring_facility": rf.referring_facility,
                 "destination_facility": rf.destination_facility,
+                "facility_tier": rf.facility_tier,
                 "referral_date": rf.referral_date.isoformat(),
                 "referral_reason": rf.referral_reason,
                 "status": rf.status,
+                "responsible_staff_id": str(rf.responsible_staff_id) if rf.responsible_staff_id else None,
                 "follow_up_result": rf.follow_up_result,
+                "return_visit_date": rf.return_visit_date.isoformat() if rf.return_visit_date else None,
                 "completion_status": rf.completion_status,
                 "created_at": rf.created_at.isoformat(),
             }
             for rf in case.referrals.all()
+        ],
+        "school_support_authorizations": [
+            {
+                "id": str(sa.id),
+                "school_id": str(sa.school_id),
+                "guru_bk_trained_by_puskesmas": sa.guru_bk_trained_by_puskesmas,
+                "puskesmas_feasibility_assessed": sa.puskesmas_feasibility_assessed,
+                "school_capacity_verified": sa.school_capacity_verified,
+                "status": sa.status,
+                "authorized_by_id": str(sa.authorized_by_id) if sa.authorized_by_id else None,
+                "authorized_at": sa.authorized_at.isoformat() if sa.authorized_at else None,
+                "assigned_school_counselor_id": (
+                    str(sa.assigned_school_counselor_id) if sa.assigned_school_counselor_id else None
+                ),
+                "sanitized_guidance_notes": sa.sanitized_guidance_notes,
+                "monitoring_notes": sa.monitoring_notes,
+                "return_referral_reason": sa.return_referral_reason,
+                "return_referral_date": sa.return_referral_date.isoformat() if sa.return_referral_date else None,
+                "created_at": sa.created_at.isoformat(),
+            }
+            for sa in case.school_support_authorizations.all()
         ],
         "attachments": [],
         "audit_references": serialized_audits,
@@ -751,6 +795,11 @@ def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord,
                 if scr_data.get("period_id")
                 else period
             ) or period
+            consent_rec_by = (
+                User.objects.filter(id=scr_data["consent_recorded_by_id"]).first()
+                if scr_data.get("consent_recorded_by_id")
+                else None
+            )
             scr_obj = ScreeningRecord.objects.create(
                 id=scr_uuid,
                 screening_code=scr_data["screening_code"],
@@ -766,8 +815,23 @@ def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord,
                 instrument_version=scr_data.get("instrument_version") or "v1",
                 raw_responses=scr_data.get("raw_responses") or {},
                 consent_status=scr_data.get("consent_status") or ScreeningRecord.ConsentStatus.OBTAINED,
+                consent_source=scr_data.get("consent_source") or "",
+                consent_timestamp=(
+                    datetime.datetime.fromisoformat(scr_data["consent_timestamp"])
+                    if scr_data.get("consent_timestamp")
+                    else None
+                ),
+                consent_recorded_by=consent_rec_by,
+                respondent_type=scr_data.get("respondent_type") or ScreeningRecord.RespondentType.SELF,
+                respondent_relationship=scr_data.get("respondent_relationship") or "",
+                screening_purpose=scr_data.get("screening_purpose") or ScreeningRecord.ScreeningPurpose.ANNUAL_ROUTINE,
+                rescreening_reason=scr_data.get("rescreening_reason") or "",
+                supplemental_indicators_approved=bool(scr_data.get("supplemental_indicators_approved", False)),
                 verification_status=scr_data.get("verification_status") or ScreeningRecord.VerificationStatus.VERIFIED,
                 bnba_age_range=scr_data.get("bnba_age_range") or "",
+                age_estimated=bool(scr_data.get("age_estimated", False)),
+                source=scr_data.get("source") or ScreeningRecord.Source.MANUAL,
+                import_batch_code=scr_data.get("import_batch_code") or "",
                 created_by=actor,
             )
 
@@ -776,23 +840,30 @@ def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord,
             res_uuid = uuid.UUID(res_data["result_id"])
             res_obj = ScreeningResult.objects.filter(id=res_uuid).first()
             if res_obj is None:
+                # P09-06: Fail-closed if exact original AlgorithmVersion is unavailable
                 algo = AlgorithmVersion.objects.filter(id=res_data["algorithm_version_id"]).first()
                 if algo is None:
-                    algo = AlgorithmVersion.objects.first()
-                if algo is not None:
-                    res_obj = ScreeningResult.objects.create(
-                        id=res_uuid,
-                        screening=scr_obj,
-                        instrument_version=res_data.get("instrument_version") or scr_obj.instrument_version,
-                        algorithm_version=algo,
-                        normalized_answers=res_data.get("normalized_answers") or {},
-                        anxiety_category=res_data.get("anxiety_category") or ScreeningResult.Category.NORMAL,
-                        depression_category=res_data.get("depression_category") or ScreeningResult.Category.NORMAL,
-                        completion_status=res_data.get("completion_status") or ScreeningResult.CompletionStatus.COMPLETE,
-                        explanation=res_data.get("explanation") or "",
-                        processing_status=res_data.get("processing_status") or "PROCESSED",
-                        is_latest=bool(res_data.get("is_latest", True)),
+                    raise ValidationError(
+                        f"Restorasi arsip dibatalkan (fail-closed): versi algoritma asli "
+                        f"({res_data['algorithm_version_id']}) tidak ditemukan di database."
                     )
+                res_obj = ScreeningResult.objects.create(
+                    id=res_uuid,
+                    screening=scr_obj,
+                    instrument_version=res_data.get("instrument_version") or scr_obj.instrument_version,
+                    algorithm_version=algo,
+                    normalized_answers=res_data.get("normalized_answers") or {},
+                    anxiety_category=res_data.get("anxiety_category") or ScreeningResult.Category.NORMAL,
+                    depression_category=res_data.get("depression_category") or ScreeningResult.Category.NORMAL,
+                    completion_status=res_data.get("completion_status") or ScreeningResult.CompletionStatus.COMPLETE,
+                    supplemental_completion_status=(
+                        res_data.get("supplemental_completion_status")
+                        or ScreeningResult.SupplementalCompletionStatus.NOT_RECORDED
+                    ),
+                    explanation=res_data.get("explanation") or "",
+                    processing_status=res_data.get("processing_status") or "PROCESSED",
+                    is_latest=bool(res_data.get("is_latest", True)),
+                )
 
     # 5. Reconstruct FollowUpCase with original UUID & case_code
     assigned_staff = (
@@ -828,18 +899,32 @@ def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord,
         updated_by=actor,
     )
 
-    # 6. Reconstruct RiskIndicators, Status History, Assignments, FollowUps, Referrals, and Attachments
+    # 6. Reconstruct RiskIndicators, Status History, Assignments, FollowUps, Referrals, SchoolSupportAuthorizations, and Attachments
     if scr_obj and res_obj:
         for ri in bundle.get("risk_indicators", []):
             ri_id = uuid.UUID(ri["id"]) if ri.get("id") else uuid.uuid4()
+            ri_algo = (
+                AlgorithmVersion.objects.filter(id=ri["algorithm_version_id"]).first()
+                if ri.get("algorithm_version_id")
+                else res_obj.algorithm_version
+            )
+            if ri_algo is None:
+                raise ValidationError(
+                    f"Restorasi arsip dibatalkan (fail-closed): versi algoritma indikator risiko "
+                    f"({ri.get('algorithm_version_id')}) tidak ditemukan di database."
+                )
             ri_obj, _ = RiskIndicator.objects.get_or_create(
                 id=ri_id,
                 defaults={
                     "screening": scr_obj,
                     "result": res_obj,
+                    "algorithm_version": ri_algo,
                     "question_code": ri["question_code"],
+                    "original_response": ri.get("original_response") or "",
+                    "normalized_response": ri.get("normalized_response") or "Ya",
                     "risk_category": ri.get("risk_category") or "RISK",
-                    "priority_status": ri.get("priority_status") or RiskIndicator.PriorityStatus.REVIEW_REQUIRED,
+                    "priority_status": ri.get("priority_status") or "CLINICAL_REVIEW_REQUIRED",
+                    "review_status": ri.get("review_status") or RiskIndicator.ReviewStatus.OPEN,
                 },
             )
             case.linked_risk_indicators.add(ri_obj)
@@ -873,9 +958,16 @@ def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord,
                 case=case,
                 activity_date=datetime.date.fromisoformat(fu["activity_date"]),
                 activity_type=fu["activity_type"],
+                execution_status=fu.get("execution_status") or FollowUpRecord.ExecutionStatus.COMPLETED,
+                executor_name=fu.get("executor_name") or "",
                 description=fu["description"],
                 outcome=fu.get("outcome") or "",
                 next_action=fu.get("next_action") or "",
+                next_follow_up_date=(
+                    datetime.date.fromisoformat(fu["next_follow_up_date"])
+                    if fu.get("next_follow_up_date")
+                    else None
+                ),
                 visibility=fu.get("visibility") or "HEALTHCARE_ONLY",
                 school_summary=fu.get("school_summary") or "",
                 responsible_staff=resp_s,
@@ -884,18 +976,65 @@ def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord,
 
     for rf in bundle.get("referrals", []):
         if not ReferralRecord.objects.filter(referral_code=rf["referral_code"]).exists():
+            ref_staff = (
+                User.objects.filter(id=rf["responsible_staff_id"]).first()
+                if rf.get("responsible_staff_id")
+                else None
+            )
             ReferralRecord.objects.create(
                 referral_code=rf["referral_code"],
                 case=case,
                 referring_facility=rf.get("referring_facility") or "Puskesmas Kecamatan Cilandak",
                 destination_facility=rf["destination_facility"],
+                facility_tier=rf.get("facility_tier") or ReferralRecord.FacilityTier.FKTL,
                 referral_date=datetime.date.fromisoformat(rf["referral_date"]),
                 referral_reason=rf.get("referral_reason") or "Restorasi arsip kasus",
                 status=rf["status"],
+                responsible_staff=ref_staff,
                 follow_up_result=rf.get("follow_up_result") or "",
+                return_visit_date=(
+                    datetime.date.fromisoformat(rf["return_visit_date"])
+                    if rf.get("return_visit_date")
+                    else None
+                ),
                 completion_status=rf.get("completion_status") or "OPEN",
                 created_by=actor,
             )
+
+    for sa in bundle.get("school_support_authorizations", []):
+        sa_id = uuid.UUID(sa["id"]) if sa.get("id") else uuid.uuid4()
+        auth_by = User.objects.filter(id=sa["authorized_by_id"]).first() if sa.get("authorized_by_id") else None
+        counselor = (
+            User.objects.filter(id=sa["assigned_school_counselor_id"]).first()
+            if sa.get("assigned_school_counselor_id")
+            else None
+        )
+        SchoolSupportAuthorization.objects.get_or_create(
+            id=sa_id,
+            defaults={
+                "case": case,
+                "school": school,
+                "guru_bk_trained_by_puskesmas": bool(sa.get("guru_bk_trained_by_puskesmas", False)),
+                "puskesmas_feasibility_assessed": bool(sa.get("puskesmas_feasibility_assessed", False)),
+                "school_capacity_verified": bool(sa.get("school_capacity_verified", False)),
+                "status": sa.get("status") or SchoolSupportAuthorization.Status.AUTHORIZED,
+                "authorized_by": auth_by,
+                "authorized_at": (
+                    datetime.datetime.fromisoformat(sa["authorized_at"])
+                    if sa.get("authorized_at")
+                    else None
+                ),
+                "assigned_school_counselor": counselor,
+                "sanitized_guidance_notes": sa.get("sanitized_guidance_notes") or "",
+                "monitoring_notes": sa.get("monitoring_notes") or "",
+                "return_referral_reason": sa.get("return_referral_reason") or "",
+                "return_referral_date": (
+                    datetime.date.fromisoformat(sa["return_referral_date"])
+                    if sa.get("return_referral_date")
+                    else None
+                ),
+            },
+        )
 
     # Restore attachment binaries from encrypted ZIP into PRIVATE_STORAGE_ROOT with atomic file rollback & encryption preserved
     root = Path(settings.PRIVATE_STORAGE_ROOT)

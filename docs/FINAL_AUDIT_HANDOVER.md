@@ -1,11 +1,11 @@
-# SIJARA — Final Independent Audit Handover (`v1.0.0-rc.1`)
+# SIJARA — Final Independent Audit Handover (`v1.0.0-rc.2`)
 
 - **Aplikasi:** SIJARA (Sistem Informasi Kesehatan Jiwa — Puskesmas Kecamatan Cilandak)
-- **Kandidat Audit:** `v1.0.0-rc.1`
+- **Kandidat Audit:** `v1.0.0-rc.2` (revisi penuh pasca Audit Independen P09 atas `v1.0.0-rc.1` / `3c6ae57`)
 - **Baseline Awal:** `v0.9.0` (commit `2a2a7a6a19ab2ab13df92b36be32e9624f963847`; baseline keamanan sebelumnya P07.3-R4 `d4f4a12f`)
-- **Branch Remediasi Lokal:** `remediation/p08-rc1` (branch `main` tetap utuh pada `v0.9.0`; belum di-push dan belum dibuat tag publik)
-- **Status Rekomendasi:** **`READY FOR INDEPENDENT AUDIT`** (seluruh gerbang teknis CI PostgreSQL 16, DR `T0→T1→T2`, upgrade `v0.8.2 → v1.0.0-rc.1`, dan Browser E2E Selenium 3 viewport telah **PASS**; prasyarat non-teknis klinis & tata kelola UU PDP tetap menunggu otorisasi eksternal).
-- **Pernyataan Tata Kelola:** Kandidat ini **belum** dideklarasikan *ready for production* secara sepihak. Otorisasi klinis PJ Keswa, persetujuan aktivasi produksi oleh ADMIN, pengesahan DPIA/institusi, serta *docker build* & benchmark skala besar 10k–100k tetap menjadi prasyarat sebelum produksi.
+- **Branch Remediasi Lokal:** `remediation/p08-rc1` (branch `main` tetap utuh pada `v0.9.0`; belum dibuat tag publik)
+- **Status Rekomendasi:** **`READY FOR INDEPENDENT RE-AUDIT (PENDING PG16 CI RERUN ON v1.0.0-rc.2)`**
+- **Pernyataan Tata Kelola:** Kandidat ini **belum** dideklarasikan *ready for production*. Otorisasi klinis PJ Keswa (`CLINICALLY_APPROVED`), aktivasi produksi terpisah oleh ADMIN (`PRODUCTION_ACTIVATED`), pengesahan DPIA/DPO UU PDP, serta eksekusi ulang CI PostgreSQL 16 + Docker build + benchmark kapasitas penuh 10k–100k tetap menjadi prasyarat sebelum produksi.
 
 ---
 
@@ -54,7 +54,23 @@ Status yang digunakan:
 
 ---
 
-## 3. Ringkasan Hasil Pengujian Otomatis (`v1.0.0-rc.1`)
+## 2B. Matriks Remediasi Audit Independen P09 (`v1.0.0-rc.2`)
+
+| ID Temuan | Keparahan | Ringkasan Perbaikan (`v1.0.0-rc.2`) | Uji Regresi | Status |
+|---|---|---|---|---|
+| **P09-01** | KRITIS | `"Belum bersedia"`/`"Belum setuju"` → `PENDING` (bukan `OBTAINED`); `select_for_update()` + reload DB sebelum evaluasi kelayakan di `score_screening_record()`; `DECLINED` dikecualikan dari tampilan & ekspor baru sambil mempertahankan retensi historis DB | `tests/test_p09_remediation.py::test_p09_01_*` | `FIXED AND VERIFIED` |
+| **P09-02** | TINGGI | Gerbang otorisasi individual (`SchoolCopy` / `AUTHORIZED_SCHOOL_VIEW` / `SchoolSupportAuthorization` aktif) diseragamkan di `/guru/hasil-skrining/`, pencarian, dan `/guru/indikator-risiko/` | `tests/test_p09_remediation.py::test_p09_02_*` | `FIXED AND VERIFIED` |
+| **P09-03** | TINGGI | Gerbang persetujuan ganda (`algo.supplemental_module_approved` & `screening.supplemental_indicators_approved`) mengendalikan pembuatan `RiskIndicator` (tetap memicu notifikasi keselamatan ke `PJ_KESWA` untuk Q8–Q11); `completion_status` inti Q1–Q6 terisolasi penuh dari `supplemental_completion_status` | `tests/test_p09_remediation.py::test_p09_03_*` | `FIXED AND VERIFIED` |
+| **P09-04** | TINGGI | Daftar nilai pasti `parse_respondent_type_strict` (menolak `"Wali kelas"`), validasi dua arah usia–responden (7–9 hanya perwakilan, 10–18 hanya mandiri), tidak ada koersi diam-diam ke `SELF`, dan penerusan field responden di `participants/views.py` | `tests/test_p09_remediation.py::test_p09_04_and_05_*` | `FIXED AND VERIFIED` |
+| **P09-05** | TINGGI | Migrasi data eksplisit `screening.0005_align_mmys_v1_kemenkes_2026_data` memperbarui `Instrument.min_age=7`, melestarikan riwayat algoritma lama, dan membuat `v1.1-kemenkes2026` (`DRAFT`) tanpa mewarisi persetujuan sebelumnya | `tests/test_p09_remediation.py::test_p09_04_and_05_*` | `FIXED AND VERIFIED` |
+| **P09-06** | KRITIS | Restorasi arsip menyertakan `RiskIndicator.algorithm_version_id`, fail-closed bila versi algoritma asli hilang, serta memulihkan 100% field responden, bukti persetujuan, tujuan skrining ulang, `facility_tier` (`IGD_RS`), dan `SchoolSupportAuthorization` | `tests/test_p09_remediation.py::test_p09_06_07_08_09_*` | `FIXED AND VERIFIED` |
+| **P09-07** | TINGGI | Backup & `reconcile_deletions --verify-attachments` memeriksa silang seluruh `ArchiveRecord` aktif terhadap `ARCHIVE_ROOT` (fail-closed bila hilang/kosong); `restore.sh` mempromosikan direktori & DB dengan rollback terpadu | `tests/test_p09_remediation.py::test_p09_06_07_08_09_*` | `FIXED AND VERIFIED` |
+| **P09-08** | TINGGI | `run_maintenance` dan `purge_expired_reports` disatukan pada `run_locked_verified_report_purge()` (lock lintas-proses + verifikasi deletion ledger sebelum hapus berkas) | `tests/test_p09_remediation.py::test_p09_06_07_08_09_*` | `FIXED AND VERIFIED` |
+| **P09-09** | BUKTI | Rute HTTP/UI `cases:authorize_school_support` & `cases:return_school_support`, metrik `longitudinal` di dashboard analitik, pembaruan `docs/CLINICAL_VALIDATION_CHECKLIST.md` (6 butir inti + usia 7–18) | `tests/test_p09_remediation.py::test_p09_06_07_08_09_*` | `FIXED AND VERIFIED` |
+
+---
+
+## 3. Ringkasan Hasil Pengujian Otomatis (`v1.0.0-rc.2`)
 
 Seluruh pengujian dijalankan dengan data sintetis 100% pada lingkungan terisolasi Windows Python 3.15.2 / Django 5.2.19 (log lengkap terlampir di `sijara_v1.0.0-rc.1_verification_artifacts.zip`):
 

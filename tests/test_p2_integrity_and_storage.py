@@ -92,7 +92,12 @@ def test_p2_rollback_scored_screening_batch_succeeds_and_case_blocks_cleanly():
         dataset_type=ImportBatch.DatasetType.SCREENING_RESULTS,
         period=period,
     )
-    commit_import_batch(actor=admin, batch=batch)
+    from apps.screening.models import AlgorithmVersion
+
+    AlgorithmVersion.objects.filter(status=AlgorithmVersion.Status.ACTIVE_SIMULATION).update(
+        supplemental_module_approved=True
+    )
+    commit_import_batch(actor=admin, batch=batch, supplemental_indicators_approved=True)
     assert ScreeningRecord.objects.filter(import_batch_code=batch.batch_code).count() == 1
     assert ScreeningResult.objects.count() == 1
     assert RiskIndicator.objects.count() == 1
@@ -139,7 +144,12 @@ def test_p2_in_file_duplicate_nik_in_screening_results_does_not_crash():
         dataset_type=ImportBatch.DatasetType.SCREENING_RESULTS,
         period=period,
     )
-    commit_import_batch(actor=admin, batch=batch)
+    from apps.screening.models import AlgorithmVersion
+
+    AlgorithmVersion.objects.filter(status=AlgorithmVersion.Status.ACTIVE_SIMULATION).update(
+        supplemental_module_approved=True
+    )
+    commit_import_batch(actor=admin, batch=batch, supplemental_indicators_approved=True)
     assert Participant.objects.filter(full_name="Siswa Dobel").count() == 1
     assert ScreeningRecord.objects.filter(import_batch_code=batch.batch_code).count() == 2
 

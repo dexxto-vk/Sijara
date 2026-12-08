@@ -158,7 +158,7 @@ def scoring_results_list(request):
                     raw_responses=raw_responses,
                     consent_status=consent_status,
                     consent_source=request.POST.get("consent_source", "Formulir Skrining MMYS Manual"),
-                    respondent_type=request.POST.get("respondent_type") or None,
+                    respondent_type=request.POST.get("respondent_type") or ScreeningRecord.RespondentType.UNSPECIFIED,
                     respondent_relationship=request.POST.get("respondent_relationship", ""),
                     screening_purpose=request.POST.get("screening_purpose", ScreeningRecord.ScreeningPurpose.ANNUAL_ROUTINE),
                     rescreening_reason=request.POST.get("rescreening_reason", ""),

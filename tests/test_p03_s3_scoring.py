@@ -255,6 +255,7 @@ def test_auto_scoring_reproducibility_history_and_recalculation():
         dob=datetime.date(2012, 5, 10),
         nik_plain="3174061010120001",
     )
+    AlgorithmVersion.objects.filter(pk=algo_v1.pk).update(supplemental_module_approved=True)
     rec = record_screening_encounter(
         actor=nakes,
         participant=participant,
@@ -262,6 +263,7 @@ def test_auto_scoring_reproducibility_history_and_recalculation():
         period=period,
         screening_date=datetime.date(2026, 11, 15),
         consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        supplemental_indicators_approved=True,
         raw_responses={
             "Q1": "Ya", "Q2": "Tidak", "Q3": "Ya",
             "Q4": "Ya", "Q5": "Ya", "Q6": "Ya",
@@ -349,6 +351,27 @@ def test_teacher_portal_strict_isolation_and_q7_q11_hiding(client):
         },
     )
 
+    # Authorize individual coordination for School A student (P09-02 minimum-necessary gate)
+    from apps.cases.services import authorize_school_support, create_case_from_screening
+
+    scr_a = ScreeningRecord.objects.filter(school=school_a).first()
+    AlgorithmVersion.objects.filter(status=AlgorithmVersion.Status.ACTIVE_SIMULATION).update(
+        supplemental_module_approved=True
+    )
+    ScreeningRecord.objects.filter(pk=scr_a.pk).update(supplemental_indicators_approved=True)
+    scr_a.refresh_from_db()
+    score_screening_record(screening=scr_a, actor=admin, allow_recalculate=True)
+    case_a = create_case_from_screening(actor=admin, screening=scr_a)
+    authorize_school_support(
+        actor=admin,
+        case=case_a,
+        guru_bk_trained_by_puskesmas=True,
+        puskesmas_feasibility_assessed=True,
+        school_capacity_verified=True,
+        assigned_school_counselor=guru_a,
+        sanitized_guidance_notes="Pendampingan terjadwal.",
+    )
+
     # Selector level check
     safe_rows = visible_teacher_results_sanitized(guru_a)
     assert len(safe_rows) == 1
@@ -428,7 +451,10 @@ def test_dashboard_anti_double_counting_and_csv_import_auto_scoring(client):
             dataset_type=ImportBatch.DatasetType.SCREENING_RESULTS,
             period=period,
         )
-    commit_import_batch(actor=admin, batch=batch)
+    AlgorithmVersion.objects.filter(status=AlgorithmVersion.Status.ACTIVE_SIMULATION).update(
+        supplemental_module_approved=True
+    )
+    commit_import_batch(actor=admin, batch=batch, supplemental_indicators_approved=True)
     assert ScreeningResult.objects.count() >= 7
     assert RiskIndicator.objects.filter(question_code="q8").exists()
     assert RiskIndicator.objects.filter(question_code="q11").exists()

@@ -172,6 +172,7 @@ class ScreeningResult(models.Model):
 
     class SupplementalCompletionStatus(models.TextChoices):
         NOT_RECORDED = "NOT_RECORDED", "Tidak Diisi / Tidak Digunakan"
+        NOT_AUTHORIZED = "NOT_AUTHORIZED", "Belum Diotorisasi (Q7-Q11)"
         PARTIAL = "PARTIAL", "Terisi Sebagian"
         COMPLETE = "COMPLETE", "Lengkap (Q7-Q11)"
         INVALID = "INVALID", "Mengandung Nilai Tidak Valid"

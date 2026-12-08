@@ -265,12 +265,12 @@ def evaluate_answers_against_rules(raw_responses: dict, scoring_rules: dict) -> 
     else:
         supplemental_completion = ScreeningResult.SupplementalCompletionStatus.PARTIAL
 
+    # P09-03: Core MMYS V.1 completion_status depends STRICTLY on Q1-Q6;
+    # Q7-Q11 status is tracked independently in supplemental_completion_status.
     if anxiety_cat == ScreeningResult.Category.INVALID or depression_cat == ScreeningResult.Category.INVALID:
         completion = ScreeningResult.CompletionStatus.INVALID
     elif anxiety_cat == ScreeningResult.Category.INCOMPLETE or depression_cat == ScreeningResult.Category.INCOMPLETE:
         completion = ScreeningResult.CompletionStatus.INCOMPLETE
-    elif has_invalid_risk:
-        completion = ScreeningResult.CompletionStatus.PENDING_REVIEW
     else:
         completion = ScreeningResult.CompletionStatus.COMPLETE
 
@@ -642,6 +642,10 @@ def score_screening_record(
     else:
         algo = get_active_algorithm(screening.instrument_code)
 
+    # P09-01: Lock & reload ScreeningRecord from DB BEFORE checking consent/age eligibility
+    # so stale in-memory objects can NEVER score after concurrent consent change to PENDING/DECLINED.
+    screening = ScreeningRecord.objects.select_for_update().select_related("participant").get(pk=screening.pk)
+
     eligibility = evaluate_screening_eligibility_for_scoring(
         screening,
         instrument=algo.instrument if algo is not None else None,
@@ -671,9 +675,6 @@ def score_screening_record(
         environment=env,
     )
 
-    # Row lock prevents concurrent scoring/recalculation races on the same screening
-    screening = ScreeningRecord.objects.select_for_update().get(pk=screening.pk)
-
     existing = ScreeningResult.objects.filter(screening=screening, algorithm_version=algo).first()
     if existing and not allow_recalculate:
         checksum = hashlib.sha256(
@@ -697,13 +698,20 @@ def score_screening_record(
         return existing
 
     evaluated = evaluate_answers_against_rules(screening.raw_responses or {}, algo.scoring_rules)
+    # P09-03: Enforce dual approval gate for local supplemental Q7-Q11 processing
+    supplemental_authorized = bool(algo.supplemental_module_approved and screening.supplemental_indicators_approved)
+    effective_flags = evaluated["flags"] if supplemental_authorized else []
+    eff_supp_status = evaluated["supplemental_completion_status"]
+    if not supplemental_authorized and eff_supp_status != ScreeningResult.SupplementalCompletionStatus.NOT_RECORDED:
+        eff_supp_status = ScreeningResult.SupplementalCompletionStatus.NOT_AUTHORIZED
+
     checksum = hashlib.sha256(
         json.dumps(
             {
                 "a": evaluated["anxiety_category"],
                 "d": evaluated["depression_category"],
                 "c": evaluated["completion_status"],
-                "f": sorted(f["question_code"] for f in evaluated["flags"]),
+                "f": sorted(f["question_code"] for f in effective_flags),
             },
             sort_keys=True,
         ).encode("utf-8")
@@ -717,7 +725,7 @@ def score_screening_record(
         existing.anxiety_category = evaluated["anxiety_category"]
         existing.depression_category = evaluated["depression_category"]
         existing.completion_status = evaluated["completion_status"]
-        existing.supplemental_completion_status = evaluated["supplemental_completion_status"]
+        existing.supplemental_completion_status = eff_supp_status
         existing.explanation = evaluated["explanation"]
         existing.processing_status = "RECALCULATED"
         existing.is_latest = True
@@ -733,13 +741,13 @@ def score_screening_record(
             anxiety_category=evaluated["anxiety_category"],
             depression_category=evaluated["depression_category"],
             completion_status=evaluated["completion_status"],
-            supplemental_completion_status=evaluated["supplemental_completion_status"],
+            supplemental_completion_status=eff_supp_status,
             explanation=evaluated["explanation"],
             processing_status="RECALCULATED" if allow_recalculate else "PROCESSED",
             is_latest=True,
         )
 
-    for flg in evaluated["flags"]:
+    for flg in effective_flags:
         RiskIndicator.objects.update_or_create(
             screening=screening,
             algorithm_version=algo,
@@ -751,6 +759,23 @@ def score_screening_record(
                 "risk_category": flg["risk_category"],
                 "priority_status": flg["priority_status"],
             },
+        )
+
+    # P09-03: Even when Q7-Q11 is not authorized to emit RiskIndicator rows, alert PJ Keswa through
+    # the authorized internal safety channel if critical safety items (Q8-Q11) were answered 'Ya'.
+    if not supplemental_authorized and any(f["question_code"] in {"q8", "q9", "q10", "q11"} for f in evaluated["flags"]):
+        from apps.notifications.models import Notification
+        from apps.notifications.services import notify_role
+
+        notify_role(
+            role=User.Role.PJ_KESWA,
+            category=Notification.Category.CASE_REVIEW_REQUIRED,
+            title=f"Peninjauan Keselamatan Manual Diperlukan ({screening.screening_code})",
+            message=(
+                f"Respons indikator tambahan terdeteksi pada {screening.screening_code} namun modul Q7-Q11 "
+                "belum memiliki persetujuan ganda; mohon peninjauan keselamatan langsung oleh PJ Keswa sesuai SOP."
+            ),
+            action_url="/skrining/hasil/",
         )
 
     # Update screening verification status

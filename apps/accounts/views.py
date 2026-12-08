@@ -353,17 +353,37 @@ def guru_indikator_risiko(request):
     - Individual student rows are restricted strictly to Puskesmas-authorized SchoolCopy documents
       or AUTHORIZED_SCHOOL_VIEW coordination follow-ups.
     """
+    from django.db.models import Q
+
+    from apps.cases.models import SchoolSupportAuthorization
+    from apps.participants.models import ScreeningRecord
+    from apps.schools.selectors import authorized_school_ids
+    from apps.screening.models import ScreeningResult
     from apps.screening.selectors import TEACHER_GENERALIZED_RISK_STATUS
 
     schools, student_count, target_total, coordination = _guru_school_metrics(request.user)
-    all_rows = visible_teacher_results_sanitized(request.user)
-    raw_attention_count = sum(1 for r in all_rows if r["needs_attention"])
+    school_ids = authorized_school_ids(request.user)
+    raw_attention_count = (
+        ScreeningResult.objects.filter(
+            is_latest=True,
+            screening__school_id__in=school_ids,
+            screening__consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        )
+        .filter(
+            Q(anxiety_category__in=[ScreeningResult.Category.RINGAN, ScreeningResult.Category.BERAT])
+            | Q(depression_category__in=[ScreeningResult.Category.RINGAN, ScreeningResult.Category.BERAT])
+            | Q(risk_indicators__isnull=False)
+        )
+        .distinct()
+        .count()
+    )
     suppressed_attention = {
         "display": "<5" if 0 < raw_attention_count < 5 else str(raw_attention_count),
         "suppressed": 0 < raw_attention_count < 5,
     }
 
-    # Individual rows ONLY from explicitly Puskesmas-authorized SchoolCopy documents or school-visible follow-ups
+    # Individual rows ONLY from explicitly Puskesmas-authorized SchoolCopy documents, school-visible follow-ups,
+    # or active SchoolSupportAuthorization records
     authorized_entries = []
     seen_case_ids = set()
     for doc in coordination.get("approved_documents", []):
@@ -375,6 +395,28 @@ def guru_indikator_risiko(request):
                 "issued_at": doc.created_at,
                 "summary": doc.description or TEACHER_GENERALIZED_RISK_STATUS,
                 "document": doc,
+                "support_authorization": None,
+                "generalized_risk_status": TEACHER_GENERALIZED_RISK_STATUS,
+            }
+        )
+    for auth in SchoolSupportAuthorization.objects.filter(
+        school_id__in=school_ids,
+        status__in=[
+            SchoolSupportAuthorization.Status.AUTHORIZED,
+            SchoolSupportAuthorization.Status.MONITORING,
+        ],
+    ).select_related("case", "case__participant", "school"):
+        if auth.case_id in seen_case_ids:
+            continue
+        seen_case_ids.add(auth.case_id)
+        authorized_entries.append(
+            {
+                "participant_name": auth.case.participant.full_name,
+                "school_name": auth.school.name,
+                "issued_at": auth.authorized_at or auth.created_at,
+                "summary": auth.sanitized_guidance_notes or TEACHER_GENERALIZED_RISK_STATUS,
+                "document": None,
+                "support_authorization": auth,
                 "generalized_risk_status": TEACHER_GENERALIZED_RISK_STATUS,
             }
         )
@@ -388,6 +430,7 @@ def guru_indikator_risiko(request):
                 "issued_at": fu.activity_date,
                 "summary": fu.school_summary or TEACHER_GENERALIZED_RISK_STATUS,
                 "document": None,
+                "support_authorization": None,
                 "generalized_risk_status": TEACHER_GENERALIZED_RISK_STATUS,
             }
         )

@@ -90,10 +90,34 @@ def verify_active_attachments(private_storage_root: Path) -> dict:
             encrypted_count += 1
         else:
             legacy_plaintext_count += 1
+    # P09-07: Also cross-check active ArchiveRecord rows against ARCHIVE_ROOT (with legacy fallback)
+    from apps.retention.archive_services import resolve_archive_file_path
+    from apps.retention.crypto import sha256_hex
+    from apps.retention.models import ArchiveRecord
+
+    archives_verified = 0
+    for arc in ArchiveRecord.objects.all().order_by("id"):
+        if not arc.stored_relative_path:
+            continue
+        arc_path = resolve_archive_file_path(arc.stored_relative_path)
+        if not arc_path.is_file():
+            raise ValidationError(
+                f"Verifikasi arsip gagal (fail-closed): berkas ArchiveRecord {arc.archive_code} "
+                f"tidak ditemukan di disk ({arc.stored_relative_path})."
+            )
+        if arc.encrypted_sha256:
+            actual_sha = sha256_hex(arc_path.read_bytes())
+            if actual_sha != arc.encrypted_sha256:
+                raise ValidationError(
+                    f"Verifikasi arsip gagal (fail-closed): checksum SHA-256 ArchiveRecord {arc.archive_code} tidak cocok."
+                )
+        archives_verified += 1
+
     return {
         "attachments_verified": checked,
         "encrypted_attachments_verified": encrypted_count,
         "legacy_plaintext_attachments_verified": legacy_plaintext_count,
+        "archives_verified": archives_verified,
         "private_storage_root": str(root),
     }
 

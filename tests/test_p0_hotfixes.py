@@ -192,18 +192,35 @@ def test_p0_teacher_portal_hides_individual_severity_and_prevents_q7_q11_subtrac
     p = create_participant_with_enrollment(
         actor=admin, full_name="Siswa Normal Q8", school=school, grade=9, dob=datetime.date(2011, 5, 10)
     )
-    record_screening_encounter(
+    from apps.cases.services import authorize_school_support, create_case_from_screening
+    from apps.screening.models import AlgorithmVersion
+
+    AlgorithmVersion.objects.filter(status=AlgorithmVersion.Status.ACTIVE_SIMULATION).update(
+        supplemental_module_approved=True
+    )
+    scr_q8 = record_screening_encounter(
         actor=admin,
         participant=p,
         school=school,
         period=period,
         screening_date=datetime.date(2026, 5, 12),
         consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        supplemental_indicators_approved=True,
         raw_responses={
             "q1": "Tidak", "q2": "Tidak", "q3": "Tidak",
             "q4": "Tidak", "q5": "Tidak", "q6": "Tidak",
             "q7": "Tidak", "q8": "Ya", "q9": "Tidak", "q10": "Tidak", "q11": "Tidak",
         },
+    )
+    case_q8 = create_case_from_screening(actor=admin, screening=scr_q8)
+    authorize_school_support(
+        actor=admin,
+        case=case_q8,
+        guru_bk_trained_by_puskesmas=True,
+        puskesmas_feasibility_assessed=True,
+        school_capacity_verified=True,
+        assigned_school_counselor=guru,
+        sanitized_guidance_notes="Pendampingan terjadwal.",
     )
 
     rows = visible_teacher_results_sanitized(guru)

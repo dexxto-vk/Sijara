@@ -15,7 +15,14 @@ from apps.participants.forms import (
     ScreeningRecordForm,
     TargetSetForm,
 )
-from apps.participants.models import GRADE_CHOICES, Participant, ReportingPeriod, TargetMember, TargetSet
+from apps.participants.models import (
+    GRADE_CHOICES,
+    Participant,
+    ReportingPeriod,
+    ScreeningRecord,
+    TargetMember,
+    TargetSet,
+)
 from apps.participants.normalizers import parse_flexible_date
 from apps.participants.services import (
     create_participant_with_enrollment,
@@ -217,6 +224,10 @@ def participant_detail(request, participant_id):
                         raw_responses={"notes": cd["notes"]},
                         consent_status=cd["consent_status"],
                         consent_source=cd.get("consent_source") or "Formulir Input Manual",
+                        respondent_type=cd.get("respondent_type") or ScreeningRecord.RespondentType.UNSPECIFIED,
+                        respondent_relationship=cd.get("respondent_relationship") or "",
+                        screening_purpose=cd.get("screening_purpose") or ScreeningRecord.ScreeningPurpose.ANNUAL_ROUTINE,
+                        rescreening_reason=cd.get("rescreening_reason") or "",
                     )
                     messages.success(request, f"Catatan skrining {rec.screening_code} disimpan (skoring aktif di S3).")
                 return redirect("participants:detail", participant_id=participant.id)

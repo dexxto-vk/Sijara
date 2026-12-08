@@ -196,7 +196,7 @@ def test_p3_dashboard_target_sum_query_count_and_guru_pagination():
             dob=datetime.date(2012, 5, 10),
         )
         TargetMember.objects.create(target_set=ts_ind, participant=p)
-        record_screening_encounter(
+        scr_p = record_screening_encounter(
             actor=admin,
             participant=p,
             school=school,
@@ -207,6 +207,18 @@ def test_p3_dashboard_target_sum_query_count_and_guru_pagination():
                 "q1": "Tidak", "q2": "Tidak", "q3": "Tidak",
                 "q4": "Tidak", "q5": "Tidak", "q6": "Tidak",
             },
+        )
+        from apps.cases.services import authorize_school_support, create_case_from_screening
+
+        c_p = create_case_from_screening(actor=admin, screening=scr_p)
+        authorize_school_support(
+            actor=admin,
+            case=c_p,
+            guru_bk_trained_by_puskesmas=True,
+            puskesmas_feasibility_assessed=True,
+            school_capacity_verified=True,
+            assigned_school_counselor=guru,
+            sanitized_guidance_notes="Pendampingan rutin.",
         )
 
     with CaptureQueriesContext(connection) as tgt_ctx:

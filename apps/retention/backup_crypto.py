@@ -311,11 +311,33 @@ def create_encrypted_backup_package(
     tar_bytes = tar_buf.getvalue()
     tar_sha = sha256_hex(tar_bytes)
 
+    # P09-07: Fail-closed cross-check against active ArchiveRecord rows in DB when archive_dir is provided
+    # so backup NEVER silently produces a verified package with 0 archive files when ArchiveRecord rows exist.
+    expected_archive_paths: list[str] = []
+    try:
+        from django.conf import settings as dj_settings
+
+        if dj_settings.configured:
+            from apps.retention.models import ArchiveRecord
+
+            expected_archive_paths = list(
+                ArchiveRecord.objects.exclude(stored_relative_path="")
+                .values_list("stored_relative_path", flat=True)
+            )
+    except Exception:
+        expected_archive_paths = []
+
     # Optional dedicated ARCHIVE_ROOT tar.gz (when archive_dir is provided and distinct from private_storage_dir)
     arc_tar_bytes: bytes | None = None
     arc_tar_sha = ""
     arc_file_count = 0
+    bundled_archive_relpaths: set[str] = set()
     if archive_dir is not None:
+        if expected_archive_paths and not archive_dir.exists():
+            raise ValidationError(
+                f"Backup diblokir (fail-closed): terdapat {len(expected_archive_paths)} entri ArchiveRecord aktif "
+                f"di database tetapi direktori ARCHIVE_ROOT tidak ditemukan: {archive_dir}"
+            )
         arc_buf = io.BytesIO()
         if archive_dir.exists():
             with tarfile.open(fileobj=arc_buf, mode="w:gz") as tf:
@@ -325,10 +347,22 @@ def create_encrypted_backup_package(
                         if _is_excluded_governance_relpath(rel):
                             continue
                         tf.add(item, arcname=rel)
+                        bundled_archive_relpaths.add(rel)
                         arc_file_count += 1
         else:
             with tarfile.open(fileobj=arc_buf, mode="w:gz"):
                 pass
+        if expected_archive_paths:
+            missing_archives = [
+                rel for rel in expected_archive_paths
+                if rel.lstrip("/") not in bundled_archive_relpaths
+                and not (private_storage_dir / rel.lstrip("/")).is_file()
+            ]
+            if missing_archives:
+                raise ValidationError(
+                    f"Backup diblokir (fail-closed): {len(missing_archives)} berkas ArchiveRecord aktif "
+                    f"tidak ditemukan di ARCHIVE_ROOT ({archive_dir}): {', '.join(missing_archives[:5])}"
+                )
         arc_tar_bytes = arc_buf.getvalue()
         arc_tar_sha = sha256_hex(arc_tar_bytes)
 

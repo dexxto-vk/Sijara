@@ -2,6 +2,9 @@
 
 Seluruh riwayat rilis utama SIJARA (Puskesmas Kecamatan Cilandak).
 
+## `v1.0.0-rc.2` (Remediasi Audit Independen P09 — 2026-12-08)
+- Menutup seluruh 9 temuan Audit Independen P09 (`P09-01` s.d. `P09-09`): parser persetujuan ketat + lock reload + eksklusi ekspor `DECLINED`, konsistensi izin individual Portal Guru, gerbang persetujuan ganda Q7–Q11 + isolasi kelengkapan inti, daftar nilai pasti jenis responden + validasi dua arah 7–9/10–18, migrasi upgrade eksplisit `screening.0005`, pemulihan arsip *lossless* termasuk Q8 & `SchoolSupportAuthorization`, cross-check `ArchiveRecord` pada backup/reconcile + rollback terpadu `restore.sh`, penyatuan verifikasi ledger `purge_expired_reports`, serta rute HTTP Guru BK & pembaruan `CLINICAL_VALIDATION_CHECKLIST.md`.
+
 ## `v1.0.0-rc.1` (Kandidat Audit Independen Final + Addendum Klinis Kemenkes RI 2026 — 2026-12-07)
 - Konsolidasi penuh remediasi **P08.1 (`v0.9.1`)**, **P08.2 (`v0.9.2`)**, dan **P08.3 (`v0.9.3`)** pada satu sumber versi tunggal (`config/version.py`).
 - Keselarasan referensi klinis *Buku Saku Skrining Kesehatan Jiwa pada Anak dan Remaja* (Kemenkes RI 2026): redaksi verbatim MMYS V.1, fixture independen 64 kasus lintas seluruh jalur, usia 7–18 tahun (7–9 perwakilan & 10–18 mandiri), pemisahan Q7–Q11, tindak lanjut Paket I/II/Konseling/Rujukan, riwayat skrining longitudinal, otorisasi pendampingan Guru BK, stub backlog `ASSIST`/`SDQ`, 5 tahap otorisasi klinis, dan `docs/CLINICAL_REFERENCE_VALIDATION_MMYS_2026.md`.

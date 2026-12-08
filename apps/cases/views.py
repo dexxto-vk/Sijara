@@ -509,3 +509,54 @@ def case_export_view(request):
             "active_nav": "cases_export",
         },
     )
+
+
+@require_roles(User.Role.ADMIN, User.Role.PJ_KESWA, User.Role.NAKES)
+def authorize_school_support_view(request, case_id):
+    """P09-09: Puskesmas HTTP view to authorize Guru BK / school mentoring per Buku Saku Kemenkes 2026 hal. 7."""
+    from apps.cases.services import authorize_school_support
+
+    case = get_object_or_404(FollowUpCase, id=case_id)
+    if request.method != "POST":
+        return redirect("cases:detail", case_id=case.id)
+    try:
+        counselor_id = (request.POST.get("assigned_school_counselor_id") or "").strip()
+        counselor = User.objects.filter(id=counselor_id).first() if counselor_id else None
+        authorize_school_support(
+            actor=request.user,
+            case=case,
+            guru_bk_trained_by_puskesmas=request.POST.get("guru_bk_trained_by_puskesmas") in {"1", "true", "on", "yes"},
+            puskesmas_feasibility_assessed=request.POST.get("puskesmas_feasibility_assessed") in {"1", "true", "on", "yes"},
+            school_capacity_verified=request.POST.get("school_capacity_verified") in {"1", "true", "on", "yes"},
+            assigned_school_counselor=counselor,
+            sanitized_guidance_notes=request.POST.get("sanitized_guidance_notes", ""),
+        )
+        messages.success(request, f"Otorisasi pendampingan Guru BK untuk {case.case_code} berhasil diterbitkan.")
+    except (ValidationError, PermissionDenied) as exc:
+        msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+        messages.error(request, msg)
+    return redirect("cases:detail", case_id=case.id)
+
+
+@require_roles(User.Role.GURU, User.Role.ADMIN, User.Role.PJ_KESWA, User.Role.NAKES)
+def return_school_support_view(request, auth_id):
+    """P09-09: Guru BK / Puskesmas HTTP view to record return referral from school mentoring back to Puskesmas."""
+    from apps.cases.models import SchoolSupportAuthorization
+    from apps.cases.services import return_school_support_to_puskesmas
+
+    auth = get_object_or_404(SchoolSupportAuthorization.objects.select_related("case", "school"), id=auth_id)
+    if request.method != "POST":
+        return redirect("accounts:guru_risiko" if request.user.role == User.Role.GURU else "cases:detail", **({} if request.user.role == User.Role.GURU else {"case_id": auth.case_id}))
+    try:
+        return_school_support_to_puskesmas(
+            actor=request.user,
+            authorization=auth,
+            reason=request.POST.get("return_referral_reason", ""),
+        )
+        messages.success(request, f"Rujukan kembali ke Puskesmas untuk {auth.case.case_code} berhasil dicatat.")
+    except (ValidationError, PermissionDenied) as exc:
+        msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+        messages.error(request, msg)
+    if request.user.role == User.Role.GURU:
+        return redirect("accounts:guru_risiko")
+    return redirect("cases:detail", case_id=auth.case_id)

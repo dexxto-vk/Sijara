@@ -120,6 +120,60 @@ def compute_exact_age_years(dob: datetime.date, ref_date: datetime.date) -> int:
     return ref_date.year - dob.year - ((ref_date.month, ref_date.day) < (dob.month, dob.day))
 
 
+_RESPONDENT_SELF_EXACT = {
+    "self",
+    "mandiri",
+    "pengisian mandiri",
+    "anak",
+    "remaja",
+    "anak/remaja",
+    "anak / remaja",
+    "siswa",
+    "peserta",
+}
+_RESPONDENT_PARENT_GUARDIAN_EXACT = {
+    "parent_guardian",
+    "orang tua",
+    "orangtua",
+    "orang tua/wali",
+    "orang tua / wali",
+    "orangtua/wali",
+    "wali",
+    "wali murid",
+    "ibu",
+    "ayah",
+    "ibu kandung",
+    "ayah kandung",
+    "parent",
+    "guardian",
+    "parent/guardian",
+}
+_RESPONDENT_CAREGIVER_EXACT = {
+    "caregiver",
+    "pengasuh",
+}
+
+
+def parse_respondent_type_strict(raw_value: str | None) -> tuple[str, str | None]:
+    """
+    P09-04: Exact allowlist parser for respondent_type (NEVER uses substring matching like 'wali' in 'wali kelas').
+    Returns (RespondentType value, warning_or_None). Missing or unrecognized values ALWAYS return UNSPECIFIED.
+    """
+    s = re.sub(r"\s+", " ", (raw_value or "").strip().lower())
+    if not s or s in EMPTY_MARKERS:
+        return "UNSPECIFIED", "Jenis responden kosong; ditahan untuk verifikasi petugas."
+    if s in _RESPONDENT_SELF_EXACT:
+        return "SELF", None
+    if s in _RESPONDENT_PARENT_GUARDIAN_EXACT:
+        return "PARENT_GUARDIAN", None
+    if s in _RESPONDENT_CAREGIVER_EXACT:
+        return "CAREGIVER", None
+    return (
+        "UNSPECIFIED",
+        f"Jenis responden '{(raw_value or '').strip()}' tidak termasuk daftar nilai sah; ditahan untuk verifikasi petugas.",
+    )
+
+
 def evaluate_clinical_age_eligibility(
     *,
     dob: datetime.date | None,
@@ -131,13 +185,13 @@ def evaluate_clinical_age_eligibility(
     enforce_respondent_mechanism: bool = True,
 ) -> dict:
     """
-    Strict clinical age & respondent-mechanism eligibility evaluation aligned with
-    Buku Saku Skrining Kesehatan Jiwa pada Anak dan Remaja (Kemenkes RI 2026, hal. 5, 7, 8, 11):
-      - Ages 7-9: proxy filling by parent/guardian (or caregiver subject to institutional validation);
-        MUST NOT be auto-processed as SELF respondent.
-      - Ages 10-18: self-filled by child/adolescent (SELF).
+    Strict clinical age & bidirectional respondent-mechanism eligibility evaluation aligned with
+    Buku Saku Skrining Kesehatan Jiwa pada Anak dan Remaja (Kemenkes RI 2026, hal. 5, 7, 8, 11) & P09-04:
+      - Ages 7-9: ONLY proxy filling by parent/guardian (or caregiver subject to institutional validation);
+        SELF or UNSPECIFIED is rejected/held.
+      - Ages 10-18: ONLY self-filled by child/adolescent (SELF);
+        PARENT_GUARDIAN, CAREGIVER, or UNSPECIFIED is rejected/held for officer verification.
       - Ages < 7 or > 18: out of scope for MMYS V.1 (OUT_OF_AGE_RANGE).
-      - Unverifiable DOB or unspecified respondent for 7-9 requires officer verification.
     """
     if screening_date is None:
         return {
@@ -231,17 +285,29 @@ def evaluate_clinical_age_eligibility(
         }
 
     age_group = "ADOLESCENT_10_18_SELF" if 10 <= age <= 18 else "OTHER"
-    if enforce_respondent_mechanism and resp == "UNSPECIFIED":
-        return {
-            "eligible": False,
-            "age_years": age,
-            "age_group": age_group,
-            "reason_code": "RESPONDENT_VERIFICATION_REQUIRED",
-            "message": (
-                f"Jenis responden untuk peserta usia {age} tahun belum diverifikasi (UNSPECIFIED); "
-                "memerlukan pemeriksaan petugas."
-            ),
-        }
+    if enforce_respondent_mechanism:
+        if resp in {"PARENT_GUARDIAN", "CAREGIVER"}:
+            return {
+                "eligible": False,
+                "age_years": age,
+                "age_group": age_group,
+                "reason_code": "RESPONDENT_AGE_MISMATCH",
+                "message": (
+                    f"Peserta usia {age} tahun (kelompok 10-18 tahun) menggunakan mekanisme pengisian mandiri; "
+                    "jenis responden perwakilan memerlukan verifikasi petugas."
+                ),
+            }
+        if resp != "SELF":
+            return {
+                "eligible": False,
+                "age_years": age,
+                "age_group": age_group,
+                "reason_code": "RESPONDENT_VERIFICATION_REQUIRED",
+                "message": (
+                    f"Jenis responden untuk peserta usia {age} tahun belum diverifikasi ({resp or 'KOSONG'}); "
+                    "memerlukan pemeriksaan petugas."
+                ),
+            }
     return {
         "eligible": True,
         "age_years": age,

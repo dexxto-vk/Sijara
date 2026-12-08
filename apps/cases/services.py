@@ -628,9 +628,14 @@ def authorize_school_support(
             "dan verifikasi kemampuan sekolah wajib terpenuhi (Buku Saku Kemenkes 2026 hal. 7)."
         )
     if assigned_school_counselor is not None:
+        from apps.schools.selectors import authorized_school_ids
+
         if assigned_school_counselor.role != User.Role.GURU or not assigned_school_counselor.is_approved:
             raise ValidationError("Pendamping sekolah yang ditugaskan harus merupakan akun Guru/BK yang disetujui.")
-        if assigned_school_counselor.assigned_school_id != locked.school_id:
+        if (
+            assigned_school_counselor.assigned_school_id != locked.school_id
+            and locked.school_id not in authorized_school_ids(assigned_school_counselor)
+        ):
             raise ValidationError("Pelanggaran batas sekolah: Guru/BK tidak berasal dari sekolah kasus ini.")
 
     auth = SchoolSupportAuthorization.objects.create(
@@ -665,8 +670,14 @@ def return_school_support_to_puskesmas(
     """Record return referral from school mentoring back to Puskesmas (Buku Saku Kemenkes 2026 hal. 7)."""
     if not getattr(actor, "is_authenticated", False) or not actor.is_approved:
         raise PermissionDenied("Akses ditolak.")
-    if actor.role == User.Role.GURU and actor.assigned_school_id != authorization.school_id:
-        raise PermissionDenied("Guru hanya dapat merujuk kembali kasus dari sekolahnya sendiri.")
+    if actor.role == User.Role.GURU:
+        from apps.schools.selectors import authorized_school_ids
+
+        if (
+            actor.assigned_school_id != authorization.school_id
+            and authorization.school_id not in authorized_school_ids(actor)
+        ):
+            raise PermissionDenied("Guru hanya dapat merujuk kembali kasus dari sekolahnya sendiri.")
     if not (reason or "").strip():
         raise ValidationError("Alasan rujukan kembali ke Puskesmas wajib diisi.")
 

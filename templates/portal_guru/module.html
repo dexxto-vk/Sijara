@@ -173,7 +173,16 @@
           <td class="small fw-semibold">{{ row.participant_name }}</td>
           <td class="small">{{ row.school_name }}</td>
           <td class="small">{{ row.summary }}</td>
-          <td class="small"><span class="badge text-bg-warning">{{ row.generalized_risk_status }}</span></td>
+          <td class="small">
+            <span class="badge text-bg-warning">{{ row.generalized_risk_status }}</span>
+            {% if row.support_authorization %}
+            <form method="post" action="{% url 'cases:return_school_support' row.support_authorization.id %}" class="mt-2 d-flex gap-1">
+              {% csrf_token %}
+              <input type="text" name="return_referral_reason" class="form-control form-control-sm" placeholder="Alasan rujuk kembali ke Puskesmas" required>
+              <button type="submit" class="btn btn-outline-danger btn-sm text-nowrap">Rujuk Kembali</button>
+            </form>
+            {% endif %}
+          </td>
         </tr>
         {% empty %}
         <tr><td colspan="4" class="text-center text-muted py-3">Belum ada arahan koordinasi individual (SchoolCopy) yang diotorisasi Puskesmas untuk sekolah Anda.</td></tr>

@@ -306,9 +306,16 @@ def build_report_rows(
             rows.append([_safe(m.get(c, "")) for c in cols])
 
     elif dataset_type == DatasetType.SCREENING_RESULTS:
-        qs = ScreeningResult.objects.filter(is_latest=True).select_related(
-            "screening", "screening__participant", "screening__school", "screening__period",
-            "algorithm_version", "algorithm_version__instrument",
+        # P09-01: Exclude DECLINED screenings from operational exports while preserving historical DB retention
+        qs = (
+            ScreeningResult.objects.filter(
+                is_latest=True,
+                screening__consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            )
+            .select_related(
+                "screening", "screening__participant", "screening__school", "screening__period",
+                "algorithm_version", "algorithm_version__instrument",
+            )
         )
         if school_id:
             qs = qs.filter(screening__school_id=school_id)
@@ -347,7 +354,10 @@ def build_report_rows(
             rows.append([_safe(m.get(c, "")) for c in cols])
 
     elif dataset_type == DatasetType.RISK_INDICATORS:
-        qs = RiskIndicator.objects.filter(result__is_latest=True).select_related(
+        qs = RiskIndicator.objects.filter(
+            result__is_latest=True,
+            screening__consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        ).select_related(
             "screening", "screening__participant", "screening__school", "algorithm_version__instrument"
         )
         if school_id:

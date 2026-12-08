@@ -18,8 +18,11 @@ def has_simulation_active_algorithm() -> bool:
 
 
 def visible_screening_results(user, *, school_id: str = "", period_id: str = "", completion: str = ""):
-    """QuerySet of latest ScreeningResult strictly scoped by user role."""
-    qs = ScreeningResult.objects.filter(is_latest=True).select_related(
+    """QuerySet of latest ScreeningResult strictly scoped by user role (excludes DECLINED consent from operational display)."""
+    qs = ScreeningResult.objects.filter(
+        is_latest=True,
+        screening__consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+    ).select_related(
         "screening", "screening__participant", "screening__school", "screening__period", "algorithm_version"
     ).prefetch_related("risk_indicators")
     if not user.is_puskesmas_staff:
@@ -33,14 +36,63 @@ def visible_screening_results(user, *, school_id: str = "", period_id: str = "",
     return qs
 
 
+def authorized_teacher_participant_ids(user) -> set:
+    """
+    P09-02: Return participant IDs within the teacher's authorized school(s) that have an explicit
+    individual Puskesmas coordination authorization (sanitized SchoolCopy, AUTHORIZED_SCHOOL_VIEW
+    follow-up, or active SchoolSupportAuthorization).
+    """
+    from apps.cases.models import SchoolSupportAuthorization
+    from apps.documentation.models import CaseDocument, FollowUpRecord, Visibility
+
+    school_ids = list(authorized_school_ids(user))
+    if not school_ids:
+        return set()
+    doc_pids = set(
+        CaseDocument.objects.filter(
+            case__school_id__in=school_ids,
+            visibility=Visibility.AUTHORIZED_SCHOOL_VIEW,
+            is_sanitized_school_copy=True,
+            is_current=True,
+        ).values_list("case__participant_id", flat=True)
+    )
+    fu_pids = set(
+        FollowUpRecord.objects.filter(
+            case__school_id__in=school_ids,
+            visibility=Visibility.AUTHORIZED_SCHOOL_VIEW,
+        ).values_list("case__participant_id", flat=True)
+    )
+    auth_pids = set(
+        SchoolSupportAuthorization.objects.filter(
+            school_id__in=school_ids,
+            status__in=[
+                SchoolSupportAuthorization.Status.AUTHORIZED,
+                SchoolSupportAuthorization.Status.MONITORING,
+            ],
+        ).values_list("case__participant_id", flat=True)
+    )
+    return doc_pids | fu_pids | auth_pids
+
+
 def visible_teacher_results_sanitized(user, *, query: str = "") -> list[dict]:
     """
-    Strictly sanitized projection for Portal Guru.
-    NEVER includes NIK, address, raw_responses, Q7-Q11 codes, risk_category, or clinical notes.
+    Strictly sanitized projection for Portal Guru (P09-02):
+    - NEVER exposes unauthorized individual student identities alongside follow-up status.
+    - Only includes students in the teacher's school with explicit individual Puskesmas authorization
+      (SchoolCopy, AUTHORIZED_SCHOOL_VIEW follow-up, or active SchoolSupportAuthorization).
+    - NEVER includes DECLINED consent, NIK, address, raw_responses, Q7-Q11 codes, risk_category, or clinical notes.
     """
     school_ids = authorized_school_ids(user)
+    allowed_pids = authorized_teacher_participant_ids(user)
+    if not allowed_pids:
+        return []
     qs = (
-        ScreeningResult.objects.filter(is_latest=True, screening__school_id__in=school_ids)
+        ScreeningResult.objects.filter(
+            is_latest=True,
+            screening__school_id__in=school_ids,
+            screening__consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            screening__participant_id__in=allowed_pids,
+        )
         .select_related("screening", "screening__participant", "screening__school", "screening__period")
         .prefetch_related("screening__participant__enrollments", "risk_indicators")
     )
@@ -56,9 +108,6 @@ def visible_teacher_results_sanitized(user, *, query: str = "") -> list[dict]:
             or res.anxiety_category in {ScreeningResult.Category.RINGAN, ScreeningResult.Category.BERAT}
             or res.depression_category in {ScreeningResult.Category.RINGAN, ScreeningResult.Category.BERAT}
         )
-        # Never expose per-student anxiety/depression severity labels to Portal Guru:
-        # doing so would bypass dashboard n<5 small-cell suppression AND leak Q7-Q11 flags
-        # by subtraction on Normal/Normal students who need Puskesmas coordination.
         safe_rows.append({
             "participant_name": p.full_name,
             "school_name": res.screening.school.name,

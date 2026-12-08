@@ -340,6 +340,7 @@ def record_screening_encounter(
         from apps.screening.services import score_screening_record
 
         score_screening_record(screening=rec, actor=actor, execution_source=source)
+        rec.refresh_from_db()
     return rec
 
 

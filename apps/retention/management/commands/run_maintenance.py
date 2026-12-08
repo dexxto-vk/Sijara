@@ -26,6 +26,60 @@ def _maintenance_status_path() -> Path:
     return base_dir / "maintenance_last_run.json"
 
 
+def run_locked_verified_report_purge() -> dict:
+    """
+    P09-08: Single unified, cross-process-locked verify-before-delete routine shared by BOTH
+    `run_maintenance` and `purge_expired_reports` so NO report-deletion pathway can bypass
+    deletion-ledger verification or concurrent locking.
+    """
+    with ledger_file_lock(_maintenance_lock_path()):
+        ledger_path, checkpoint_path, used_legacy = resolve_ledger_paths()
+        ledger_status = "not_initialized"
+        ledger_seq = 0
+
+        has_batch_manifest = DeletionManifest.objects.filter(batch__isnull=False).exists()
+        has_purge_history = LifecycleEvent.objects.filter(event_type="purge.completed").exists()
+        ledger_expected = ledger_path.exists() or checkpoint_path.exists() or has_batch_manifest or has_purge_history
+
+        if ledger_expected:
+            if not ledger_path.exists():
+                raise CommandError(
+                    "Verifikasi integritas deletion ledger gagal (fail-closed): "
+                    "riwayat purge atau checkpoint ditemukan tetapi berkas deletion ledger hilang; "
+                    "seluruh operasi penghapusan dibatalkan."
+                )
+            try:
+                verified = verify_deletion_ledger(
+                    ledger_path=ledger_path,
+                    checkpoint_path=checkpoint_path,
+                    require_checkpoint=True,
+                )
+                ledger_status = "verified_legacy" if used_legacy else "verified"
+                ledger_seq = verified["last_seq"]
+            except ValidationError as exc:
+                msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+                raise CommandError(
+                    f"Verifikasi integritas deletion ledger gagal (fail-closed) sebelum penghapusan: {msg}"
+                ) from exc
+
+        report_res = purge_expired_report_run_files()
+        summary = {
+            "completed_at_utc": timezone.now().isoformat(),
+            "purged_report_files": report_res["purged_report_files"],
+            "report_codes": report_res["report_codes"],
+            "manifest_code": report_res.get("manifest_code"),
+            "deletion_ledger_status": ledger_status,
+            "deletion_ledger_last_seq": ledger_seq,
+        }
+        try:
+            status_file = _maintenance_status_path()
+            status_file.parent.mkdir(parents=True, exist_ok=True)
+            status_file.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+        return summary
+
+
 class Command(BaseCommand):
     help = (
         "Menjalankan pemeliharaan rutin SIJARA secara fail-closed: verifikasi integritas deletion ledger "
@@ -41,54 +95,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        with ledger_file_lock(_maintenance_lock_path()):
-            # STEP 1 (VERIFY BEFORE DELETE): Verify external deletion ledger & checkpoint BEFORE any file deletion!
-            ledger_path, checkpoint_path, used_legacy = resolve_ledger_paths()
-            ledger_status = "not_initialized"
-            ledger_seq = 0
-
-            has_batch_manifest = DeletionManifest.objects.filter(batch__isnull=False).exists()
-            has_purge_history = LifecycleEvent.objects.filter(event_type="purge.completed").exists()
-            ledger_expected = ledger_path.exists() or checkpoint_path.exists() or has_batch_manifest or has_purge_history
-
-            if ledger_expected:
-                if not ledger_path.exists():
-                    raise CommandError(
-                        "Verifikasi integritas deletion ledger gagal (fail-closed): "
-                        "riwayat purge atau checkpoint ditemukan tetapi berkas deletion ledger hilang; "
-                        "seluruh operasi penghapusan dibatalkan."
-                    )
-                try:
-                    verified = verify_deletion_ledger(
-                        ledger_path=ledger_path,
-                        checkpoint_path=checkpoint_path,
-                        require_checkpoint=True,
-                    )
-                    ledger_status = "verified_legacy" if used_legacy else "verified"
-                    ledger_seq = verified["last_seq"]
-                except ValidationError as exc:
-                    msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
-                    raise CommandError(
-                        f"Verifikasi integritas deletion ledger gagal (fail-closed) sebelum penghapusan: {msg}"
-                    ) from exc
-
-            # STEP 2: Only after integrity verification passes, purge expired ReportRun physical files
-            report_res = purge_expired_report_run_files()
-
-            summary = {
-                "completed_at_utc": timezone.now().isoformat(),
-                "purged_report_files": report_res["purged_report_files"],
-                "report_codes": report_res["report_codes"],
-                "deletion_ledger_status": ledger_status,
-                "deletion_ledger_last_seq": ledger_seq,
-            }
-
-            try:
-                status_file = _maintenance_status_path()
-                status_file.parent.mkdir(parents=True, exist_ok=True)
-                status_file.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
-            except OSError:
-                pass
+        summary = run_locked_verified_report_purge()
 
         if options["as_json"]:
             self.stdout.write(json.dumps(summary, ensure_ascii=False))
@@ -96,7 +103,8 @@ class Command(BaseCommand):
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"[SIJARA-MAINTENANCE] Deletion ledger: {ledger_status} (seq={ledger_seq}) | "
+                f"[SIJARA-MAINTENANCE] Deletion ledger: {summary['deletion_ledger_status']} "
+                f"(seq={summary['deletion_ledger_last_seq']}) | "
                 f"Berkas ReportRun kedaluwarsa dihapus: {summary['purged_report_files']}"
             )
         )

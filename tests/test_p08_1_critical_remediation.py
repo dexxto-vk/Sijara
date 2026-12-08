@@ -487,6 +487,9 @@ def test_p081_crit03_production_algorithm_isolation_all_scenarios():
 
         # Scenario 8: Properly signed-off ACTIVE_PRODUCTION succeeds on synthetic fixture
         prod_algo = _make_signed_production_algo(admin, pj, version="v1.0-prod-ok")
+        AlgorithmVersion.objects.filter(pk=prod_algo.pk).update(supplemental_module_approved=True)
+        ScreeningRecord.objects.filter(pk=scr.pk).update(supplemental_indicators_approved=True)
+        scr.refresh_from_db()
         assert get_active_algorithm("MMYS_10_18") == prod_algo
         res = score_screening_record(screening=scr, actor=nakes)
         assert res is not None
@@ -719,14 +722,26 @@ def test_p081_clinical_age_validation_boundaries_birthdays_and_leap_year():
         (datetime.date(2027, 1, 1), False, "INVALID_DOB"),        # DOB after screening
     ]
     for dob, expected_ok, expected_code in cases:
-        res = evaluate_clinical_age_eligibility(dob=dob, screening_date=scr_date, min_age=10, max_age=18)
+        res = evaluate_clinical_age_eligibility(
+            dob=dob, screening_date=scr_date, min_age=10, max_age=18, respondent_type="SELF"
+        )
         assert res["eligible"] is expected_ok, f"Failed for dob={dob}: {res}"
         assert res["reason_code"] == expected_code
 
-    # Leap-year DOB (29 Feb 2016): on 28 Feb 2026 -> age 9 (blocked); on 1 Mar 2026 -> age 10 (eligible)
+    # Leap-year DOB (29 Feb 2016): on 28 Feb 2026 -> age 9 (blocked for SELF); on 1 Mar 2026 -> age 10 (eligible for SELF)
     leap_dob = datetime.date(2016, 2, 29)
-    assert evaluate_clinical_age_eligibility(dob=leap_dob, screening_date=datetime.date(2026, 2, 28))["eligible"] is False
-    assert evaluate_clinical_age_eligibility(dob=leap_dob, screening_date=datetime.date(2026, 3, 1))["eligible"] is True
+    assert (
+        evaluate_clinical_age_eligibility(
+            dob=leap_dob, screening_date=datetime.date(2026, 2, 28), respondent_type="SELF"
+        )["eligible"]
+        is False
+    )
+    assert (
+        evaluate_clinical_age_eligibility(
+            dob=leap_dob, screening_date=datetime.date(2026, 3, 1), respondent_type="SELF"
+        )["eligible"]
+        is True
+    )
 
     # End-to-end screening record check: age 9 and age 19 and missing DOB MUST NOT be auto-scored
     ans = {"q1": "Ya", "q2": "Ya", "q3": "Ya", "q4": "Tidak", "q5": "Tidak", "q6": "Tidak"}

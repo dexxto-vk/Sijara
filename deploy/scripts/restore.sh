@@ -349,63 +349,88 @@ pg_restore --clean --if-exists --no-owner --no-privileges \
     --dbname="${EFFECTIVE_STAGING_DB_URL}" \
     "${WORK_TMP}/database.dump"
 
-echo "[RESTORE] Phase 2d: Running fail-closed reconciliation & DB-attachment SHA-256 verification in isolated staging..."
+echo "[RESTORE] Phase 2d: Running fail-closed reconciliation, DB-attachment & ArchiveRecord SHA-256 verification in isolated staging..."
+STAGED_ARC_ENV="${STAGED_ARCHIVE_DIR}"
+if [ "${HAS_STAGED_ARCHIVES}" != "1" ]; then
+    STAGED_ARC_ENV="${STAGED_PRIVATE_DIR}/archives"
+fi
 if [ -n "${SNAPSHOT_TS}" ]; then
-    DATABASE_URL="${EFFECTIVE_STAGING_DB_URL}" PRIVATE_STORAGE_ROOT="${STAGED_PRIVATE_DIR}" \
+    DATABASE_URL="${EFFECTIVE_STAGING_DB_URL}" PRIVATE_STORAGE_ROOT="${STAGED_PRIVATE_DIR}" ARCHIVE_ROOT="${STAGED_ARC_ENV}" \
         "${PYTHON_BIN}" -m django reconcile_deletions --apply --verify-attachments \
         --private-storage-root "${STAGED_PRIVATE_DIR}" \
         --snapshot-timestamp "${SNAPSHOT_TS}" "$@"
 else
-    DATABASE_URL="${EFFECTIVE_STAGING_DB_URL}" PRIVATE_STORAGE_ROOT="${STAGED_PRIVATE_DIR}" \
+    DATABASE_URL="${EFFECTIVE_STAGING_DB_URL}" PRIVATE_STORAGE_ROOT="${STAGED_PRIVATE_DIR}" ARCHIVE_ROOT="${STAGED_ARC_ENV}" \
         "${PYTHON_BIN}" -m django reconcile_deletions --apply --verify-attachments \
         --private-storage-root "${STAGED_PRIVATE_DIR}" "$@"
 fi
 
 echo "[RESTORE] Phase 2e: Running Django system check in isolated staging..."
-DATABASE_URL="${EFFECTIVE_STAGING_DB_URL}" PRIVATE_STORAGE_ROOT="${STAGED_PRIVATE_DIR}" \
+DATABASE_URL="${EFFECTIVE_STAGING_DB_URL}" PRIVATE_STORAGE_ROOT="${STAGED_PRIVATE_DIR}" ARCHIVE_ROOT="${STAGED_ARC_ENV}" \
     "${PYTHON_BIN}" -m django check
 
-# 8. PHASE 3 (PROMOTE TO TARGET): Only reached after 100% of isolated staging checks pass!
-echo "[RESTORE] Phase 3a: Dumping verified & reconciled staging database for promotion..."
+# 8. PHASE 3 (PROMOTE TO TARGET WITH UNIFIED ROLLBACK): Only reached after 100% of isolated staging checks pass!
+echo "[RESTORE] Phase 3a: Dumping verified staging database & pre-promotion target backup for unified rollback..."
 pg_dump --format=custom --no-owner --no-privileges "${EFFECTIVE_STAGING_DB_URL}" \
     -f "${WORK_TMP}/verified_reconciled.dump"
+pg_dump --format=custom --no-owner --no-privileges "${DATABASE_URL}" \
+    -f "${WORK_TMP}/pre_promote_target.dump" || true
 
-echo "[RESTORE] Phase 3b: Promoting reconciled database into target ${TARGET_DB_NAME} (${ENV_NAME})..."
-pg_restore --clean --if-exists --no-owner --no-privileges \
-    --dbname="${DATABASE_URL}" \
-    "${WORK_TMP}/verified_reconciled.dump"
-
-echo "[RESTORE] Phase 3c: Promoting verified private storage into ${PRIVATE_DIR}..."
-mkdir -p "$(dirname "${PRIVATE_DIR}")"
 PREV_PRIVATE_BAK="${PRIVATE_DIR}.prev_bak_$$"
+PREV_ARCHIVE_BAK="${ARCHIVE_DIR}.prev_bak_$$"
+rollback_promotion() {
+    echo "[RESTORE] ROLLBACK: Memulihkan database target dan direktori penyimpanan ke kondisi pra-promosi..." >&2
+    if [ -d "${PREV_PRIVATE_BAK}" ]; then
+        rm -rf "${PRIVATE_DIR}"
+        mv "${PREV_PRIVATE_BAK}" "${PRIVATE_DIR}" || true
+    fi
+    if [ -n "${ARCHIVE_DIR}" ] && [ -d "${PREV_ARCHIVE_BAK}" ]; then
+        rm -rf "${ARCHIVE_DIR}"
+        mv "${PREV_ARCHIVE_BAK}" "${ARCHIVE_DIR}" || true
+    fi
+    if [ -s "${WORK_TMP}/pre_promote_target.dump" ]; then
+        pg_restore --clean --if-exists --no-owner --no-privileges \
+            --dbname="${DATABASE_URL}" "${WORK_TMP}/pre_promote_target.dump" || true
+    fi
+}
+
+echo "[RESTORE] Phase 3b: Promoting verified private storage into ${PRIVATE_DIR}..."
+mkdir -p "$(dirname "${PRIVATE_DIR}")"
 rm -rf "${PREV_PRIVATE_BAK}"
 if [ -d "${PRIVATE_DIR}" ]; then
     mv "${PRIVATE_DIR}" "${PREV_PRIVATE_BAK}"
 fi
 if ! mv "${STAGED_PRIVATE_DIR}" "${PRIVATE_DIR}"; then
-    if [ -d "${PREV_PRIVATE_BAK}" ]; then
-        mv "${PREV_PRIVATE_BAK}" "${PRIVATE_DIR}"
-    fi
-    echo "[RESTORE] ERROR: Gagal mempromosikan direktori private storage; state sebelumnya dipulihkan." >&2
+    rollback_promotion
+    echo "[RESTORE] ERROR: Gagal mempromosikan direktori private storage; rollback terpadu selesai." >&2
     exit 1
 fi
-rm -rf "${PREV_PRIVATE_BAK}"
 
 if [ "${HAS_STAGED_ARCHIVES}" = "1" ] && [ -n "${ARCHIVE_DIR}" ]; then
-    echo "[RESTORE] Phase 3c-archives: Promoting verified archive storage into ${ARCHIVE_DIR}..."
+    echo "[RESTORE] Phase 3b-archives: Promoting verified archive storage into ${ARCHIVE_DIR}..."
     mkdir -p "$(dirname "${ARCHIVE_DIR}")"
-    PREV_ARCHIVE_BAK="${ARCHIVE_DIR}.prev_bak_$$"
     rm -rf "${PREV_ARCHIVE_BAK}"
     if [ -d "${ARCHIVE_DIR}" ]; then
         mv "${ARCHIVE_DIR}" "${PREV_ARCHIVE_BAK}"
     fi
     if ! mv "${STAGED_ARCHIVE_DIR}" "${ARCHIVE_DIR}"; then
-        if [ -d "${PREV_ARCHIVE_BAK}" ]; then
-            mv "${PREV_ARCHIVE_BAK}" "${ARCHIVE_DIR}"
-        fi
-        echo "[RESTORE] ERROR: Gagal mempromosikan direktori ARCHIVE_ROOT; state sebelumnya dipulihkan." >&2
+        rollback_promotion
+        echo "[RESTORE] ERROR: Gagal mempromosikan direktori ARCHIVE_ROOT; rollback terpadu selesai." >&2
         exit 1
     fi
+fi
+
+echo "[RESTORE] Phase 3c: Promoting reconciled database into target ${TARGET_DB_NAME} (${ENV_NAME})..."
+if ! pg_restore --clean --if-exists --no-owner --no-privileges \
+    --dbname="${DATABASE_URL}" \
+    "${WORK_TMP}/verified_reconciled.dump"; then
+    rollback_promotion
+    echo "[RESTORE] ERROR: Gagal mempromosikan database target; rollback terpadu selesai." >&2
+    exit 1
+fi
+
+rm -rf "${PREV_PRIVATE_BAK}"
+if [ -n "${ARCHIVE_DIR}" ]; then
     rm -rf "${PREV_ARCHIVE_BAK}"
 fi
 

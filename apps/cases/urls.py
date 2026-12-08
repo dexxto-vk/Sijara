@@ -15,4 +15,6 @@ urlpatterns = [
     path("dari-skrining/<uuid:screening_id>/", views.create_case_from_screening_view, name="create_from_screening"),
     path("<uuid:case_id>/", views.case_detail, name="detail"),
     path("<uuid:case_id>/timeline/", views.case_timeline, name="timeline"),
+    path("<uuid:case_id>/otorisasi-sekolah/", views.authorize_school_support_view, name="authorize_school_support"),
+    path("otorisasi-sekolah/<uuid:auth_id>/rujuk-kembali/", views.return_school_support_view, name="return_school_support"),
 ]

@@ -71,6 +71,7 @@ def commit_import_batch(
     override_duplicate: bool = False,
     override_reason: str = "",
     allow_processing_status: bool = False,
+    supplemental_indicators_approved: bool = False,
     progress_callback: Callable[[int, int], None] | None = None,
 ) -> int:
     """
@@ -512,11 +513,7 @@ def commit_import_batch(
                 )
                 raw_responses = {} if is_declined else (nd.get("raw_responses") or {})
 
-                respondent_type = nd.get("respondent_type") or (
-                    ScreeningRecord.RespondentType.UNSPECIFIED
-                    if (age_info.get("age") is not None and 7 <= age_info["age"] <= 9)
-                    else ScreeningRecord.RespondentType.SELF
-                )
+                respondent_type = nd.get("respondent_type") or ScreeningRecord.RespondentType.UNSPECIFIED
                 if respondent_type not in ScreeningRecord.RespondentType.values:
                     respondent_type = ScreeningRecord.RespondentType.UNSPECIFIED
                 screening_purpose = nd.get("screening_purpose") or ScreeningRecord.ScreeningPurpose.ANNUAL_ROUTINE
@@ -566,6 +563,7 @@ def commit_import_batch(
                     respondent_relationship=(nd.get("respondent_relationship") or "")[:64],
                     screening_purpose=screening_purpose,
                     rescreening_reason=(nd.get("rescreening_reason") or "")[:255],
+                    supplemental_indicators_approved=bool(supplemental_indicators_approved),
                     bnba_age_range=age_info["bnba_age_range"],
                     age_estimated=age_info["age_estimated"],
                     source=ScreeningRecord.Source.IMPORT,
@@ -582,13 +580,24 @@ def commit_import_batch(
                     and age_elig["eligible"]
                 ):
                     evaluated = evaluate_answers_against_rules(raw_responses, active_algo.scoring_rules)
+                    supp_authorized = bool(
+                        active_algo.supplemental_module_approved and scr.supplemental_indicators_approved
+                    )
+                    effective_flags = evaluated["flags"] if supp_authorized else []
+                    eff_supp_status = evaluated["supplemental_completion_status"]
+                    if (
+                        not supp_authorized
+                        and eff_supp_status != ScreeningResult.SupplementalCompletionStatus.NOT_RECORDED
+                    ):
+                        eff_supp_status = ScreeningResult.SupplementalCompletionStatus.NOT_AUTHORIZED
+
                     checksum = hashlib.sha256(
                         json.dumps(
                             {
                                 "a": evaluated["anxiety_category"],
                                 "d": evaluated["depression_category"],
                                 "c": evaluated["completion_status"],
-                                "f": sorted(f["question_code"] for f in evaluated["flags"]),
+                                "f": sorted(f["question_code"] for f in effective_flags),
                             },
                             sort_keys=True,
                         ).encode("utf-8")
@@ -603,14 +612,14 @@ def commit_import_batch(
                         anxiety_category=evaluated["anxiety_category"],
                         depression_category=evaluated["depression_category"],
                         completion_status=evaluated["completion_status"],
-                        supplemental_completion_status=evaluated["supplemental_completion_status"],
+                        supplemental_completion_status=eff_supp_status,
                         explanation=evaluated["explanation"],
                         processing_status="PROCESSED",
                         is_latest=True,
                     )
                     new_results.append(res)
 
-                    for flg in evaluated["flags"]:
+                    for flg in effective_flags:
                         new_risks.append(
                             RiskIndicator(
                                 id=uuid.uuid4(),

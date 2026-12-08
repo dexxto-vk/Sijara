@@ -23,6 +23,7 @@ from apps.participants.normalizers import (
     normalize_name,
     normalize_nik,
     parse_flexible_date,
+    parse_respondent_type_strict,
 )
 from apps.participants.security import all_nik_hashes, decrypt_nik, encrypt_nik, hash_nik, mask_nik
 from apps.schools.models import School
@@ -31,6 +32,26 @@ from apps.screening.models import Instrument
 _CONSENT_DECLINED_RE = re.compile(
     r"\b(tidak\s+bersedia|tidak\s+setuju|menolak|tolak|declined|refused|no|tidak)\b"
 )
+_CONSENT_PENDING_RE = re.compile(
+    r"\b(belum\s+bersedia|belum\s+setuju|belum\s+memutuskan|belum|menunggu|pending)\b"
+)
+_CONSENT_OBTAINED_EXACT = {
+    "ya",
+    "iya",
+    "yes",
+    "bersedia",
+    "setuju",
+    "obtained",
+    "agreed",
+    "ya bersedia",
+    "ya, bersedia",
+    "ya setuju",
+    "ya, setuju",
+    "saya bersedia",
+    "saya setuju",
+    "bersedia mengikuti skrining",
+    "setuju mengikuti skrining",
+}
 _CONSENT_OBTAINED_RE = re.compile(
     r"\b(bersedia|setuju|ya|iya|yes|obtained|agreed)\b"
 )
@@ -41,16 +62,23 @@ _QUESTION_COL_RE = re.compile(r"^(q\d+|pertanyaan\s*\d+)", re.IGNORECASE)
 
 def parse_consent_with_diagnostics(raw_consent: str) -> tuple[str, str | None]:
     """
-    Parse raw consent string into (ConsentStatus, diagnostic_warning_or_None).
-    Handles empty, DECLINED, OBTAINED, conflicting phrases, and unrecognized values safely.
+    Parse raw consent string into (ConsentStatus, diagnostic_warning_or_None) (P09-01).
+    - Accepts ONLY unambiguous affirmative phrases as OBTAINED.
+    - Maps 'belum bersedia', 'belum setuju', 'menunggu', 'pending' -> PENDING (NEVER OBTAINED).
+    - Maps clear refusals -> DECLINED; conflicting/ambiguous values -> UNKNOWN + warning.
     """
-    s = (raw_consent or "").strip().lower()
+    s = re.sub(r"\s+", " ", (raw_consent or "").strip().lower())
     if s in _CONSENT_EMPTY_MARKERS:
         return ScreeningRecord.ConsentStatus.UNKNOWN, None
 
+    if _CONSENT_PENDING_RE.search(s):
+        return (
+            ScreeningRecord.ConsentStatus.PENDING,
+            f"Status persetujuan belum diperoleh ('{raw_consent.strip()}'); ditahan sebagai PENDING.",
+        )
+
     has_declined = bool(_CONSENT_DECLINED_RE.search(s))
     if has_declined:
-        # Check for genuine conflict (e.g., 'ya / tidak' or 'bersedia dan menolak') rather than 'tidak bersedia'
         stripped_neg = re.sub(r"\btidak\s+(bersedia|setuju)\b", "", s)
         if _CONSENT_OBTAINED_RE.search(stripped_neg):
             return (
@@ -59,7 +87,14 @@ def parse_consent_with_diagnostics(raw_consent: str) -> tuple[str, str | None]:
             )
         return ScreeningRecord.ConsentStatus.DECLINED, None
 
-    if _CONSENT_OBTAINED_RE.search(s):
+    # Accept ONLY unambiguous affirmative consent (exact allowlist or positive phrase without negation/uncertainty)
+    s_clean = s.rstrip(".! ")
+    if s_clean in _CONSENT_OBTAINED_EXACT:
+        return ScreeningRecord.ConsentStatus.OBTAINED, None
+
+    if _CONSENT_OBTAINED_RE.search(s_clean) and not re.search(
+        r"\b(bukan|jangan|ragu|mungkin|tanpa|kecuali|belum|tidak|menolak|tolak)\b", s_clean
+    ):
         return ScreeningRecord.ConsentStatus.OBTAINED, None
 
     return (
@@ -587,17 +622,14 @@ def _populate_batch_rows(
                 if _QUESTION_COL_RE.match(col_hdr.strip()):
                     raw_responses[col_hdr] = col_val
 
-        respondent_raw = (_pick(raw, "respondent_type") or "").strip().lower()
-        if any(k in respondent_raw for k in ("orang tua", "ortu", "wali", "parent", "guardian")):
-            parsed_respondent_type = ScreeningRecord.RespondentType.PARENT_GUARDIAN
-        elif any(k in respondent_raw for k in ("pengasuh", "caregiver")):
-            parsed_respondent_type = ScreeningRecord.RespondentType.CAREGIVER
-        elif any(k in respondent_raw for k in ("mandiri", "self", "siswa", "anak", "remaja")):
-            parsed_respondent_type = ScreeningRecord.RespondentType.SELF
-        elif respondent_raw:
-            parsed_respondent_type = ScreeningRecord.RespondentType.UNSPECIFIED
-            warnings.append(f"Jenis responden '{respondent_raw}' tidak dikenali; perlu verifikasi petugas.")
+        respondent_col_mapped = bool(effective_map.get("respondent_type"))
+        respondent_raw = (_pick(raw, "respondent_type") or "").strip()
+        if respondent_col_mapped or respondent_raw:
+            parsed_respondent_type, resp_warn = parse_respondent_type_strict(respondent_raw)
+            if resp_warn and batch.dataset_type == ImportBatch.DatasetType.SCREENING_RESULTS:
+                warnings.append(resp_warn)
         else:
+            # P09-04: When respondent_type column is absent on a 7-9yo record, NEVER assume SELF
             resolved_age = age_info.get("age")
             if resolved_age is not None and 7 <= resolved_age <= 9:
                 parsed_respondent_type = ScreeningRecord.RespondentType.UNSPECIFIED
