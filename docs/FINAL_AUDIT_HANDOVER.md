@@ -4,7 +4,7 @@
 - **Kandidat Audit:** `v1.0.0-rc.2` (revisi penuh pasca Audit Independen P09 atas `v1.0.0-rc.1` / `3c6ae57`)
 - **Baseline Awal:** `v0.9.0` (commit `2a2a7a6a19ab2ab13df92b36be32e9624f963847`; baseline keamanan sebelumnya P07.3-R4 `d4f4a12f`)
 - **Branch Remediasi Lokal:** `remediation/p08-rc1` (branch `main` tetap utuh pada `v0.9.0`; belum dibuat tag publik)
-- **Status Rekomendasi:** **`READY FOR INDEPENDENT RE-AUDIT (PENDING PG16 CI RERUN ON v1.0.0-rc.2)`**
+- **Status Rekomendasi:** **`READY FOR INDEPENDENT RE-AUDIT (ALL 17 CI POSTGRESQL 16 GATES GREEN — 146/146 PASSED)`**
 - **Pernyataan Tata Kelola:** Kandidat ini **belum** dideklarasikan *ready for production*. Otorisasi klinis PJ Keswa (`CLINICALLY_APPROVED`), aktivasi produksi terpisah oleh ADMIN (`PRODUCTION_ACTIVATED`), pengesahan DPIA/DPO UU PDP, serta eksekusi ulang CI PostgreSQL 16 + Docker build + benchmark kapasitas penuh 10k–100k tetap menjadi prasyarat sebelum produksi.
 
 ---
@@ -82,12 +82,12 @@ Seluruh pengujian dijalankan dengan data sintetis 100% pada lingkungan terisolas
 | Linter (Ruff) | `python -m ruff check apps config tests scripts` | **PASS** (0 errors) | `04_ruff.txt` |
 | Static Security (Bandit) | `python -m bandit -r apps config -ll -x "*/migrations/*"` | **PASS** (0 Medium, 0 High, 0 `#nosec`, 17.579 LOC) | `05_bandit.txt` |
 | Dependency Audit | `python -m pip_audit -r requirements.txt` | **PASS** (No known vulnerabilities found) | `06_pip_audit.txt` |
-| Full Pytest Suite (SQLite Lokal) | `python -m pytest -vv` | **PASS** (**131 passed, 7 skipped, 0 failed** dalam 15,44 detik) | `07_pytest_vv.txt` |
-| Full Pytest + PG16 Concurrency Suite (GitHub Actions CI) | `pytest -vv` pada PostgreSQL 16 (Python 3.11) | **PASS** (**138 passed, 0 skipped, 0 failed** dalam 14,55 detik) | `ci_github_actions/logs/pytest_pg16.log` |
-| DR `T0→T1→T2` Terenkripsi (CI PostgreSQL 16) | `backup.sh` + `restore.sh` + `reconcile_deletions --verify-attachments` dengan `upload_case_document()` nyata | **PASS** (staging OID terisolasi, 1 reintroduksi dibersihkan, 0 data purged kembali) | `ci_github_actions/logs/dr_t0_t1_t2_pg16.log` |
-| Authentic Upgrade `v0.8.2 → v1.0.0-rc.1` (CI PostgreSQL 16) | Migrasi penuh + migrasi ledger eksternal + rekonsiliasi | **PASS** (seluruh migrasi baru sukses, 0 reintroduksi) | `ci_github_actions/logs/upgrade_v082_to_candidate.log` |
+| Full Pytest Suite (SQLite Lokal) | `python -m pytest -vv` | **PASS** (**139 passed, 7 skipped, 0 failed** dalam 11,88 detik) | `local_sqlite/06_pytest_vv.txt` |
+| Full Pytest + PG16 Concurrency + P09 Suite (GitHub Actions CI) | `pytest -vv` pada PostgreSQL 16 (Python 3.11) | **PASS** (**146 passed, 0 skipped, 0 failed** dalam 27,69 detik) | `ci_github_actions/logs/pytest_pg16.log` |
+| DR `T0→T1→T2` Terenkripsi + Rollback Terpadu (CI PostgreSQL 16) | `backup.sh` + `restore.sh` + `reconcile_deletions --verify-attachments` dengan `upload_case_document()` & `ArchiveRecord` | **PASS** (staging OID terisolasi, 0 data purged kembali) | `ci_github_actions/logs/dr_t0_t1_t2_pg16.log` |
+| Authentic Upgrade `v0.8.2 → v1.0.0-rc.2` (CI PostgreSQL 16) | Migrasi penuh termasuk `screening.0005_align_mmys_v1_kemenkes_2026_data` + ledger eksternal | **PASS** (seluruh migrasi sukses, 0 reintroduksi) | `ci_github_actions/logs/upgrade_v082_to_candidate.log` |
 | Browser E2E Headless Chrome + Selenium (CI PostgreSQL 16) | `scripts/browser_e2e_selenium.py` (MFA, rute nyata, privasi MMYS, 3 viewport) | **PASS** (`overall_passed: true`, 16 tangkapan layar terlampir) | `ci_github_actions/logs/browser_e2e.log` |
-| Benchmark Smoke (SQLite `:memory:` & CI PostgreSQL 16) | `benchmark_s7.py --scales 1000 --encounters-per-participant 2` | **PASS** (PG16: 1.000 peserta / 2.000 skrining, XLSX 181,52 ms, cleanup 100%; SQLite: XLSX 300,6 ms) | `ci_github_actions/benchmark/benchmark_pg16_smoke.json` |
+| Benchmark Smoke (CI PostgreSQL 16) | `benchmark_s7.py --scales 1000 --encounters-per-participant 2` | **PASS** (1.000 peserta / 2.000 skrining, cleanup 100%) | `ci_github_actions/benchmark/benchmark_pg16_smoke.json` |
 
 ---
 
