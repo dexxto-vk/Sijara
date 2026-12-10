@@ -893,12 +893,24 @@ def update_screening_consent(
         else None
     )
 
+    revoked_results = 0
+    revoked_risks = 0
     if new_status == ScreeningRecord.ConsentStatus.DECLINED:
-        # Remove raw clinical answers on refusal; never retain unauthorized clinical answers
+        # P09-01: Remove raw clinical answers AND deactivate any previously computed results/risks on refusal/revocation.
         screening.raw_responses = {}
         screening.verification_status = ScreeningRecord.VerificationStatus.VERIFIED
+        revoked_results = ScreeningResult.objects.filter(screening=screening, is_latest=True).update(
+            is_latest=False,
+            processing_status="REVOKED_DECLINED",
+        )
+        revoked_risks, _ = RiskIndicator.objects.filter(screening=screening).delete()
     elif new_status in {ScreeningRecord.ConsentStatus.UNKNOWN, ScreeningRecord.ConsentStatus.PENDING}:
         screening.verification_status = ScreeningRecord.VerificationStatus.NEEDS_REVIEW
+        revoked_results = ScreeningResult.objects.filter(screening=screening, is_latest=True).update(
+            is_latest=False,
+            processing_status="HELD_CONSENT_REVIEW",
+        )
+        revoked_risks, _ = RiskIndicator.objects.filter(screening=screening).delete()
 
     screening.save(
         update_fields=[
@@ -921,6 +933,8 @@ def update_screening_consent(
             "new_status": new_status,
             "consent_source": screening.consent_source,
             "reason": reason.strip()[:200],
+            "revoked_results": revoked_results,
+            "revoked_risks": revoked_risks,
         },
     )
 

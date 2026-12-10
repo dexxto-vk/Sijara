@@ -610,8 +610,9 @@ if ! psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -c "DROP SCHEMA IF EXISTS public 
 fi
 
 echo "[RESTORE] Phase 3d: Final post-promotion verification on target (previous backups retained until verified)..."
-if ! PRIVATE_STORAGE_ROOT="${PRIVATE_DIR}" "${PYTHON_BIN}" -m django reconcile_deletions --verify-attachments --private-storage-root "${PRIVATE_DIR}" "$@" || \
-   ! PRIVATE_STORAGE_ROOT="${PRIVATE_DIR}" "${PYTHON_BIN}" -m django check; then
+TARGET_ARC_ENV="${ARCHIVE_DIR:-${PRIVATE_DIR}/archives}"
+if ! PRIVATE_STORAGE_ROOT="${PRIVATE_DIR}" ARCHIVE_ROOT="${TARGET_ARC_ENV}" "${PYTHON_BIN}" -m django reconcile_deletions --verify-attachments --private-storage-root "${PRIVATE_DIR}" "$@" || \
+   ! PRIVATE_STORAGE_ROOT="${PRIVATE_DIR}" ARCHIVE_ROOT="${TARGET_ARC_ENV}" "${PYTHON_BIN}" -m django check; then
     rollback_promotion || true
     echo "[RESTORE] ERROR: Verifikasi pasca-promosi pada target gagal; rollback terpadu ke kondisi pra-promosi selesai." >&2
     exit 1

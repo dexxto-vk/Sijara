@@ -736,3 +736,260 @@ def test_rc3_codex_02_csv_without_respondent_col_and_archive_missing_fields_stay
         )
         assert restored.source_screening.consent_status == ScreeningRecord.ConsentStatus.UNKNOWN
         assert restored.source_screening.respondent_type == ScreeningRecord.RespondentType.UNSPECIFIED
+
+
+@pytest.mark.django_db
+def test_carbon_audit_p09_05_and_p09_03_bulk_import_age_bounds_and_pj_keswa_safety_alert():
+    """
+    Carbon Audit Finding 1 (HIGH):
+    - Bulk import MUST enforce get_algorithm_age_bounds(active_algo, instrument) so a legacy 10-18
+      algorithm NEVER auto-scores a 7-9yo child even after Instrument.min_age=7.
+    - Bulk import MUST still alert PJ_KESWA via Notification when Q8-Q11='Ya' while supplemental
+      approval is False.
+    """
+    import csv
+    import io
+
+    from apps.imports.models import ImportBatch
+    from apps.imports.services.committers import commit_import_batch
+    from apps.imports.services.staging import stage_import_batch
+    from apps.notifications.models import Notification
+    from apps.screening.models import AlgorithmVersion, Instrument, RiskIndicator, ScreeningResult
+
+    admin, pj_keswa, _, _, _, _, school_a, _, period, algo = _setup_rc3_env()
+    # 1. Switch active algorithm to legacy 10-18 version (is_official_mmys_v1=False)
+    inst = Instrument.objects.get(code="MMYS_10_18")
+    assert inst.min_age == 7
+    algo.status = AlgorithmVersion.Status.DEACTIVATED
+    algo.save(update_fields=["status"])
+
+    legacy_algo = AlgorithmVersion.objects.create(
+        instrument=inst,
+        version_number="v1.0-legacy-test",
+        status=AlgorithmVersion.Status.ACTIVE_SIMULATION,
+        question_definitions=[{"code": "q1", "domain": "anxiety", "label": "Q1 lama"}],
+        response_options=["Ya", "Tidak"],
+        scoring_rules=algo.scoring_rules,
+        interpretation_categories=algo.interpretation_categories,
+        validation_passed=True,
+        supplemental_module_approved=False,
+    )
+    assert legacy_algo.status == AlgorithmVersion.Status.ACTIVE_SIMULATION
+
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow([
+        "nama", "nik", "tanggal lahir", "sekolah", "kelas", "tanggal skrining",
+        "persetujuan", "jenis responden", "q1", "q2", "q3", "q4", "q5", "q6", "q8",
+    ])
+    # Child aged 9 (2017-05-10 on 2026-06-15) with PARENT_GUARDIAN -> MUST NOT auto-score under legacy 10-18
+    w.writerow([
+        "Anak 9 Thn Impor Legacy", "3174060101170901", "10/05/2017", school_a.name, "3", "15/06/2026",
+        "Bersedia", "PARENT_GUARDIAN", "Ya", "Ya", "Ya", "Tidak", "Tidak", "Tidak", "Tidak",
+    ])
+    # Adolescent aged 14 (2012-05-10 on 2026-06-15) with SELF + Q8='Ya' -> MUST score MMYS & notify PJ_KESWA
+    w.writerow([
+        "Remaja 14 Thn Q8 Impor", "3174060101120902", "10/05/2012", school_a.name, "8", "15/06/2026",
+        "Bersedia", "SELF", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Ya",
+    ])
+
+    batch = stage_import_batch(
+        actor=admin,
+        dataset_type=ImportBatch.DatasetType.SCREENING_RESULTS,
+        file_bytes=buf.getvalue().encode("utf-8"),
+        file_name="carbon_p09_05_03.csv",
+        period=period,
+    )
+    commit_import_batch(actor=admin, batch=batch)
+
+    scr_child = ScreeningRecord.objects.get(participant__full_name="Anak 9 Thn Impor Legacy")
+    assert not ScreeningResult.objects.filter(screening=scr_child).exists()
+    assert scr_child.verification_status == ScreeningRecord.VerificationStatus.NEEDS_REVIEW
+
+    scr_teen = ScreeningRecord.objects.get(participant__full_name="Remaja 14 Thn Q8 Impor")
+    res_teen = ScreeningResult.objects.get(screening=scr_teen, is_latest=True)
+    assert res_teen.supplemental_completion_status == ScreeningResult.SupplementalCompletionStatus.NOT_AUTHORIZED
+    assert not RiskIndicator.objects.filter(screening=scr_teen).exists()
+    assert Notification.objects.filter(
+        recipient=pj_keswa,
+        category=Notification.Category.CASE_REVIEW_REQUIRED,
+        message__contains=scr_teen.screening_code,
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_carbon_audit_p09_01_declined_consent_excluded_everywhere_and_revocation_clears_results():
+    """
+    Carbon Audit Finding 2 (HIGH):
+    - DECLINED consent records MUST NOT be counted as screened in coverage, longitudinal metrics,
+      dashboard scoring stats, or exported in DatasetType.SCREENING_RECORDS.
+    - Revoking consent (OBTAINED -> DECLINED) via update_screening_consent MUST deactivate existing
+      ScreeningResult rows and delete active RiskIndicator rows.
+    """
+    from apps.analytics.aggregations import compute_screening_analytics, compute_screening_coverage
+    from apps.analytics.models import DatasetType
+    from apps.analytics.report_builder import build_report_rows
+    from apps.analytics.services import get_longitudinal_screening_metrics
+    from apps.screening.models import RiskIndicator, ScreeningResult
+    from apps.screening.selectors import get_dashboard_scoring_stats, visible_screening_results
+    from apps.screening.services import update_screening_consent
+
+    admin, _, nakes, _, _, _, school_a, _, period, algo = _setup_rc3_env()
+    algo.supplemental_module_approved = True
+    algo.save(update_fields=["supplemental_module_approved"])
+
+    p_declined = create_participant_with_enrollment(
+        actor=nakes, full_name="Siswa Menolak Awal", school=school_a, grade=8, dob=datetime.date(2012, 3, 10)
+    )
+    record_screening_encounter(
+        actor=nakes,
+        participant=p_declined,
+        school=school_a,
+        period=period,
+        screening_date=datetime.date(2026, 6, 10),
+        raw_responses={"q1": "Ya", "q2": "Ya", "q3": "Ya", "q4": "Tidak", "q5": "Tidak", "q6": "Tidak"},
+        consent_status=ScreeningRecord.ConsentStatus.DECLINED,
+        respondent_type=ScreeningRecord.RespondentType.SELF,
+    )
+
+    p_revoked = create_participant_with_enrollment(
+        actor=nakes, full_name="Siswa Cabut Persetujuan", school=school_a, grade=8, dob=datetime.date(2012, 4, 15)
+    )
+    scr_revoked = record_screening_encounter(
+        actor=nakes,
+        participant=p_revoked,
+        school=school_a,
+        period=period,
+        screening_date=datetime.date(2026, 6, 11),
+        raw_responses={"q1": "Ya", "q2": "Ya", "q3": "Ya", "q4": "Tidak", "q5": "Tidak", "q6": "Tidak", "q8": "Ya"},
+        consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        respondent_type=ScreeningRecord.RespondentType.SELF,
+        supplemental_indicators_approved=True,
+    )
+    assert ScreeningResult.objects.filter(screening=scr_revoked, is_latest=True).exists()
+    assert RiskIndicator.objects.filter(screening=scr_revoked).exists()
+
+    # Revoke consent -> DECLINED
+    update_screening_consent(
+        actor=nakes,
+        screening=scr_revoked,
+        new_status=ScreeningRecord.ConsentStatus.DECLINED,
+        consent_source="Surat pencabutan orang tua",
+        reason="Orang tua mencabut persetujuan skrining",
+    )
+    scr_revoked.refresh_from_db()
+    assert scr_revoked.raw_responses == {}
+    assert not ScreeningResult.objects.filter(screening=scr_revoked, is_latest=True).exists()
+    assert not RiskIndicator.objects.filter(screening=scr_revoked).exists()
+
+    # Verify all analytics, dashboard stats, and SCREENING_RECORDS export exclude both DECLINED records
+    cov = compute_screening_coverage(user=admin, school_id=str(school_a.id), period_id=str(period.id))
+    assert cov["total_unique_screened"] == 0
+    assert cov["total_encounters"] == 0
+
+    scr_analytics = compute_screening_analytics(user=admin, school_id=str(school_a.id), period_id=str(period.id))
+    assert scr_analytics["total_unique_screened"] == 0
+    assert scr_analytics["total_completed_records"] == 0
+
+    long_metrics = get_longitudinal_screening_metrics(school_id=school_a.id, period_id=period.id)
+    assert long_metrics["unique_participants"] == 0
+    assert long_metrics["total_screening_events"] == 0
+
+    dash_stats = get_dashboard_scoring_stats(user=admin, school_id=str(school_a.id), period_id=str(period.id))
+    assert dash_stats["total_screenings"] == 0
+    assert dash_stats["unique_participants"] == 0
+    assert not visible_screening_results(admin, school_id=str(school_a.id)).exists()
+
+    export_records = build_report_rows(
+        user=admin,
+        dataset_type=DatasetType.SCREENING_RECORDS,
+        selected_columns=["screening_code", "participant_name", "consent_status"],
+        filters={"school_id": str(school_a.id), "period_id": str(period.id)},
+    )
+    assert export_records["record_count"] == 0
+
+
+@pytest.mark.django_db
+def test_carbon_audit_p09_02_guru_bk_return_action_with_school_copy_and_school_follow_ups(tmp_path):
+    """
+    Carbon Audit Finding 3 (MEDIUM):
+    - When a case has BOTH a sanitized SchoolCopy AND an active SchoolSupportAuthorization,
+      /guru/indikator-risiko/ MUST preserve support_authorization (guidance notes + return form).
+    - AUTHORIZED_SCHOOL_VIEW FollowUpRecord MUST also be returned and rendered on /guru/indikator-risiko/.
+    """
+    from apps.cases.services import authorize_school_support, create_case_from_screening
+    from apps.documentation.models import FollowUpRecord, Visibility
+    from apps.documentation.services import create_authorized_school_copy
+
+    _, pj_keswa, nakes, guru_bk_a, _, _, school_a, _, period, _ = _setup_rc3_env()
+
+    priv_dir = tmp_path / "priv_p09_02"
+    priv_dir.mkdir()
+    with override_settings(PRIVATE_STORAGE_ROOT=priv_dir):
+        # Case 1: BOTH SchoolCopy AND SchoolSupportAuthorization
+        p1 = create_participant_with_enrollment(
+            actor=nakes, full_name="Siswa Copy Dan Auth", school=school_a, grade=8, dob=datetime.date(2012, 5, 1)
+        )
+        s1 = record_screening_encounter(
+            actor=nakes,
+            participant=p1,
+            school=school_a,
+            period=period,
+            screening_date=datetime.date(2026, 6, 12),
+            raw_responses={"q1": "Ya", "q2": "Ya", "q3": "Ya", "q4": "Tidak", "q5": "Tidak", "q6": "Tidak"},
+            consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            respondent_type=ScreeningRecord.RespondentType.SELF,
+        )
+        c1 = create_case_from_screening(actor=nakes, screening=s1)
+        auth1 = authorize_school_support(
+            actor=pj_keswa,
+            case=c1,
+            guru_bk_trained_by_puskesmas=True,
+            puskesmas_feasibility_assessed=True,
+            school_capacity_verified=True,
+            assigned_school_counselor=guru_bk_a,
+            sanitized_guidance_notes="Pantau kehadiran dan dukungan emosional ringan",
+        )
+        create_authorized_school_copy(
+            actor=pj_keswa,
+            case=c1,
+            reason="Koordinasi sekolah tersanitasi",
+            summary_text="Surat koordinasi sekolah tersanitasi",
+        )
+
+        # Case 2: Only AUTHORIZED_SCHOOL_VIEW FollowUpRecord
+        p2 = create_participant_with_enrollment(
+            actor=nakes, full_name="Siswa FollowUp Sekolah", school=school_a, grade=9, dob=datetime.date(2011, 8, 12)
+        )
+        s2 = record_screening_encounter(
+            actor=nakes,
+            participant=p2,
+            school=school_a,
+            period=period,
+            screening_date=datetime.date(2026, 6, 13),
+            raw_responses={"q1": "Ya", "q2": "Tidak", "q3": "Tidak", "q4": "Tidak", "q5": "Tidak", "q6": "Tidak"},
+            consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            respondent_type=ScreeningRecord.RespondentType.SELF,
+        )
+        c2 = create_case_from_screening(actor=nakes, screening=s2)
+        FollowUpRecord.objects.create(
+            case=c2,
+            activity_type=FollowUpRecord.ActivityType.SCHOOL_COORDINATION,
+            description="Catatan internal Puskesmas rahasia",
+            visibility=Visibility.AUTHORIZED_SCHOOL_VIEW,
+            school_summary="Ringkasan koordinasi sekolah resmi untuk Guru BK",
+            created_by=pj_keswa,
+        )
+
+        client = Client()
+        client.force_login(guru_bk_a)
+        resp = client.get("/guru/indikator-risiko/")
+        assert resp.status_code == 200
+        body = resp.content.decode("utf-8")
+        # Both SchoolCopy description AND SchoolSupportAuthorization guidance + return URL MUST appear
+        assert "Surat koordinasi sekolah tersanitasi" in body
+        assert "Pantau kehadiran dan dukungan emosional ringan" in body
+        assert reverse("cases:return_school_support", args=[auth1.id]) in body
+        # School follow-up summary MUST appear (and internal description MUST NOT)
+        assert "Ringkasan koordinasi sekolah resmi untuk Guru BK" in body
+        assert "Catatan internal Puskesmas rahasia" not in body

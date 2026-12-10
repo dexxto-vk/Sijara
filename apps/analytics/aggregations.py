@@ -108,7 +108,10 @@ def _filter_screenings_qs(
     date_to: datetime.date | None = None,
     year: str = "",
 ):
-    qs = ScreeningRecord.objects.select_related("school", "period", "participant")
+    # P09-01: Never count refused (DECLINED) consent records as screened participants or encounters.
+    qs = ScreeningRecord.objects.exclude(
+        consent_status=ScreeningRecord.ConsentStatus.DECLINED
+    ).select_related("school", "period", "participant")
     if user.is_guru_role:
         qs = qs.filter(school_id__in=authorized_school_ids(user))
     if school_id:

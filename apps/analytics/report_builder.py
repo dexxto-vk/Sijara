@@ -271,7 +271,12 @@ def build_report_rows(
             rows.append([_safe(m.get(c, "")) for c in cols])
 
     elif dataset_type == DatasetType.SCREENING_RECORDS:
-        qs = ScreeningRecord.objects.select_related("participant", "school", "period").prefetch_related("participant__enrollments__school")
+        # P09-01: Exclude DECLINED consent records from operational screening exports.
+        qs = (
+            ScreeningRecord.objects.exclude(consent_status=ScreeningRecord.ConsentStatus.DECLINED)
+            .select_related("participant", "school", "period")
+            .prefetch_related("participant__enrollments__school")
+        )
         if school_id:
             qs = qs.filter(school_id=school_id)
         if period_id:

@@ -387,32 +387,39 @@ def guru_indikator_risiko(request):
     from apps.screening.selectors import authorized_teacher_case_ids
 
     allowed_case_ids = authorized_teacher_case_ids(request.user)
+    active_auths = list(
+        SchoolSupportAuthorization.objects.filter(
+            case_id__in=allowed_case_ids,
+            school_id__in=school_ids,
+            assigned_school_counselor=request.user,
+            status__in=[
+                SchoolSupportAuthorization.Status.AUTHORIZED,
+                SchoolSupportAuthorization.Status.MONITORING,
+            ],
+        ).select_related("case", "case__participant", "school")
+    )
+    auth_by_case_id = {auth.case_id: auth for auth in active_auths}
+
     authorized_entries = []
     seen_case_ids = set()
     for doc in coordination.get("approved_documents", []):
         if doc.case_id not in allowed_case_ids:
             continue
         seen_case_ids.add(doc.case_id)
+        linked_auth = auth_by_case_id.get(doc.case_id)
+        summary_parts = [p for p in (doc.description, linked_auth.sanitized_guidance_notes if linked_auth else "") if p]
         authorized_entries.append(
             {
                 "participant_name": doc.case.participant.full_name,
                 "school_name": doc.case.school.name,
                 "issued_at": doc.created_at,
-                "summary": doc.description or TEACHER_GENERALIZED_RISK_STATUS,
+                "summary": " · ".join(summary_parts) if summary_parts else TEACHER_GENERALIZED_RISK_STATUS,
                 "document": doc,
-                "support_authorization": None,
+                "support_authorization": linked_auth,
                 "generalized_risk_status": TEACHER_GENERALIZED_RISK_STATUS,
             }
         )
-    for auth in SchoolSupportAuthorization.objects.filter(
-        case_id__in=allowed_case_ids,
-        school_id__in=school_ids,
-        assigned_school_counselor=request.user,
-        status__in=[
-            SchoolSupportAuthorization.Status.AUTHORIZED,
-            SchoolSupportAuthorization.Status.MONITORING,
-        ],
-    ).select_related("case", "case__participant", "school"):
+    for auth in active_auths:
         if auth.case_id in seen_case_ids:
             continue
         seen_case_ids.add(auth.case_id)
@@ -430,6 +437,7 @@ def guru_indikator_risiko(request):
     for fu in coordination.get("school_follow_ups", []):
         if fu.case_id not in allowed_case_ids or fu.case_id in seen_case_ids:
             continue
+        seen_case_ids.add(fu.case_id)
         authorized_entries.append(
             {
                 "participant_name": fu.case.participant.full_name,
@@ -437,7 +445,7 @@ def guru_indikator_risiko(request):
                 "issued_at": fu.activity_date,
                 "summary": fu.school_summary or TEACHER_GENERALIZED_RISK_STATUS,
                 "document": None,
-                "support_authorization": None,
+                "support_authorization": auth_by_case_id.get(fu.case_id),
                 "generalized_risk_status": TEACHER_GENERALIZED_RISK_STATUS,
             }
         )

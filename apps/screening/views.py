@@ -162,6 +162,7 @@ def scoring_results_list(request):
                     respondent_relationship=request.POST.get("respondent_relationship", ""),
                     screening_purpose=request.POST.get("screening_purpose", ScreeningRecord.ScreeningPurpose.ANNUAL_ROUTINE),
                     rescreening_reason=request.POST.get("rescreening_reason", ""),
+                    supplemental_indicators_approved=(request.POST.get("supplemental_indicators_approved") == "yes"),
                     source=ScreeningRecord.Source.MANUAL,
                 )
                 if rec.consent_status == ScreeningRecord.ConsentStatus.DECLINED:

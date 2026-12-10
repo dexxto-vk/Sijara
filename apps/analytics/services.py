@@ -36,7 +36,10 @@ def get_longitudinal_screening_metrics(*, school_id=None, period_id=None) -> dic
     from apps.participants.models import ScreeningRecord
     from apps.screening.models import ScreeningResult
 
-    scr_qs = ScreeningRecord.objects.select_related("participant")
+    # P09-01: Exclude DECLINED consent from screened participant & encounter counts.
+    scr_qs = ScreeningRecord.objects.exclude(
+        consent_status=ScreeningRecord.ConsentStatus.DECLINED
+    ).select_related("participant")
     if school_id:
         scr_qs = scr_qs.filter(school_id=school_id)
     if period_id:

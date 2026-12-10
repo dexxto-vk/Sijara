@@ -164,7 +164,8 @@ def visible_teacher_results_sanitized(user, *, query: str = "") -> list[dict]:
 
 def get_dashboard_scoring_stats(*, user, school_id: str = "", period_id: str = "") -> dict:
     """Real database aggregation distinguishing total screenings vs unique participants (anti-double-counting)."""
-    scr_qs = ScreeningRecord.objects.all()
+    # P09-01: Exclude DECLINED consent records from screened counts.
+    scr_qs = ScreeningRecord.objects.exclude(consent_status=ScreeningRecord.ConsentStatus.DECLINED)
     if not user.is_puskesmas_staff:
         scr_qs = scr_qs.filter(school_id__in=authorized_school_ids(user))
     if school_id:

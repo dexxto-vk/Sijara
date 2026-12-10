@@ -34,6 +34,7 @@ from apps.screening.services import (
     assert_algorithm_authorized_for_scoring,
     evaluate_answers_against_rules,
     get_active_algorithm,
+    get_algorithm_age_bounds,
 )
 
 
@@ -485,13 +486,17 @@ def commit_import_batch(
                 if active_algo is not None
                 else Instrument.objects.filter(code=instrument_code).first()
             )
-            inst_min_age = instrument_obj.min_age if instrument_obj else 7
-            inst_max_age = instrument_obj.max_age if instrument_obj else 18
+            if active_algo is not None:
+                inst_min_age, inst_max_age = get_algorithm_age_bounds(active_algo, instrument_obj)
+            else:
+                inst_min_age = instrument_obj.min_age if instrument_obj else 7
+                inst_max_age = instrument_obj.max_age if instrument_obj else 18
 
             new_screenings: list[ScreeningRecord] = []
             new_results: list[ScreeningResult] = []
             new_risks: list[RiskIndicator] = []
             new_executions: list[ScoringExecution] = []
+            safety_alert_codes: list[str] = []
 
             for code, row in zip(scr_codes, active_rows, strict=True):
                 nd = row.normalized_data
@@ -634,6 +639,13 @@ def commit_import_batch(
                             )
                         )
 
+                    # P09-03: Preserve internal safety escalation to PJ Keswa for critical Q8-Q11 'Ya'
+                    # responses even when supplemental_authorized is False during bulk import.
+                    if not supp_authorized and any(
+                        f["question_code"] in {"q8", "q9", "q10", "q11"} for f in evaluated["flags"]
+                    ):
+                        safety_alert_codes.append(scr.screening_code)
+
                     scr.verification_status = (
                         ScreeningRecord.VerificationStatus.VERIFIED
                         if evaluated["completion_status"] == ScreeningResult.CompletionStatus.COMPLETE
@@ -671,6 +683,26 @@ def commit_import_batch(
                 RiskIndicator.objects.bulk_create(new_risks, batch_size=500)
             if new_executions:
                 ScoringExecution.objects.bulk_create(new_executions, batch_size=500)
+            if safety_alert_codes:
+                from apps.accounts.models import User
+                from apps.notifications.models import Notification
+                from apps.notifications.services import notify_role
+
+                sample_codes = ", ".join(safety_alert_codes[:10])
+                extra_suffix = (
+                    f" (+{len(safety_alert_codes) - 10} lainnya)" if len(safety_alert_codes) > 10 else ""
+                )
+                notify_role(
+                    role=User.Role.PJ_KESWA,
+                    category=Notification.Category.CASE_REVIEW_REQUIRED,
+                    title=f"Peninjauan Keselamatan Manual Diperlukan (Impor {batch.batch_code})",
+                    message=(
+                        f"Respons indikator keselamatan Q8-Q11 terdeteksi pada {len(safety_alert_codes)} "
+                        f"catatan skrining impor ({sample_codes}{extra_suffix}) namun modul Q7-Q11 belum "
+                        "memiliki persetujuan ganda; mohon peninjauan keselamatan langsung oleh PJ Keswa sesuai SOP."
+                    ),
+                    action_url="/skrining/hasil/",
+                )
             created_screenings_count = len(new_screenings)
 
         # Step 4B: Individual Targets

@@ -262,6 +262,13 @@ def visible_teacher_coordination_summary(*, user) -> dict:
             is_current=True,
         ).select_related("case", "case__participant", "case__school", "visibility_authorized_by")
     )
+    safe_follow_ups = list(
+        FollowUpRecord.objects.filter(
+            case_id__in=authorized_case_ids,
+            case__school_id__in=school_ids,
+            visibility=Visibility.AUTHORIZED_SCHOOL_VIEW,
+        ).select_related("case", "case__participant", "case__school")
+    )
 
     safe_cases = []
     for c in cases_qs.exclude(status__in=closed_statuses):
@@ -277,4 +284,5 @@ def visible_teacher_coordination_summary(*, user) -> dict:
         "approved_documents_count": len(safe_docs),
         "safe_cases": safe_cases,
         "approved_documents": safe_docs,
+        "school_follow_ups": safe_follow_ups,
     }
