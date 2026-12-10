@@ -571,12 +571,17 @@ def can_access_document(*, user: User, doc: CaseDocument) -> bool:
     if user.is_puskesmas_staff:
         return True
     if user.is_guru_role:
-        return (
+        if not (
             doc.visibility == Visibility.AUTHORIZED_SCHOOL_VIEW
             and doc.is_sanitized_school_copy
             and doc.is_current
-            and doc.case.school_id in set(authorized_school_ids(user))
-        )
+        ):
+            return False
+        if doc.case.school_id not in set(authorized_school_ids(user)):
+            return False
+        from apps.screening.selectors import authorized_teacher_case_ids
+
+        return doc.case_id in authorized_teacher_case_ids(user)
     return False
 
 

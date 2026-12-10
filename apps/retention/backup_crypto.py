@@ -13,8 +13,10 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tarfile
+import urllib.parse
 import zipfile
 from pathlib import Path
 
@@ -280,7 +282,12 @@ def _normalize_expected_archives(raw_entries: list[dict]) -> list[dict]:
     for idx, entry in enumerate(raw_entries):
         if not isinstance(entry, dict):
             raise ValidationError(f"Entri archive inventory ke-{idx} bukan objek JSON.")
-        rel = str(entry.get("stored_relative_path") or "").strip().lstrip("/")
+        raw_rel = str(entry.get("stored_relative_path") or "").strip()
+        if not raw_rel:
+            continue
+        if raw_rel.startswith("/") or "\\" in raw_rel or ".." in Path(raw_rel).parts:
+            raise ValidationError(f"Path archive inventory tidak aman pada entri ke-{idx}: '{raw_rel}'.")
+        rel = raw_rel.lstrip("./")
         if not rel:
             continue
         normalized.append(
@@ -291,6 +298,192 @@ def _normalize_expected_archives(raw_entries: list[dict]) -> list[dict]:
             }
         )
     return normalized
+
+
+def _lookup_archive_entry_meta(
+    rel: str,
+    archive_files: dict[str, tuple[str, int]],
+    private_files: dict[str, tuple[str, int]],
+) -> tuple[str, int] | None:
+    stripped = rel[len("archives/"):] if rel.startswith("archives/") else rel
+    for cand in (rel, stripped):
+        if cand in archive_files:
+            return archive_files[cand]
+    for cand in (rel, f"archives/{stripped}"):
+        if cand in private_files:
+            return private_files[cand]
+    return None
+
+
+def _redact_db_url_from_text(text: str, database_url: str) -> str:
+    redacted = text or ""
+    if database_url:
+        redacted = redacted.replace(database_url, "<REDACTED_DATABASE_URL>")
+        parsed = urllib.parse.urlparse(database_url)
+        if parsed.password:
+            redacted = redacted.replace(parsed.password, "<REDACTED>")
+    return redacted
+
+
+def validate_pg_custom_dump(dump_path: Path, *, pg_restore_bin: str = "pg_restore") -> int:
+    """
+    Validate PostgreSQL custom-format dump archive (existence, non-empty size, PGDMP header,
+    and structural TOC readability via `pg_restore --list`). Fails closed on any corruption.
+    """
+    if not dump_path.exists() or dump_path.stat().st_size == 0:
+        raise ValidationError(f"Arsip pg_dump tidak ditemukan atau kosong: {dump_path}")
+    with dump_path.open("rb") as fh:
+        magic = fh.read(5)
+    if magic != b"PGDMP":
+        raise ValidationError("Validasi arsip pg_dump gagal: header berkas bukan format custom PostgreSQL (PGDMP).")
+    proc = subprocess.run(
+        [pg_restore_bin, "--list", str(dump_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        raise ValidationError(
+            f"Validasi arsip pg_dump (pg_restore --list) gagal (rc={proc.returncode}): {detail}"
+        )
+    toc_entries = [
+        line for line in proc.stdout.splitlines() if line.strip() and not line.lstrip().startswith(";")
+    ]
+    if not toc_entries:
+        raise ValidationError("Validasi arsip pg_dump gagal: TOC arsip dump kosong.")
+    return len(toc_entries)
+
+
+def take_consistent_pg_snapshot_dump(
+    *,
+    database_url: str,
+    out_dump_path: Path,
+    out_inventory_path: Path,
+    pg_dump_bin: str = "pg_dump",
+    pg_restore_bin: str = "pg_restore",
+    connect_fn=None,
+    before_pg_dump_hook=None,
+) -> dict:
+    """
+    Capture PostgreSQL `pg_dump` and `retention_archiverecord` inventory from ONE consistent
+    PostgreSQL MVCC snapshot:
+      1. Open REPEATABLE READ READ ONLY transaction and call `pg_export_snapshot()`.
+      2. Query `retention_archiverecord` inventory inside that exact transaction.
+      3. Run `pg_dump --format=custom --no-owner --no-privileges --snapshot=<id>` while the
+         exporting transaction remains open.
+      4. Close transaction cleanly in `finally` and validate the resulting dump via `pg_restore --list`.
+    """
+    if not database_url or not database_url.strip():
+        raise ValidationError("DATABASE_URL wajib diisi untuk mengambil snapshot PostgreSQL konsisten.")
+
+    if connect_fn is None:
+        import psycopg
+
+        connect_fn = psycopg.connect
+
+    out_dump_path.parent.mkdir(parents=True, exist_ok=True)
+    out_inventory_path.parent.mkdir(parents=True, exist_ok=True)
+
+    conn = connect_fn(database_url, autocommit=False)
+    try:
+        try:
+            import psycopg
+
+            conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+        except Exception:
+            if hasattr(conn, "isolation_level"):
+                conn.isolation_level = 3  # REPEATABLE_READ
+        if hasattr(conn, "read_only"):
+            conn.read_only = True
+
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT pg_export_snapshot(), "
+                "current_setting('transaction_isolation'), "
+                "current_setting('transaction_read_only')"
+            )
+            meta_row = cur.fetchone()
+            if not meta_row or not meta_row[0]:
+                raise ValidationError(
+                    "Gagal mengekspor snapshot PostgreSQL konsisten (pg_export_snapshot kosong)."
+                )
+            snapshot_id = str(meta_row[0]).strip()
+            tx_iso = str(meta_row[1]).strip().lower() if len(meta_row) > 1 and meta_row[1] is not None else ""
+            tx_ro = str(meta_row[2]).strip().lower() if len(meta_row) > 2 and meta_row[2] is not None else ""
+            if tx_iso != "repeatable read":
+                raise ValidationError(
+                    f"Transaksi snapshot PostgreSQL tidak berada pada isolasi REPEATABLE READ (ditemukan: '{tx_iso}')."
+                )
+            if tx_ro != "on":
+                raise ValidationError(
+                    f"Transaksi snapshot PostgreSQL tidak berjalan dalam mode READ ONLY (ditemukan: '{tx_ro}')."
+                )
+
+            cur.execute(
+                "SELECT COALESCE("
+                "json_agg("
+                "json_build_object("
+                "'archive_code', archive_code, "
+                "'stored_relative_path', stored_relative_path, "
+                "'encrypted_sha256', encrypted_sha256"
+                ") ORDER BY archive_code, stored_relative_path"
+                "), '[]'::json) "
+                "FROM retention_archiverecord "
+                "WHERE stored_relative_path <> ''"
+            )
+            inv_row = cur.fetchone()
+            raw_inv = inv_row[0] if inv_row else []
+            if isinstance(raw_inv, str):
+                raw_inv = json.loads(raw_inv)
+            inventory = _normalize_expected_archives(raw_inv)
+            out_inventory_path.write_text(
+                json.dumps(inventory, indent=2, sort_keys=True),
+                encoding="utf-8",
+            )
+
+            if before_pg_dump_hook is not None:
+                before_pg_dump_hook(snapshot_id, inventory)
+
+            proc = subprocess.run(
+                [
+                    pg_dump_bin,
+                    "--format=custom",
+                    "--no-owner",
+                    "--no-privileges",
+                    f"--snapshot={snapshot_id}",
+                    "-f",
+                    str(out_dump_path),
+                    database_url,
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode != 0:
+                safe_err = _redact_db_url_from_text(proc.stderr or proc.stdout or "", database_url).strip()
+                raise ValidationError(
+                    f"pg_dump pada snapshot konsisten gagal (rc={proc.returncode}): {safe_err}"
+                )
+    finally:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+    toc_entries = validate_pg_custom_dump(out_dump_path, pg_restore_bin=pg_restore_bin)
+    return {
+        "snapshot_consistent": True,
+        "transaction_isolation": "repeatable read",
+        "transaction_read_only": True,
+        "archive_inventory_count": len(inventory),
+        "database_dump_bytes": out_dump_path.stat().st_size,
+        "database_dump_toc_entries": toc_entries,
+    }
 
 
 def _resolve_expected_archives(
@@ -381,7 +574,7 @@ def create_encrypted_backup_package(
     # Create deterministic tar.gz of PRIVATE_STORAGE_ROOT in memory (excluding probe/governance files)
     tar_buf = io.BytesIO()
     file_count = 0
-    private_file_hashes: dict[str, str] = {}
+    private_file_meta: dict[str, tuple[str, int]] = {}
     if private_storage_dir.exists():
         with tarfile.open(fileobj=tar_buf, mode="w:gz") as tf:
             for item in sorted(private_storage_dir.rglob("*")):
@@ -390,7 +583,7 @@ def create_encrypted_backup_package(
                     if _is_excluded_governance_relpath(rel):
                         continue
                     tf.add(item, arcname=rel)
-                    private_file_hashes[rel] = sha256_file(item)
+                    private_file_meta[rel] = (sha256_file(item), item.stat().st_size)
                     file_count += 1
     else:
         with tarfile.open(fileobj=tar_buf, mode="w:gz"):
@@ -402,7 +595,7 @@ def create_encrypted_backup_package(
     arc_tar_bytes: bytes | None = None
     arc_tar_sha = ""
     arc_file_count = 0
-    archive_file_hashes: dict[str, str] = {}
+    archive_file_meta: dict[str, tuple[str, int]] = {}
     if archive_dir is not None:
         if expected_archive_entries and not archive_dir.exists():
             raise ValidationError(
@@ -418,7 +611,7 @@ def create_encrypted_backup_package(
                         if _is_excluded_governance_relpath(rel):
                             continue
                         tf.add(item, arcname=rel)
-                        archive_file_hashes[rel] = sha256_file(item)
+                        archive_file_meta[rel] = (sha256_file(item), item.stat().st_size)
                         arc_file_count += 1
         else:
             with tarfile.open(fileobj=arc_buf, mode="w:gz"):
@@ -426,7 +619,7 @@ def create_encrypted_backup_package(
         arc_tar_bytes = arc_buf.getvalue()
         arc_tar_sha = sha256_hex(arc_tar_bytes)
 
-    # P09-07: Fail-closed cross-check of EVERY expected ArchiveRecord (existence + SHA-256)
+    # P09-07: Fail-closed cross-check of EVERY expected ArchiveRecord (existence + non-empty + SHA-256)
     # regardless of whether --archive-dir was provided or omitted.
     if expected_archive_entries:
         missing_archives: list[str] = []
@@ -434,14 +627,12 @@ def create_encrypted_backup_package(
         for entry in expected_archive_entries:
             rel = entry["stored_relative_path"]
             exp_sha = entry["encrypted_sha256"]
-            actual_sha = archive_file_hashes.get(rel)
-            if actual_sha is None:
-                # Legacy fallback: archive stored inside PRIVATE_STORAGE_ROOT
-                actual_sha = private_file_hashes.get(rel)
-            if actual_sha is None:
+            found = _lookup_archive_entry_meta(rel, archive_file_meta, private_file_meta)
+            if found is None:
                 missing_archives.append(rel)
                 continue
-            if exp_sha and actual_sha != exp_sha:
+            actual_sha, actual_size = found
+            if actual_size <= 0 or (exp_sha and actual_sha != exp_sha):
                 corrupt_archives.append(rel)
         if missing_archives:
             raise ValidationError(
@@ -451,7 +642,7 @@ def create_encrypted_backup_package(
             )
         if corrupt_archives:
             raise ValidationError(
-                f"Backup diblokir (fail-closed): {len(corrupt_archives)} berkas ArchiveRecord memiliki "
+                f"Backup diblokir (fail-closed): {len(corrupt_archives)} berkas ArchiveRecord kosong atau memiliki "
                 f"checksum SHA-256 tidak cocok dengan database: {', '.join(corrupt_archives[:5])}"
             )
 
@@ -577,13 +768,20 @@ def decrypt_and_verify_backup_package(
             raise ValidationError("Checksum SHA-256 archives.tar.gz tidak cocok.")
 
     # Validate tar.gz readability, path safety (block path traversal & symlinks), and expected archives
-    extracted_hashes: dict[str, dict[str, str]] = {"private_storage": {}, "archives": {}}
+    extracted_meta: dict[str, dict[str, tuple[str, int]]] = {"private_storage": {}, "archives": {}}
     expected_archives_list = inner_manifest.get("expected_archives") or []
-    expected_relpaths = {
-        str(e.get("stored_relative_path") or "").lstrip("/")
-        for e in expected_archives_list
-        if isinstance(e, dict)
-    }
+    expected_count = inner_manifest.get("expected_archive_count")
+    if expected_count is not None and expected_count != len(expected_archives_list):
+        raise ValidationError(
+            "Verifikasi backup gagal (fail-closed): expected_archive_count tidak cocok dengan daftar expected_archives."
+        )
+    expected_relpaths: set[str] = set()
+    for e in expected_archives_list:
+        if isinstance(e, dict):
+            rel = str(e.get("stored_relative_path") or "").strip().lstrip("/")
+            if rel:
+                stripped = rel[len("archives/"):] if rel.startswith("archives/") else rel
+                expected_relpaths.update({rel, stripped, f"archives/{stripped}"})
     for label, tb in (("private_storage", tar_bytes), ("archives", arc_tar_bytes)):
         if tb is None:
             continue
@@ -598,20 +796,22 @@ def decrypt_and_verify_backup_package(
                     if norm_name in expected_relpaths:
                         fh = tf.extractfile(m)
                         if fh is not None:
-                            extracted_hashes[label][norm_name] = sha256_hex(fh.read())
+                            data = fh.read()
+                            extracted_meta[label][norm_name] = (sha256_hex(data), len(data))
 
     if expected_archives_list:
         for entry in expected_archives_list:
-            rel = str(entry.get("stored_relative_path") or "").lstrip("/")
+            rel = str(entry.get("stored_relative_path") or "").strip().lstrip("/")
             exp_sha = str(entry.get("encrypted_sha256") or "").strip().lower()
-            actual_sha = extracted_hashes["archives"].get(rel) or extracted_hashes["private_storage"].get(rel)
-            if actual_sha is None:
+            found = _lookup_archive_entry_meta(rel, extracted_meta["archives"], extracted_meta["private_storage"])
+            if found is None:
                 raise ValidationError(
                     f"Verifikasi backup gagal (fail-closed): berkas ArchiveRecord '{rel}' tidak ditemukan di dalam paket backup."
                 )
-            if exp_sha and actual_sha != exp_sha:
+            actual_sha, actual_size = found
+            if actual_size <= 0 or (exp_sha and actual_sha != exp_sha):
                 raise ValidationError(
-                    f"Verifikasi backup gagal (fail-closed): checksum SHA-256 berkas ArchiveRecord '{rel}' di dalam paket tidak cocok."
+                    f"Verifikasi backup gagal (fail-closed): berkas ArchiveRecord '{rel}' kosong atau checksum SHA-256 tidak cocok."
                 )
 
     result = {
@@ -645,6 +845,15 @@ def _cli() -> int:
     parser = argparse.ArgumentParser(description="SIJARA Encrypted Backup CLI (SIJARA_BKP_V1 / AES-256-GCM)")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
+    p_snap = sub.add_parser(
+        "snapshot-dump",
+        help="Take a single consistent PostgreSQL snapshot (pg_export_snapshot) for pg_dump and ArchiveRecord inventory, then validate dump archive",
+    )
+    p_snap.add_argument("--out-dump", required=True, type=Path)
+    p_snap.add_argument("--out-inventory", required=True, type=Path)
+    p_snap.add_argument("--pg-dump-bin", default=os.environ.get("PG_DUMP_BIN", "pg_dump"))
+    p_snap.add_argument("--pg-restore-bin", default=os.environ.get("PG_RESTORE_BIN", "pg_restore"))
+
     p_enc = sub.add_parser("encrypt", help="Encrypt database.dump + private_storage (+ archives) into SIJARA_BKP_V1 package")
     p_enc.add_argument("--db-dump", required=True, type=Path)
     p_enc.add_argument("--private-dir", required=True, type=Path)
@@ -669,7 +878,16 @@ def _cli() -> int:
 
     args = parser.parse_args()
     try:
-        if args.cmd == "encrypt":
+        if args.cmd == "snapshot-dump":
+            res = take_consistent_pg_snapshot_dump(
+                database_url=os.environ.get("DATABASE_URL", ""),
+                out_dump_path=args.out_dump,
+                out_inventory_path=args.out_inventory,
+                pg_dump_bin=args.pg_dump_bin,
+                pg_restore_bin=args.pg_restore_bin,
+            )
+            print(json.dumps(res, indent=2))
+        elif args.cmd == "encrypt":
             res = create_encrypted_backup_package(
                 db_dump_path=args.db_dump,
                 private_storage_dir=args.private_dir,

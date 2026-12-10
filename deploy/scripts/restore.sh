@@ -81,7 +81,19 @@ done
 
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 PRIVATE_DIR="${PRIVATE_STORAGE_ROOT:-/data/private_storage}"
+PRIVATE_DIR="${PRIVATE_DIR%/}"
+if [ -z "${PRIVATE_DIR}" ]; then
+    echo "[RESTORE] BLOCKED (fail-closed): PRIVATE_STORAGE_ROOT tidak valid (kosong atau root '/')." >&2
+    exit 2
+fi
 ARCHIVE_DIR="${ARCHIVE_ROOT:-}"
+if [ -n "${ARCHIVE_DIR}" ]; then
+    ARCHIVE_DIR="${ARCHIVE_DIR%/}"
+    if [ -z "${ARCHIVE_DIR}" ]; then
+        echo "[RESTORE] BLOCKED (fail-closed): ARCHIVE_ROOT tidak valid (root '/')." >&2
+        exit 2
+    fi
+fi
 
 # 1. Fail-closed explicit SIJARA_ENVIRONMENT validation (NO implicit default!)
 RAW_ENV="${SIJARA_ENVIRONMENT:-}"
@@ -219,13 +231,146 @@ echo "[RESTORE] Phase 1: Verifying external Deletion Ledger & Independent Checkp
 WORK_TMP="$(mktemp -d "${TMPDIR:-/tmp}/.sijara_restore_tmp_XXXXXX")"
 CREATED_STAGING_DB=""
 ADMIN_DB_URL=""
+PRE_PROMOTE_DB_DUMP="${WORK_TMP}/pre_promote_target.dump"
+PREV_PRIVATE_BAK="${PRIVATE_DIR}.prev_bak_$$"
+PREV_ARCHIVE_BAK=""
+if [ -n "${ARCHIVE_DIR}" ]; then
+    PREV_ARCHIVE_BAK="${ARCHIVE_DIR}.prev_bak_$$"
+fi
+PROMOTION_IN_PROGRESS="0"
+ROLLBACK_DONE="0"
+RETAIN_PRE_PROMOTE_BACKUP="0"
+PRIVATE_EXISTED_BEFORE="0"
+PRIVATE_MOVED_TO_BAK="0"
+PRIVATE_PROMOTION_ATTEMPTED="0"
+PRIVATE_PROMOTED="0"
+ARCHIVE_EXISTED_BEFORE="0"
+ARCHIVE_MOVED_TO_BAK="0"
+ARCHIVE_PROMOTION_ATTEMPTED="0"
+ARCHIVE_PROMOTED="0"
+DB_PROMOTION_STARTED="0"
+
+rollback_promotion() {
+    ROLLBACK_DONE="1"
+    ROLLBACK_ERR=0
+    echo "[RESTORE] ROLLBACK: Memulihkan database target dan direktori penyimpanan ke kondisi pra-promosi..." >&2
+
+    # 1. Rollback PRIVATE_STORAGE_ROOT (both pre-existing and originally-absent cases)
+    if [ "${PRIVATE_MOVED_TO_BAK}" = "1" ]; then
+        if [ -e "${PRIVATE_DIR}" ]; then
+            if ! rm -rf "${PRIVATE_DIR}"; then
+                echo "[RESTORE] CRITICAL ROLLBACK ERROR: Gagal menghapus PRIVATE_STORAGE_ROOT baru (${PRIVATE_DIR}); mempertahankan backup di ${PREV_PRIVATE_BAK}" >&2
+                ROLLBACK_ERR=1
+            fi
+        fi
+        if [ ! -e "${PRIVATE_DIR}" ]; then
+            if [ -e "${PREV_PRIVATE_BAK}" ]; then
+                if mv "${PREV_PRIVATE_BAK}" "${PRIVATE_DIR}"; then
+                    PRIVATE_MOVED_TO_BAK="0"
+                    PRIVATE_PROMOTED="0"
+                else
+                    echo "[RESTORE] CRITICAL ROLLBACK ERROR: Gagal memulihkan PRIVATE_STORAGE_ROOT dari ${PREV_PRIVATE_BAK}" >&2
+                    ROLLBACK_ERR=1
+                fi
+            else
+                echo "[RESTORE] CRITICAL ROLLBACK ERROR: Backup PRIVATE_STORAGE_ROOT (${PREV_PRIVATE_BAK}) hilang saat rollback" >&2
+                ROLLBACK_ERR=1
+            fi
+        fi
+    elif [ "${PRIVATE_EXISTED_BEFORE}" = "0" ] && [ "${PRIVATE_PROMOTION_ATTEMPTED}" = "1" ]; then
+        if [ -e "${PRIVATE_DIR}" ]; then
+            if rm -rf "${PRIVATE_DIR}"; then
+                PRIVATE_PROMOTED="0"
+            else
+                echo "[RESTORE] CRITICAL ROLLBACK ERROR: Gagal menghapus PRIVATE_STORAGE_ROOT baru (${PRIVATE_DIR}) yang awalnya tidak ada" >&2
+                ROLLBACK_ERR=1
+            fi
+        fi
+    fi
+
+    # 2. Rollback ARCHIVE_ROOT (both pre-existing and originally-absent cases)
+    if [ -n "${ARCHIVE_DIR}" ]; then
+        if [ "${ARCHIVE_MOVED_TO_BAK}" = "1" ]; then
+            if [ -e "${ARCHIVE_DIR}" ]; then
+                if ! rm -rf "${ARCHIVE_DIR}"; then
+                    echo "[RESTORE] CRITICAL ROLLBACK ERROR: Gagal menghapus ARCHIVE_ROOT baru (${ARCHIVE_DIR}); mempertahankan backup di ${PREV_ARCHIVE_BAK}" >&2
+                    ROLLBACK_ERR=1
+                fi
+            fi
+            if [ ! -e "${ARCHIVE_DIR}" ]; then
+                if [ -e "${PREV_ARCHIVE_BAK}" ]; then
+                    if mv "${PREV_ARCHIVE_BAK}" "${ARCHIVE_DIR}"; then
+                        ARCHIVE_MOVED_TO_BAK="0"
+                        ARCHIVE_PROMOTED="0"
+                    else
+                        echo "[RESTORE] CRITICAL ROLLBACK ERROR: Gagal memulihkan ARCHIVE_ROOT dari ${PREV_ARCHIVE_BAK}" >&2
+                        ROLLBACK_ERR=1
+                    fi
+                else
+                    echo "[RESTORE] CRITICAL ROLLBACK ERROR: Backup ARCHIVE_ROOT (${PREV_ARCHIVE_BAK}) hilang saat rollback" >&2
+                    ROLLBACK_ERR=1
+                fi
+            fi
+        elif [ "${ARCHIVE_EXISTED_BEFORE}" = "0" ] && [ "${ARCHIVE_PROMOTION_ATTEMPTED}" = "1" ]; then
+            if [ -e "${ARCHIVE_DIR}" ]; then
+                if rm -rf "${ARCHIVE_DIR}"; then
+                    ARCHIVE_PROMOTED="0"
+                else
+                    echo "[RESTORE] CRITICAL ROLLBACK ERROR: Gagal menghapus ARCHIVE_ROOT baru (${ARCHIVE_DIR}) yang awalnya tidak ada" >&2
+                    ROLLBACK_ERR=1
+                fi
+            fi
+        fi
+    fi
+
+    # 3. Rollback target database if Phase 3c promotion started
+    if [ "${DB_PROMOTION_STARTED}" = "1" ]; then
+        if [ -s "${PRE_PROMOTE_DB_DUMP}" ]; then
+            if ! pg_restore --clean --if-exists --no-owner --no-privileges \
+                --dbname="${DATABASE_URL}" "${PRE_PROMOTE_DB_DUMP}"; then
+                echo "[RESTORE] CRITICAL ROLLBACK ERROR: Gagal memulihkan database target dari ${PRE_PROMOTE_DB_DUMP}" >&2
+                ROLLBACK_ERR=1
+            fi
+        else
+            echo "[RESTORE] CRITICAL ROLLBACK ERROR: pre_promote_target.dump tidak tersedia atau kosong." >&2
+            ROLLBACK_ERR=1
+        fi
+    fi
+
+    if [ "${ROLLBACK_ERR}" != "0" ]; then
+        RETAIN_PRE_PROMOTE_BACKUP="1"
+        echo "[RESTORE] CRITICAL: Rollback terpadu melaporkan kegagalan parsial; backup pra-promosi dipertahankan untuk intervensi operator segera!" >&2
+    else
+        PROMOTION_IN_PROGRESS="0"
+    fi
+    return "${ROLLBACK_ERR}"
+}
 
 cleanup() {
+    if [ "${PROMOTION_IN_PROGRESS}" = "1" ] && [ "${ROLLBACK_DONE}" != "1" ]; then
+        rollback_promotion || true
+    fi
     if [ -n "${CREATED_STAGING_DB}" ] && [ -n "${ADMIN_DB_URL}" ]; then
         psql "${ADMIN_DB_URL}" -v ON_ERROR_STOP=0 -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${CREATED_STAGING_DB}' AND pid <> pg_backend_pid();" >/dev/null 2>&1 || true
         psql "${ADMIN_DB_URL}" -v ON_ERROR_STOP=0 -c "DROP DATABASE IF EXISTS \"${CREATED_STAGING_DB}\";" >/dev/null 2>&1 || true
     fi
-    rm -rf "${WORK_TMP}"
+    if [ "${RETAIN_PRE_PROMOTE_BACKUP}" = "1" ]; then
+        rm -rf "${WORK_TMP}/staged_private_storage" "${WORK_TMP}/staged_archives" \
+            "${WORK_TMP}/database.dump" "${WORK_TMP}/verified_reconciled.dump" \
+            "${WORK_TMP}/private_storage.tar.gz" "${WORK_TMP}/archives.tar.gz" >/dev/null 2>&1 || true
+        if [ -f "${PRE_PROMOTE_DB_DUMP}" ]; then
+            chmod 600 "${PRE_PROMOTE_DB_DUMP}" >/dev/null 2>&1 || true
+            echo "[RESTORE] RETAINED BACKUP: pre_promote_target.dump dipertahankan di ${PRE_PROMOTE_DB_DUMP}" >&2
+        fi
+        if [ -e "${PREV_PRIVATE_BAK}" ]; then
+            echo "[RESTORE] RETAINED BACKUP: backup PRIVATE_STORAGE_ROOT dipertahankan di ${PREV_PRIVATE_BAK}" >&2
+        fi
+        if [ -n "${PREV_ARCHIVE_BAK}" ] && [ -e "${PREV_ARCHIVE_BAK}" ]; then
+            echo "[RESTORE] RETAINED BACKUP: backup ARCHIVE_ROOT dipertahankan di ${PREV_ARCHIVE_BAK}" >&2
+        fi
+    else
+        rm -rf "${WORK_TMP}"
+    fi
 }
 trap cleanup EXIT INT TERM
 
@@ -371,93 +516,108 @@ DATABASE_URL="${EFFECTIVE_STAGING_DB_URL}" PRIVATE_STORAGE_ROOT="${STAGED_PRIVAT
 
 # 8. PHASE 3 (PROMOTE TO TARGET WITH UNIFIED ROLLBACK): Only reached after 100% of isolated staging checks pass!
 echo "[RESTORE] Phase 3a: Dumping verified staging database & fail-closed pre-promotion target backup for unified rollback..."
-pg_dump --format=custom --no-owner --no-privileges "${EFFECTIVE_STAGING_DB_URL}" \
-    -f "${WORK_TMP}/verified_reconciled.dump"
+if ! pg_dump --format=custom --no-owner --no-privileges "${EFFECTIVE_STAGING_DB_URL}" \
+    -f "${WORK_TMP}/verified_reconciled.dump" || [ ! -s "${WORK_TMP}/verified_reconciled.dump" ] || \
+    ! pg_restore --list "${WORK_TMP}/verified_reconciled.dump" >/dev/null 2>&1; then
+    echo "[RESTORE] BLOCKED (fail-closed): Gagal membuat/memvalidasi dump database staging terverifikasi; target tidak diubah." >&2
+    exit 1
+fi
 if ! pg_dump --format=custom --no-owner --no-privileges "${DATABASE_URL}" \
-    -f "${WORK_TMP}/pre_promote_target.dump" || [ ! -s "${WORK_TMP}/pre_promote_target.dump" ]; then
-    echo "[RESTORE] BLOCKED (fail-closed): Gagal membuat pre-promotion backup database target; promosi dibatalkan tanpa mengubah target." >&2
+    -f "${PRE_PROMOTE_DB_DUMP}" || [ ! -s "${PRE_PROMOTE_DB_DUMP}" ] || \
+    ! pg_restore --list "${PRE_PROMOTE_DB_DUMP}" >/dev/null 2>&1; then
+    echo "[RESTORE] BLOCKED (fail-closed): Gagal membuat/memvalidasi pre-promotion backup database target; promosi dibatalkan tanpa mengubah target." >&2
     exit 1
 fi
 
-PREV_PRIVATE_BAK="${PRIVATE_DIR}.prev_bak_$$"
-PREV_ARCHIVE_BAK="${ARCHIVE_DIR}.prev_bak_$$"
-rollback_promotion() {
-    ROLLBACK_ERR=0
-    echo "[RESTORE] ROLLBACK: Memulihkan database target dan direktori penyimpanan ke kondisi pra-promosi..." >&2
-    if [ -d "${PREV_PRIVATE_BAK}" ]; then
-        rm -rf "${PRIVATE_DIR}" || ROLLBACK_ERR=1
-        if ! mv "${PREV_PRIVATE_BAK}" "${PRIVATE_DIR}"; then
-            echo "[RESTORE] CRITICAL ROLLBACK ERROR: Gagal memulihkan PRIVATE_STORAGE_ROOT dari ${PREV_PRIVATE_BAK}" >&2
-            ROLLBACK_ERR=1
-        fi
-    fi
-    if [ -n "${ARCHIVE_DIR}" ] && [ -d "${PREV_ARCHIVE_BAK}" ]; then
-        rm -rf "${ARCHIVE_DIR}" || ROLLBACK_ERR=1
-        if ! mv "${PREV_ARCHIVE_BAK}" "${ARCHIVE_DIR}"; then
-            echo "[RESTORE] CRITICAL ROLLBACK ERROR: Gagal memulihkan ARCHIVE_ROOT dari ${PREV_ARCHIVE_BAK}" >&2
-            ROLLBACK_ERR=1
-        fi
-    fi
-    if [ -s "${WORK_TMP}/pre_promote_target.dump" ]; then
-        if ! pg_restore --clean --if-exists --no-owner --no-privileges \
-            --dbname="${DATABASE_URL}" "${WORK_TMP}/pre_promote_target.dump"; then
-            echo "[RESTORE] CRITICAL ROLLBACK ERROR: Gagal memulihkan database target dari pre_promote_target.dump" >&2
-            ROLLBACK_ERR=1
-        fi
-    else
-        echo "[RESTORE] CRITICAL ROLLBACK ERROR: pre_promote_target.dump tidak tersedia atau kosong." >&2
-        ROLLBACK_ERR=1
-    fi
-    if [ "${ROLLBACK_ERR}" != "0" ]; then
-        echo "[RESTORE] CRITICAL: Rollback terpadu melaporkan kegagalan parsial; intervensi operator segera diperlukan!" >&2
-    fi
-}
+PROMOTION_IN_PROGRESS="1"
 
 echo "[RESTORE] Phase 3b: Promoting verified private storage into ${PRIVATE_DIR}..."
-mkdir -p "$(dirname "${PRIVATE_DIR}")"
-rm -rf "${PREV_PRIVATE_BAK}"
-if [ -d "${PRIVATE_DIR}" ]; then
-    mv "${PRIVATE_DIR}" "${PREV_PRIVATE_BAK}"
+if [ -e "${PRIVATE_DIR}" ]; then
+    PRIVATE_EXISTED_BEFORE="1"
+else
+    PRIVATE_EXISTED_BEFORE="0"
 fi
+if ! mkdir -p "$(dirname "${PRIVATE_DIR}")"; then
+    rollback_promotion || true
+    echo "[RESTORE] ERROR: Gagal menyiapkan direktori induk PRIVATE_STORAGE_ROOT; rollback terpadu selesai." >&2
+    exit 1
+fi
+if ! rm -rf "${PREV_PRIVATE_BAK}"; then
+    rollback_promotion || true
+    echo "[RESTORE] ERROR: Gagal membersihkan direktori backup lama ${PREV_PRIVATE_BAK}; rollback terpadu selesai." >&2
+    exit 1
+fi
+if [ "${PRIVATE_EXISTED_BEFORE}" = "1" ]; then
+    if ! mv "${PRIVATE_DIR}" "${PREV_PRIVATE_BAK}"; then
+        rollback_promotion || true
+        echo "[RESTORE] ERROR: Gagal memindahkan PRIVATE_STORAGE_ROOT lama ke ${PREV_PRIVATE_BAK}; promosi dibatalkan." >&2
+        exit 1
+    fi
+    PRIVATE_MOVED_TO_BAK="1"
+fi
+PRIVATE_PROMOTION_ATTEMPTED="1"
 if ! mv "${STAGED_PRIVATE_DIR}" "${PRIVATE_DIR}"; then
-    rollback_promotion
+    rollback_promotion || true
     echo "[RESTORE] ERROR: Gagal mempromosikan direktori private storage; rollback terpadu selesai." >&2
     exit 1
 fi
+PRIVATE_PROMOTED="1"
 
 if [ "${HAS_STAGED_ARCHIVES}" = "1" ] && [ -n "${ARCHIVE_DIR}" ]; then
     echo "[RESTORE] Phase 3b-archives: Promoting verified archive storage into ${ARCHIVE_DIR}..."
-    mkdir -p "$(dirname "${ARCHIVE_DIR}")"
-    rm -rf "${PREV_ARCHIVE_BAK}"
-    if [ -d "${ARCHIVE_DIR}" ]; then
-        mv "${ARCHIVE_DIR}" "${PREV_ARCHIVE_BAK}"
+    if [ -e "${ARCHIVE_DIR}" ]; then
+        ARCHIVE_EXISTED_BEFORE="1"
+    else
+        ARCHIVE_EXISTED_BEFORE="0"
     fi
+    if ! mkdir -p "$(dirname "${ARCHIVE_DIR}")"; then
+        rollback_promotion || true
+        echo "[RESTORE] ERROR: Gagal menyiapkan direktori induk ARCHIVE_ROOT; rollback terpadu selesai." >&2
+        exit 1
+    fi
+    if ! rm -rf "${PREV_ARCHIVE_BAK}"; then
+        rollback_promotion || true
+        echo "[RESTORE] ERROR: Gagal membersihkan direktori backup lama ${PREV_ARCHIVE_BAK}; rollback terpadu selesai." >&2
+        exit 1
+    fi
+    if [ "${ARCHIVE_EXISTED_BEFORE}" = "1" ]; then
+        if ! mv "${ARCHIVE_DIR}" "${PREV_ARCHIVE_BAK}"; then
+            rollback_promotion || true
+            echo "[RESTORE] ERROR: Gagal memindahkan direktori ARCHIVE_ROOT lama ke ${PREV_ARCHIVE_BAK}; rollback terpadu selesai." >&2
+            exit 1
+        fi
+        ARCHIVE_MOVED_TO_BAK="1"
+    fi
+    ARCHIVE_PROMOTION_ATTEMPTED="1"
     if ! mv "${STAGED_ARCHIVE_DIR}" "${ARCHIVE_DIR}"; then
-        rollback_promotion
+        rollback_promotion || true
         echo "[RESTORE] ERROR: Gagal mempromosikan direktori ARCHIVE_ROOT; rollback terpadu selesai." >&2
         exit 1
     fi
+    ARCHIVE_PROMOTED="1"
 fi
 
 echo "[RESTORE] Phase 3c: Promoting reconciled database into target ${TARGET_DB_NAME} (${ENV_NAME})..."
+DB_PROMOTION_STARTED="1"
 if ! pg_restore --clean --if-exists --no-owner --no-privileges \
     --dbname="${DATABASE_URL}" \
     "${WORK_TMP}/verified_reconciled.dump"; then
-    rollback_promotion
+    rollback_promotion || true
     echo "[RESTORE] ERROR: Gagal mempromosikan database target; rollback terpadu selesai." >&2
     exit 1
 fi
 
 echo "[RESTORE] Phase 3d: Final post-promotion verification on target (previous backups retained until verified)..."
-if ! "${PYTHON_BIN}" -m django reconcile_deletions --verify-attachments --private-storage-root "${PRIVATE_DIR}" "$@" || \
-   ! "${PYTHON_BIN}" -m django check; then
-    rollback_promotion
+if ! PRIVATE_STORAGE_ROOT="${PRIVATE_DIR}" "${PYTHON_BIN}" -m django reconcile_deletions --verify-attachments --private-storage-root "${PRIVATE_DIR}" "$@" || \
+   ! PRIVATE_STORAGE_ROOT="${PRIVATE_DIR}" "${PYTHON_BIN}" -m django check; then
+    rollback_promotion || true
     echo "[RESTORE] ERROR: Verifikasi pasca-promosi pada target gagal; rollback terpadu ke kondisi pra-promosi selesai." >&2
     exit 1
 fi
 
+PROMOTION_IN_PROGRESS="0"
 rm -rf "${PREV_PRIVATE_BAK}"
-if [ -n "${ARCHIVE_DIR}" ]; then
+if [ -n "${PREV_ARCHIVE_BAK}" ]; then
     rm -rf "${PREV_ARCHIVE_BAK}"
 fi
 
