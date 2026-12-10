@@ -743,9 +743,7 @@ def _build_restore_failure_injection_harness(tmp_path: Path):
 
     pkg_path = tmp_path / "fi_backup.sijara.bkp.enc"
     man_path = tmp_path / "fi_backup.manifest.json"
-    old_bkp_key = os.environ.get("BACKUP_ENCRYPTION_KEY")
-    os.environ["BACKUP_ENCRYPTION_KEY"] = bkp_key
-    try:
+    with override_settings(BACKUP_ENCRYPTION_KEY=bkp_key, BACKUP_ENCRYPTION_KEY_ID="bk1"):
         create_encrypted_backup_package(
             db_dump_path=src_dump,
             private_storage_dir=src_priv,
@@ -761,11 +759,6 @@ def _build_restore_failure_injection_harness(tmp_path: Path):
             output_manifest_path=man_path,
             environment="STAGING",
         )
-    finally:
-        if old_bkp_key is None:
-            os.environ.pop("BACKUP_ENCRYPTION_KEY", None)
-        else:
-            os.environ["BACKUP_ENCRYPTION_KEY"] = old_bkp_key
 
     stub_bin = tmp_path / "stub_bin"
     stub_bin.mkdir()
@@ -931,6 +924,7 @@ if len(args) >= 3 and args[0] == "-m" and args[1] == "django":
     sys.exit(0)
 
 env = os.environ.copy()
+env.pop("DJANGO_SETTINGS_MODULE", None)
 env["PYTHONPATH"] = {str(REPO_ROOT)!r} + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
 sys.exit(subprocess.call([{sys.executable!r}, *args], env=env))
 """,
@@ -1023,7 +1017,9 @@ def test_p09_3_restore_fi_move_old_archive_fails_rolls_back_private_storage(tmp_
         extra_env={"FI_FAIL_MV_RULE": "move_old_archive"},
     )
     assert proc.returncode != 0
-    assert "ROLLBACK" in proc.stderr
+    assert "Phase 3b-archives:" in proc.stdout
+    assert "INJECTED MV FAILURE (move_old_archive)" in proc.stderr
+    assert "ROLLBACK:" in proc.stderr
     assert (priv_dir / "orig_priv.txt").read_text(encoding="utf-8") == "ORIGINAL_PRIV_SENTINEL"
     assert not (priv_dir / "case_documents" / "promoted_doc.txt").exists()
     assert (arc_dir / "orig_arc.txt").read_text(encoding="utf-8") == "ORIGINAL_ARC_SENTINEL"
@@ -1031,6 +1027,26 @@ def test_p09_3_restore_fi_move_old_archive_fails_rolls_back_private_storage(tmp_
     assert not list(tmp_path.glob("target_priv.prev_bak_*"))
     assert not list(tmp_path.glob("target_arc.prev_bak_*"))
     assert not list(run_tmp.glob(".sijara_restore_tmp_*"))
+
+    # Also verify failure while promoting staged_archives -> ARCHIVE_ROOT AFTER existing ARCHIVE_ROOT moved to .prev_bak_*
+    run_tmp_1b = tmp_path / "run_tmp_1b"
+    proc_1b = _run_restore_fi(
+        harness,
+        priv_dir=priv_dir,
+        arc_dir=arc_dir,
+        tmpdir=run_tmp_1b,
+        extra_env={"FI_FAIL_MV_RULE": "promote_staged_archive"},
+    )
+    assert proc_1b.returncode != 0
+    assert "Phase 3b-archives:" in proc_1b.stdout
+    assert "INJECTED MV FAILURE (promote_staged_archive)" in proc_1b.stderr
+    assert "ROLLBACK:" in proc_1b.stderr
+    assert (priv_dir / "orig_priv.txt").read_text(encoding="utf-8") == "ORIGINAL_PRIV_SENTINEL"
+    assert (arc_dir / "orig_arc.txt").read_text(encoding="utf-8") == "ORIGINAL_ARC_SENTINEL"
+    assert not (arc_dir / "ARC-NEW-01.sijara.enc").exists()
+    assert not list(tmp_path.glob("target_priv.prev_bak_*"))
+    assert not list(tmp_path.glob("target_arc.prev_bak_*"))
+    assert not list(run_tmp_1b.glob(".sijara_restore_tmp_*"))
 
 
 @pytest.mark.skipif(not POSIX_SH_AVAILABLE, reason="POSIX sh failure-injection tests run on Linux/CI")
@@ -1058,6 +1074,9 @@ def test_p09_3_restore_fi_originally_absent_private_dir_removed_on_archive_move_
         extra_env={"FI_FAIL_MV_RULE": "move_old_archive"},
     )
     assert proc.returncode != 0
+    assert "Phase 3b:" in proc.stdout and "Phase 3b-archives:" in proc.stdout
+    assert "INJECTED MV FAILURE (move_old_archive)" in proc.stderr
+    assert "ROLLBACK:" in proc.stderr
     assert not priv_dir.exists(), "Originally absent PRIVATE_STORAGE_ROOT was left behind after rollback!"
     assert (arc_dir / "orig_arc.txt").read_text(encoding="utf-8") == "ORIGINAL_ARC_SENTINEL"
     assert target_db_state.read_bytes() == b"PGDMP_ORIGINAL_TARGET_DB"
@@ -1092,6 +1111,9 @@ def test_p09_3_restore_fi_phase3c_and_phase3d_rollback_absent_dirs_and_existing_
         extra_env={"FI_FAIL_PHASE3C_PROMOTE_DB": "1"},
     )
     assert proc_a.returncode != 0
+    assert "Phase 3c:" in proc_a.stdout
+    assert "INJECTED FAILURE: Phase 3c pg_restore target promotion failed" in proc_a.stderr
+    assert "ROLLBACK:" in proc_a.stderr
     assert (priv_a / "orig.txt").read_text(encoding="utf-8") == "ORIG_A"
     assert not arc_a.exists(), "Originally absent ARCHIVE_ROOT must be removed on Phase 3c rollback!"
     assert target_db_state.read_bytes() == b"PGDMP_PRE_PROMOTE_CASE_A"
@@ -1111,6 +1133,9 @@ def test_p09_3_restore_fi_phase3c_and_phase3d_rollback_absent_dirs_and_existing_
         extra_env={"FI_FAIL_PHASE3D_VERIFY": "1"},
     )
     assert proc_b.returncode != 0
+    assert "Phase 3d:" in proc_b.stdout
+    assert "INJECTED FAILURE: Phase 3d post-promotion reconcile_deletions failed" in proc_b.stderr
+    assert "ROLLBACK:" in proc_b.stderr
     assert not priv_b.exists(), "Originally absent PRIVATE_STORAGE_ROOT must be removed on Phase 3d rollback!"
     assert not arc_b.exists(), "Originally absent ARCHIVE_ROOT must be removed on Phase 3d rollback!"
     assert target_db_state.read_bytes() == b"PGDMP_PRE_PROMOTE_CASE_B"
@@ -1150,6 +1175,9 @@ def test_p09_3_restore_fi_retains_backups_when_rollback_fails(tmp_path):
         },
     )
     assert proc_5.returncode != 0
+    assert "Phase 3d:" in proc_5.stdout
+    assert "INJECTED FAILURE: Phase 3d post-promotion django check failed" in proc_5.stderr
+    assert "INJECTED FAILURE: Rollback pg_restore from pre_promote_target.dump failed" in proc_5.stderr
     assert "CRITICAL" in proc_5.stderr
     assert "RETAINED BACKUP: pre_promote_target.dump dipertahankan di " in proc_5.stderr
     m5 = re.search(r"pre_promote_target\.dump dipertahankan di (\S+)", proc_5.stderr)
@@ -1182,6 +1210,9 @@ def test_p09_3_restore_fi_retains_backups_when_rollback_fails(tmp_path):
         extra_env={"FI_FAIL_MV_RULE": "move_old_archive,rollback_private"},
     )
     assert proc_6.returncode != 0
+    assert "Phase 3b-archives:" in proc_6.stdout
+    assert "INJECTED MV FAILURE (move_old_archive)" in proc_6.stderr
+    assert "INJECTED MV FAILURE (rollback_private)" in proc_6.stderr
     assert "CRITICAL ROLLBACK ERROR" in proc_6.stderr
     retained_priv_baks = list(tmp_path.glob("priv_6.prev_bak_*"))
     assert len(retained_priv_baks) == 1
