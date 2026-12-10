@@ -18,8 +18,11 @@ def has_simulation_active_algorithm() -> bool:
 
 
 def visible_screening_results(user, *, school_id: str = "", period_id: str = "", completion: str = ""):
-    """QuerySet of latest ScreeningResult strictly scoped by user role."""
-    qs = ScreeningResult.objects.filter(is_latest=True).select_related(
+    """QuerySet of latest ScreeningResult strictly scoped by user role (excludes DECLINED consent from operational display)."""
+    qs = ScreeningResult.objects.filter(
+        is_latest=True,
+        screening__consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+    ).select_related(
         "screening", "screening__participant", "screening__school", "screening__period", "algorithm_version"
     ).prefetch_related("risk_indicators")
     if not user.is_puskesmas_staff:
@@ -33,14 +36,104 @@ def visible_screening_results(user, *, school_id: str = "", period_id: str = "",
     return qs
 
 
+def authorized_teacher_case_ids(user) -> set:
+    """
+    P09-02: Return FollowUpCase IDs explicitly authorized for THIS specific teacher account:
+      - Active SchoolSupportAuthorization where assigned_school_counselor == user (NEVER exposes to unassigned
+        peers in the same school!), status in {AUTHORIZED, MONITORING}, and source screening consent != DECLINED.
+      - OR explicit sanitized SchoolCopy / AUTHORIZED_SCHOOL_VIEW FollowUpRecord in the teacher's school
+        whose source screening consent != DECLINED (and whose case is NOT exclusively assigned to a different counselor).
+    """
+    from apps.cases.models import SchoolSupportAuthorization
+    from apps.documentation.models import CaseDocument, FollowUpRecord, Visibility
+
+    school_ids = list(authorized_school_ids(user))
+    if not school_ids:
+        return set()
+
+    not_declined_q = Q(case__source_screening__isnull=True) | ~Q(
+        case__source_screening__consent_status=ScreeningRecord.ConsentStatus.DECLINED
+    )
+
+    # Active authorizations specifically assigned to THIS teacher
+    my_auth_case_ids = set(
+        SchoolSupportAuthorization.objects.filter(
+            not_declined_q,
+            school_id__in=school_ids,
+            assigned_school_counselor=user,
+            status__in=[
+                SchoolSupportAuthorization.Status.AUTHORIZED,
+                SchoolSupportAuthorization.Status.MONITORING,
+            ],
+        ).values_list("case_id", flat=True)
+    )
+
+    # Cases explicitly assigned to ANOTHER counselor (active OR returned/closed) are NOT visible
+    # to unassigned same-school peers via generic school docs, preventing visibility widening on return.
+    other_assigned_case_ids = set(
+        SchoolSupportAuthorization.objects.filter(
+            school_id__in=school_ids,
+            assigned_school_counselor__isnull=False,
+        )
+        .exclude(assigned_school_counselor=user)
+        .values_list("case_id", flat=True)
+    )
+
+    doc_case_ids = set(
+        CaseDocument.objects.filter(
+            not_declined_q,
+            case__school_id__in=school_ids,
+            visibility=Visibility.AUTHORIZED_SCHOOL_VIEW,
+            is_sanitized_school_copy=True,
+            is_current=True,
+        )
+        .exclude(case_id__in=other_assigned_case_ids)
+        .values_list("case_id", flat=True)
+    )
+    fu_case_ids = set(
+        FollowUpRecord.objects.filter(
+            not_declined_q,
+            case__school_id__in=school_ids,
+            visibility=Visibility.AUTHORIZED_SCHOOL_VIEW,
+        )
+        .exclude(case_id__in=other_assigned_case_ids)
+        .values_list("case_id", flat=True)
+    )
+    return my_auth_case_ids | doc_case_ids | fu_case_ids
+
+
+def authorized_teacher_screening_ids(user) -> set:
+    """P09-02: Scope authorized teacher access strictly to the authorized case's source_screening (never entire history)."""
+    from apps.cases.models import FollowUpCase
+
+    case_ids = authorized_teacher_case_ids(user)
+    if not case_ids:
+        return set()
+    return set(
+        FollowUpCase.objects.filter(id__in=case_ids, source_screening__isnull=False).values_list(
+            "source_screening_id", flat=True
+        )
+    )
+
+
 def visible_teacher_results_sanitized(user, *, query: str = "") -> list[dict]:
     """
-    Strictly sanitized projection for Portal Guru.
-    NEVER includes NIK, address, raw_responses, Q7-Q11 codes, risk_category, or clinical notes.
+    Strictly sanitized projection for Portal Guru (P09-02):
+    - Scoped per-case/per-screening AND per-assigned-counselor.
+    - Unassigned teachers in the same school, teachers from other schools, revoked/returned authorizations,
+      and DECLINED screenings receive ZERO rows.
     """
     school_ids = authorized_school_ids(user)
+    allowed_sids = authorized_teacher_screening_ids(user)
+    if not allowed_sids:
+        return []
     qs = (
-        ScreeningResult.objects.filter(is_latest=True, screening__school_id__in=school_ids)
+        ScreeningResult.objects.filter(
+            is_latest=True,
+            screening_id__in=allowed_sids,
+            screening__school_id__in=school_ids,
+            screening__consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        )
         .select_related("screening", "screening__participant", "screening__school", "screening__period")
         .prefetch_related("screening__participant__enrollments", "risk_indicators")
     )
@@ -56,9 +149,6 @@ def visible_teacher_results_sanitized(user, *, query: str = "") -> list[dict]:
             or res.anxiety_category in {ScreeningResult.Category.RINGAN, ScreeningResult.Category.BERAT}
             or res.depression_category in {ScreeningResult.Category.RINGAN, ScreeningResult.Category.BERAT}
         )
-        # Never expose per-student anxiety/depression severity labels to Portal Guru:
-        # doing so would bypass dashboard n<5 small-cell suppression AND leak Q7-Q11 flags
-        # by subtraction on Normal/Normal students who need Puskesmas coordination.
         safe_rows.append({
             "participant_name": p.full_name,
             "school_name": res.screening.school.name,
@@ -74,7 +164,8 @@ def visible_teacher_results_sanitized(user, *, query: str = "") -> list[dict]:
 
 def get_dashboard_scoring_stats(*, user, school_id: str = "", period_id: str = "") -> dict:
     """Real database aggregation distinguishing total screenings vs unique participants (anti-double-counting)."""
-    scr_qs = ScreeningRecord.objects.all()
+    # P09-01: Exclude DECLINED consent records from screened counts.
+    scr_qs = ScreeningRecord.objects.exclude(consent_status=ScreeningRecord.ConsentStatus.DECLINED)
     if not user.is_puskesmas_staff:
         scr_qs = scr_qs.filter(school_id__in=authorized_school_ids(user))
     if school_id:

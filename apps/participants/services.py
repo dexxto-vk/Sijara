@@ -1,6 +1,7 @@
 """Services for participant identity, 4-tier duplicate matching, profile change tracking, school transfers, screening encounters, and PostgreSQL pg_trgm search."""
 import datetime
 
+from django.core.exceptions import ValidationError
 from django.db import connection, transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
@@ -14,7 +15,7 @@ from apps.participants.models import (
     ScreeningRecord,
 )
 from apps.participants.normalizers import compute_age_and_bnba_range, normalize_name
-from apps.participants.security import _legacy_hash_nik, hash_nik
+from apps.participants.security import all_nik_hashes
 from apps.schools.models import School
 from apps.schools.selectors import authorized_school_ids
 
@@ -41,9 +42,7 @@ def find_duplicate_match(
             return "EXACT_MATCH", existing
 
     if nik_plain:
-        nh = hash_nik(nik_plain)
-        lnh = _legacy_hash_nik(nik_plain)
-        existing = Participant.objects.filter(Q(nik_hash=nh) | Q(nik_hash=lnh)).first()
+        existing = Participant.objects.filter(nik_hash__in=all_nik_hashes(nik_plain)).first()
         if existing:
             return "EXACT_MATCH", existing
 
@@ -215,6 +214,7 @@ def transfer_participant_school(
     effective_date: datetime.date | None = None,
 ) -> Enrollment:
     """Close current enrollment as TRANSFERRED and create a new active Enrollment without overwriting history."""
+    participant = Participant.objects.select_for_update().get(pk=participant.pk)
     eff = effective_date or timezone.localdate()
     participant.enrollments.filter(is_current=True).update(
         is_current=False,
@@ -254,13 +254,54 @@ def record_screening_encounter(
     consent_status: str = ScreeningRecord.ConsentStatus.UNKNOWN,
     consent_source: str = "",
     consent_timestamp=None,
+    respondent_type: str | None = None,
+    respondent_relationship: str = "",
+    screening_purpose: str = ScreeningRecord.ScreeningPurpose.ANNUAL_ROUTINE,
+    rescreening_reason: str = "",
+    supplemental_indicators_approved: bool = False,
     source: str = ScreeningRecord.Source.MANUAL,
     import_batch_code: str = "",
 ) -> ScreeningRecord:
-    """Create a new historical ScreeningRecord without ever overwriting previous encounters or assuming consent, then auto-score if an active algorithm exists."""
+    """
+    Create a new historical ScreeningRecord without ever overwriting previous encounters or assuming consent:
+      - Rejects invalid consent_status values (fail-closed).
+      - DECLINED: strips clinical raw_responses to {}, never scores, never creates risk indicators.
+      - UNKNOWN / PENDING: holds automatic clinical scoring (verification_status=NEEDS_REVIEW).
+      - OBTAINED: enforces clinical age & respondent-mechanism eligibility (7-9 proxy vs 10-18 self)
+        & authorized active algorithm before scoring.
+    """
+    if consent_status not in ScreeningRecord.ConsentStatus.values:
+        raise ValidationError(f"Status persetujuan tidak valid: '{consent_status}'.")
+    if screening_purpose not in ScreeningRecord.ScreeningPurpose.values:
+        raise ValidationError(f"Tujuan skrining tidak valid: '{screening_purpose}'.")
+
+    is_declined = consent_status == ScreeningRecord.ConsentStatus.DECLINED
+    effective_raw_responses = {} if is_declined else (raw_responses or {})
+
     age_info = compute_age_and_bnba_range(participant.dob, screening_date, school, participant.age_years)
+    # P09-04: NEVER guess SELF when respondent_type is missing/None; hold as UNSPECIFIED until explicitly verified.
+    if respondent_type is None or not str(respondent_type).strip():
+        eff_respondent_type = ScreeningRecord.RespondentType.UNSPECIFIED
+    else:
+        if respondent_type not in ScreeningRecord.RespondentType.values:
+            raise ValidationError(f"Jenis responden tidak valid: '{respondent_type}'.")
+        eff_respondent_type = respondent_type
+
     safe_actor = actor if getattr(actor, "is_authenticated", False) else None
-    ts = consent_timestamp or (timezone.now() if consent_status in {ScreeningRecord.ConsentStatus.OBTAINED, ScreeningRecord.ConsentStatus.DECLINED} else None)
+    ts = consent_timestamp or (
+        timezone.now()
+        if consent_status in {ScreeningRecord.ConsentStatus.OBTAINED, ScreeningRecord.ConsentStatus.DECLINED}
+        else None
+    )
+    initial_verification = (
+        ScreeningRecord.VerificationStatus.VERIFIED
+        if is_declined
+        else (
+            ScreeningRecord.VerificationStatus.NEEDS_REVIEW
+            if consent_status != ScreeningRecord.ConsentStatus.OBTAINED
+            else ScreeningRecord.VerificationStatus.PENDING
+        )
+    )
     rec = ScreeningRecord.objects.create(
         participant=participant,
         school=school,
@@ -268,15 +309,21 @@ def record_screening_encounter(
         screening_date=screening_date,
         instrument_code=instrument_code,
         instrument_version=instrument_version,
-        raw_responses=raw_responses or {},
+        raw_responses=effective_raw_responses,
         consent_status=consent_status,
-        consent_source=consent_source,
+        consent_source=(consent_source or "").strip()[:120],
         consent_timestamp=ts,
         consent_recorded_by=safe_actor if consent_status != ScreeningRecord.ConsentStatus.UNKNOWN else None,
+        respondent_type=eff_respondent_type,
+        respondent_relationship=(respondent_relationship or "").strip()[:64],
+        screening_purpose=screening_purpose,
+        rescreening_reason=(rescreening_reason or "").strip()[:255],
+        supplemental_indicators_approved=bool(supplemental_indicators_approved),
         bnba_age_range=age_info["bnba_age_range"],
         age_estimated=age_info["age_estimated"],
         source=source,
         import_batch_code=import_batch_code,
+        verification_status=initial_verification,
         created_by=safe_actor,
     )
     record_audit(
@@ -284,12 +331,13 @@ def record_screening_encounter(
         action="screening.recorded",
         object_type="ScreeningRecord",
         object_id=rec.id,
-        summary=f"Mencatat skrining {rec.screening_code} untuk {participant.sijara_id} ({instrument_code})",
+        summary=f"Mencatat skrining {rec.screening_code} untuk {participant.sijara_id} ({instrument_code}, consent={consent_status})",
     )
-    if rec.raw_responses and rec.consent_status != ScreeningRecord.ConsentStatus.DECLINED:
+    if rec.raw_responses and rec.consent_status == ScreeningRecord.ConsentStatus.OBTAINED:
         from apps.screening.services import score_screening_record
 
         score_screening_record(screening=rec, actor=actor, execution_source=source)
+        rec.refresh_from_db()
     return rec
 
 
@@ -313,7 +361,7 @@ def search_participants(
         norm_q = normalize_name(q)
         cond = Q(sijara_id__icontains=q) | Q(normalized_name__icontains=norm_q) | Q(nisn__icontains=q)
         if q.isdigit() and len(q) == 16 and (user is None or user.is_puskesmas_staff):
-            cond |= Q(nik_hash=hash_nik(q)) | Q(nik_hash=_legacy_hash_nik(q))
+            cond |= Q(nik_hash__in=all_nik_hashes(q))
         if connection.vendor == "postgresql" and len(norm_q) >= 3:
             from django.contrib.postgres.search import TrigramSimilarity
             qs = qs.annotate(name_sim=TrigramSimilarity("normalized_name", norm_q)).filter(
@@ -358,7 +406,7 @@ def search_screenings(
         if user.is_puskesmas_staff:
             cond |= Q(participant__nisn__icontains=q)
             if q.isdigit() and len(q) == 16:
-                cond |= Q(participant__nik_hash=hash_nik(q)) | Q(participant__nik_hash=_legacy_hash_nik(q))
+                cond |= Q(participant__nik_hash__in=all_nik_hashes(q))
         qs = qs.filter(cond)
     if school_id:
         qs = qs.filter(school_id=school_id)

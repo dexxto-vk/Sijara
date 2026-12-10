@@ -1,4 +1,6 @@
 """Database models for configurable instruments, versioned immutable algorithms, screening results, risk indicators, and scoring executions."""
+import hashlib
+import json
 import uuid
 
 from django.conf import settings
@@ -8,11 +10,27 @@ from django.db import models
 from apps.participants.models import ScreeningRecord
 
 
+def compute_algorithm_rules_hash(
+    *,
+    question_definitions,
+    response_options,
+    scoring_rules,
+    interpretation_categories,
+) -> str:
+    payload = {
+        "question_definitions": question_definitions or [],
+        "response_options": response_options or [],
+        "scoring_rules": scoring_rules or {},
+        "interpretation_categories": interpretation_categories or {},
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
 class Instrument(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     code = models.CharField(max_length=40, unique=True, db_index=True)
     name = models.CharField(max_length=160)
-    min_age = models.PositiveSmallIntegerField(default=10)
+    min_age = models.PositiveSmallIntegerField(default=7)
     max_age = models.PositiveSmallIntegerField(default=18)
     description = models.TextField(blank=True, default="")
     reference_source = models.CharField(max_length=255, blank=True, default="")
@@ -41,16 +59,34 @@ class AlgorithmVersion(models.Model):
         ACTIVE_PRODUCTION = "ACTIVE_PRODUCTION", "Aktif Produksi"
         DEACTIVATED = "DEACTIVATED", "Dinonaktifkan"
 
+    class ClinicalGovernanceStage(models.TextChoices):
+        REFERENCE_AVAILABLE = "REFERENCE_AVAILABLE", "Referensi Klinis Tersedia"
+        TECHNICALLY_VALIDATED = "TECHNICALLY_VALIDATED", "Tervalidasi Secara Teknis"
+        CLINICAL_REVIEW_PENDING = "CLINICAL_REVIEW_PENDING", "Menunggu Tinjauan Klinis PJ Keswa"
+        CLINICALLY_APPROVED = "CLINICALLY_APPROVED", "Disetujui Klinis oleh PJ Keswa"
+        PRODUCTION_ACTIVATED = "PRODUCTION_ACTIVATED", "Diaktifkan untuk Produksi oleh ADMIN"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     instrument = models.ForeignKey(Instrument, on_delete=models.PROTECT, related_name="versions")
     version_number = models.CharField(max_length=32)
     status = models.CharField(max_length=32, choices=Status.choices, default=Status.DRAFT, db_index=True)
+    clinical_governance_stage = models.CharField(
+        max_length=32,
+        choices=ClinicalGovernanceStage.choices,
+        default=ClinicalGovernanceStage.REFERENCE_AVAILABLE,
+        db_index=True,
+    )
+    supplemental_module_approved = models.BooleanField(
+        default=False,
+        help_text="Persetujuan klinis terpisah untuk modul indikator keselamatan lokal Q7-Q11 (non-MMYS V.1).",
+    )
     question_definitions = models.JSONField(default=list)
     response_options = models.JSONField(default=list)
     scoring_rules = models.JSONField(default=dict)
     interpretation_categories = models.JSONField(default=dict)
     reference_document = models.CharField(max_length=255, blank=True, default="")
     change_description = models.TextField(blank=True, default="")
+    rules_integrity_hash = models.CharField(max_length=64, blank=True, default="")
     validation_passed = models.BooleanField(default=False)
     validation_report = models.JSONField(default=dict, blank=True)
     handbook_reviewed = models.BooleanField(default=False)
@@ -82,19 +118,38 @@ class AlgorithmVersion(models.Model):
     def is_immutable(self) -> bool:
         return self.status != self.Status.DRAFT
 
+    def compute_current_rules_hash(self) -> str:
+        return compute_algorithm_rules_hash(
+            question_definitions=self.question_definitions,
+            response_options=self.response_options,
+            scoring_rules=self.scoring_rules,
+            interpretation_categories=self.interpretation_categories,
+        )
+
     def save(self, *args, **kwargs):
+        current_hash = self.compute_current_rules_hash()
         if self.pk and AlgorithmVersion.objects.filter(pk=self.pk).exists():
             orig = AlgorithmVersion.objects.get(pk=self.pk)
-            if orig.is_immutable:
-                if (
-                    orig.scoring_rules != self.scoring_rules
-                    or orig.question_definitions != self.question_definitions
-                    or orig.response_options != self.response_options
-                    or orig.interpretation_categories != self.interpretation_categories
-                ):
+            rules_changed = (
+                orig.scoring_rules != self.scoring_rules
+                or orig.question_definitions != self.question_definitions
+                or orig.response_options != self.response_options
+                or orig.interpretation_categories != self.interpretation_categories
+            )
+            if rules_changed:
+                if orig.is_immutable:
                     raise ValidationError(
                         "Versi algoritma yang sudah dipublikasikan bersifat immutable; buat versi baru untuk mengubah aturan."
                     )
+                # Editing a DRAFT's rules or question definitions invalidates any prior validation/sign-off metadata
+                self.validation_passed = False
+                self.validation_report = {}
+                self.handbook_reviewed = False
+                self.clinical_sign_off_by = None
+                self.clinical_sign_off_at = None
+                self.clinical_sign_off_notes = ""
+        if not self.rules_integrity_hash or self.status == self.Status.DRAFT:
+            self.rules_integrity_hash = current_hash
         super().save(*args, **kwargs)
 
     def __str__(self) -> str:
@@ -115,6 +170,13 @@ class ScreeningResult(models.Model):
         INVALID = "INVALID", "Tidak valid"
         PENDING_REVIEW = "PENDING_REVIEW", "Perlu Review Petugas"
 
+    class SupplementalCompletionStatus(models.TextChoices):
+        NOT_RECORDED = "NOT_RECORDED", "Tidak Diisi / Tidak Digunakan"
+        NOT_AUTHORIZED = "NOT_AUTHORIZED", "Belum Diotorisasi (Q7-Q11)"
+        PARTIAL = "PARTIAL", "Terisi Sebagian"
+        COMPLETE = "COMPLETE", "Lengkap (Q7-Q11)"
+        INVALID = "INVALID", "Mengandung Nilai Tidak Valid"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     screening = models.ForeignKey(ScreeningRecord, on_delete=models.PROTECT, related_name="results")
     instrument_version = models.CharField(max_length=32)
@@ -123,6 +185,12 @@ class ScreeningResult(models.Model):
     anxiety_category = models.CharField(max_length=20, choices=Category.choices, db_index=True)
     depression_category = models.CharField(max_length=20, choices=Category.choices, db_index=True)
     completion_status = models.CharField(max_length=24, choices=CompletionStatus.choices, db_index=True)
+    supplemental_completion_status = models.CharField(
+        max_length=24,
+        choices=SupplementalCompletionStatus.choices,
+        default=SupplementalCompletionStatus.NOT_RECORDED,
+        db_index=True,
+    )
     explanation = models.TextField(blank=True, default="")
     processing_status = models.CharField(max_length=24, default="PROCESSED")
     is_latest = models.BooleanField(default=True, db_index=True)

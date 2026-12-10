@@ -238,7 +238,8 @@ def test_s7_security_headers_csp_no_cdn_open_redirect_path_traversal_and_healthz
     assert h_data["status"] == "ok"
     assert h_data["database"] == "ok"
     assert h_data["private_storage"] == "ok"
-    assert h_data["version"] == "0.8.2"
+    assert "environment" not in h_data
+    assert "version" not in h_data
 
 
 @pytest.mark.django_db(transaction=True)
@@ -310,6 +311,7 @@ def test_s7_end_to_end_workflows_a_through_i(s7_users, tmp_path):
         period=p2024,
         screening_date=datetime.date(2024, 6, 15),
         consent_status="OBTAINED",
+        respondent_type="SELF",
         raw_responses={
             "q1": "Ya", "q2": "Ya", "q3": "Ya",
             "q4": "Ya", "q5": "Ya", "q6": "Tidak",

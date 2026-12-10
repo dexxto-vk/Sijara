@@ -12,6 +12,7 @@ from apps.cases.models import (
     CaseStatusTransition,
     FollowUpCase,
     ReferralRecord,
+    SchoolSupportAuthorization,
 )
 from apps.notifications.models import Notification
 from apps.notifications.services import notify_role, notify_user
@@ -83,6 +84,14 @@ def _require_healthcare_staff(actor: User):
         raise PermissionDenied("Hanya staf Puskesmas berwenang (Admin, PJ Keswa, Nakes) yang dapat mengelola kasus.")
 
 
+def _assert_case_not_archived(case: FollowUpCase):
+    if case.is_archived:
+        raise ValidationError(
+            f"Kasus {case.case_code} berstatus diarsipkan (read-only). "
+            "Pulihkan arsip melalui modul Retensi & Arsip sebelum melakukan perubahan."
+        )
+
+
 def _build_q7_q11_snapshot(raw_responses: dict | None) -> tuple[dict, bool]:
     """Preserve positive, negative, missing, and invalid states for Q7-Q11 without making clinical diagnoses."""
     raw = raw_responses or {}
@@ -121,6 +130,7 @@ def create_case_from_screening(
     """Create one primary FollowUpCase linked to ScreeningRecord & ScreeningResult, preventing accidental duplicates."""
     _require_healthcare_staff(actor)
 
+    screening = ScreeningRecord.objects.select_for_update().get(pk=screening.pk)
     existing_count = FollowUpCase.objects.filter(source_screening=screening).count()
     if existing_count > 0:
         if not allow_additional_episode:
@@ -246,6 +256,7 @@ def create_manual_case(
     if assigned_staff is not None and not assigned_staff.is_puskesmas_staff:
         raise ValidationError("Penanggung jawab kasus harus merupakan staf Puskesmas yang aktif.")
 
+    participant = Participant.objects.select_for_update().get(pk=participant.pk)
     existing_for_participant = FollowUpCase.objects.filter(participant=participant).count()
     case = FollowUpCase.objects.create(
         participant=participant,
@@ -298,6 +309,8 @@ def create_manual_case(
 @transaction.atomic
 def assign_case_priority(*, actor: User, case: FollowUpCase, priority: str, reason: str) -> FollowUpCase:
     _require_healthcare_staff(actor)
+    locked = FollowUpCase.objects.select_for_update().get(pk=case.pk)
+    _assert_case_not_archived(locked)
     valid = {FollowUpCase.Priority.ROUTINE, FollowUpCase.Priority.PRIORITY, FollowUpCase.Priority.URGENT}
     if priority not in valid:
         raise ValidationError("Prioritas operasional harus Rutin, Prioritas, atau Mendesak.")
@@ -334,6 +347,8 @@ def assign_case_priority(*, actor: User, case: FollowUpCase, priority: str, reas
 @transaction.atomic
 def assign_case_staff(*, actor: User, case: FollowUpCase, new_staff: User | None, notes: str = "") -> FollowUpCase:
     _require_healthcare_staff(actor)
+    locked = FollowUpCase.objects.select_for_update().get(pk=case.pk)
+    _assert_case_not_archived(locked)
     if new_staff is not None and not new_staff.is_puskesmas_staff:
         raise ValidationError("Penanggung jawab kasus harus merupakan staf Puskesmas yang disetujui.")
 
@@ -379,6 +394,8 @@ def transition_case_status(
     related_follow_up_code: str = "",
 ) -> FollowUpCase:
     _require_healthcare_staff(actor)
+    locked = FollowUpCase.objects.select_for_update().get(pk=case.pk)
+    _assert_case_not_archived(locked)
     if not (reason or "").strip():
         raise ValidationError("Alasan perubahan status kasus wajib diisi.")
 
@@ -432,6 +449,8 @@ def reopen_closed_case(
 ) -> FollowUpCase:
     """Reopen a COMPLETED/CLOSED case with role enforcement and mandatory PJ Keswa notification when reopened by NAKES."""
     _require_healthcare_staff(actor)
+    locked = FollowUpCase.objects.select_for_update().get(pk=case.pk)
+    _assert_case_not_archived(locked)
     if case.status not in {FollowUpCase.Status.COMPLETED, FollowUpCase.Status.CLOSED}:
         raise ValidationError("Hanya kasus berstatus Selesai atau Ditutup yang dapat dibuka kembali.")
     if not (reason or "").strip():
@@ -500,6 +519,8 @@ def create_referral(
     status: str = ReferralRecord.Status.PREPARING,
 ) -> ReferralRecord:
     _require_healthcare_staff(actor)
+    case = FollowUpCase.objects.select_for_update().get(pk=case.pk)
+    _assert_case_not_archived(case)
     if not (destination_facility or "").strip():
         raise ValidationError("Fasilitas tujuan rujukan wajib diisi.")
     if not (referral_reason or "").strip():
@@ -538,6 +559,8 @@ def update_referral_status(
     mark_facility_received: bool = False,
 ) -> ReferralRecord:
     _require_healthcare_staff(actor)
+    referral = ReferralRecord.objects.select_related("case").select_for_update().get(pk=referral.pk)
+    _assert_case_not_archived(referral.case)
     if new_status not in ReferralRecord.Status.values:
         raise ValidationError("Status rujukan tidak valid.")
 
@@ -579,3 +602,111 @@ def update_referral_status(
         summary=f"Memperbarui rujukan {referral.referral_code} -> {new_status}",
     )
     return referral
+
+
+@transaction.atomic
+def authorize_school_support(
+    *,
+    actor: User,
+    case: FollowUpCase,
+    guru_bk_trained_by_puskesmas: bool,
+    puskesmas_feasibility_assessed: bool,
+    school_capacity_verified: bool,
+    assigned_school_counselor: User | None = None,
+    sanitized_guidance_notes: str = "",
+) -> SchoolSupportAuthorization:
+    """
+    Issue Puskesmas authorization for Guru BK / school mentoring per Buku Saku Kemenkes 2026 (hal. 7).
+    Requires all 3 Puskesmas prerequisites and enforces minimum necessary access (school boundary + sanitized notes only).
+    """
+    _require_healthcare_staff(actor)
+    locked = FollowUpCase.objects.select_for_update().get(pk=case.pk)
+    _assert_case_not_archived(locked)
+    if not (guru_bk_trained_by_puskesmas and puskesmas_feasibility_assessed and school_capacity_verified):
+        raise ValidationError(
+            "Otorisasi pendampingan sekolah ditolak: pembinaan Guru BK, penilaian kelayakan Puskesmas, "
+            "dan verifikasi kemampuan sekolah wajib terpenuhi (Buku Saku Kemenkes 2026 hal. 7)."
+        )
+    if assigned_school_counselor is not None:
+        from apps.schools.selectors import authorized_school_ids
+
+        if assigned_school_counselor.role != User.Role.GURU or not assigned_school_counselor.is_approved:
+            raise ValidationError("Pendamping sekolah yang ditugaskan harus merupakan akun Guru/BK yang disetujui.")
+        if (
+            assigned_school_counselor.assigned_school_id != locked.school_id
+            and locked.school_id not in authorized_school_ids(assigned_school_counselor)
+        ):
+            raise ValidationError("Pelanggaran batas sekolah: Guru/BK tidak berasal dari sekolah kasus ini.")
+
+    auth = SchoolSupportAuthorization.objects.create(
+        case=locked,
+        school=locked.school,
+        guru_bk_trained_by_puskesmas=True,
+        puskesmas_feasibility_assessed=True,
+        school_capacity_verified=True,
+        status=SchoolSupportAuthorization.Status.AUTHORIZED,
+        authorized_by=actor,
+        authorized_at=timezone.now(),
+        assigned_school_counselor=assigned_school_counselor,
+        sanitized_guidance_notes=(sanitized_guidance_notes or "").strip(),
+    )
+    record_audit(
+        actor=actor,
+        action="case.school_support_authorized",
+        object_type="SchoolSupportAuthorization",
+        object_id=auth.id,
+        summary=f"Otorisasi pendampingan Guru BK untuk {locked.case_code} ({locked.school.name})",
+    )
+    return auth
+
+
+@transaction.atomic
+def return_school_support_to_puskesmas(
+    *,
+    actor: User,
+    authorization: SchoolSupportAuthorization,
+    reason: str,
+) -> SchoolSupportAuthorization:
+    """Record return referral from school mentoring back to Puskesmas (Buku Saku Kemenkes 2026 hal. 7 & P09-02)."""
+    if not getattr(actor, "is_authenticated", False) or not actor.is_approved:
+        raise PermissionDenied("Akses ditolak.")
+    if authorization.status not in {
+        SchoolSupportAuthorization.Status.AUTHORIZED,
+        SchoolSupportAuthorization.Status.MONITORING,
+    }:
+        raise PermissionDenied("Otorisasi pendampingan tidak dalam status aktif untuk dirujuk kembali.")
+    if (
+        authorization.case.source_screening is not None
+        and authorization.case.source_screening.consent_status == ScreeningRecord.ConsentStatus.DECLINED
+    ):
+        raise PermissionDenied("Akses pendampingan dihentikan karena persetujuan skrining telah ditolak (DECLINED).")
+    if actor.role == User.Role.GURU:
+        from apps.schools.selectors import authorized_school_ids
+
+        if (
+            actor.assigned_school_id != authorization.school_id
+            and authorization.school_id not in authorized_school_ids(actor)
+        ):
+            raise PermissionDenied("Guru hanya dapat merujuk kembali kasus dari sekolahnya sendiri.")
+        if authorization.assigned_school_counselor_id != actor.id:
+            raise PermissionDenied(
+                "Akses ditolak: hanya Guru BK yang secara eksplisit ditugaskan Puskesmas yang dapat menindaklanjuti otorisasi ini."
+            )
+    if not (reason or "").strip():
+        raise ValidationError("Alasan rujukan kembali ke Puskesmas wajib diisi.")
+
+    _assert_case_not_archived(authorization.case)
+    authorization.status = SchoolSupportAuthorization.Status.RETURNED_TO_PUSKESMAS
+    authorization.return_referral_reason = reason.strip()
+    authorization.return_referral_date = timezone.localdate()
+    authorization.save(
+        update_fields=["status", "return_referral_reason", "return_referral_date", "updated_at"]
+    )
+    record_audit(
+        actor=actor,
+        action="case.school_support_returned_to_puskesmas",
+        object_type="SchoolSupportAuthorization",
+        object_id=authorization.id,
+        summary=f"Rujukan kembali ke Puskesmas untuk {authorization.case.case_code}",
+    )
+    return authorization

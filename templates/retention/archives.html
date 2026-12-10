@@ -47,7 +47,15 @@
           </td>
           <td class="small">
             <div class="d-flex flex-wrap gap-1">
-              <a href="{% url 'retention:download_archive' arc.id %}" class="btn btn-outline-secondary btn-sm">Unduh Privat</a>
+              {% if can_restore %}
+              <form method="post" action="{% url 'retention:download_archive' arc.id %}" class="d-flex gap-1 m-0">
+                {% csrf_token %}
+                <input type="text" name="download_justification" class="form-control form-control-sm" style="width:150px;" placeholder="Alasan unduh..." required minlength="5">
+                <button type="submit" class="btn btn-outline-secondary btn-sm">Unduh Privat</button>
+              </form>
+              {% else %}
+              <span class="badge text-bg-light border text-muted">Lihat metadata saja</span>
+              {% endif %}
               {% if can_restore and not arc.is_restored %}
               <form method="post" class="d-flex gap-1 m-0">
                 {% csrf_token %}

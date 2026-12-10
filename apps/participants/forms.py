@@ -170,7 +170,14 @@ class ScreeningRecordForm(forms.Form):
     )
     instrument_code = forms.ChoiceField(
         label="Instrumen",
-        choices=[("MMYS_10_18", "MMYS 10-18 tahun"), ("PHQ_4", "PHQ-4"), ("SRQ_20", "SRQ-20"), ("EPDS", "EPDS")],
+        choices=[
+            ("MMYS_10_18", "MMYS V.1 (Usia 7-18 tahun — 7-9 diwakili, 10-18 mandiri)"),
+            ("ASSIST", "ASSIST (Skrining Tambahan NAPZA — Belum Diaktifkan)"),
+            ("SDQ", "SDQ (Skrining Tambahan — Belum Diaktifkan)"),
+            ("PHQ_4", "PHQ-4"),
+            ("SRQ_20", "SRQ-20"),
+            ("EPDS", "EPDS"),
+        ],
         widget=forms.Select(attrs={"class": "form-select"}),
     )
     consent_status = forms.ChoiceField(
@@ -184,6 +191,30 @@ class ScreeningRecordForm(forms.Form):
         required=False,
         initial="Formulir Input Manual",
         widget=forms.TextInput(attrs={"class": "form-control"}),
+    )
+    respondent_type = forms.ChoiceField(
+        label="Jenis Responden Pengisi Kuesioner",
+        choices=ScreeningRecord.RespondentType.choices,
+        initial=ScreeningRecord.RespondentType.SELF,
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    respondent_relationship = forms.CharField(
+        label="Hubungan Responden (bila diwakili orang tua/wali/pengasuh)",
+        required=False,
+        max_length=64,
+        widget=forms.TextInput(attrs={"class": "form-control", "placeholder": "Contoh: Ibu Kandung / Ayah / Wali"}),
+    )
+    screening_purpose = forms.ChoiceField(
+        label="Tujuan Skrining",
+        choices=ScreeningRecord.ScreeningPurpose.choices,
+        initial=ScreeningRecord.ScreeningPurpose.ANNUAL_ROUTINE,
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    rescreening_reason = forms.CharField(
+        label="Alasan Skrining Ulang (jika skrining ulang)",
+        required=False,
+        max_length=255,
+        widget=forms.TextInput(attrs={"class": "form-control", "placeholder": "Contoh: Evaluasi 1 bulan pasca konseling"}),
     )
     notes = forms.CharField(
         label="Catatan Respons Mentah (Skoring otomatis aktif pada S3)",

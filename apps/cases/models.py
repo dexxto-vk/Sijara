@@ -92,6 +92,13 @@ class FollowUpCase(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source_screening", "episode_number"],
+                condition=models.Q(source_screening__isnull=False),
+                name="uq_case_source_screening_episode",
+            )
+        ]
         indexes = [
             models.Index(fields=["case_code"]),
             models.Index(fields=["status", "priority"]),
@@ -162,11 +169,19 @@ class ReferralRecord(models.Model):
         UNABLE_TO_CONTACT = "UNABLE_TO_CONTACT", "Tidak Dapat Dihubungi"
         CANCELLED = "CANCELLED", "Dibatalkan"
 
+    class FacilityTier(models.TextChoices):
+        FKTP = "FKTP", "FKTP (Puskesmas / Klinik Pratama)"
+        FKTL = "FKTL", "FKTL (Rumah Sakit / Psikiater)"
+        IGD_RS = "IGD_RS", "IGD Rumah Sakit (Kegawatdaruratan)"
+        RETURN_TO_PUSKESMAS = "RETURN_TO_PUSKESMAS", "Rujukan Kembali Sekolah ke Puskesmas"
+        OTHER = "OTHER", "Fasilitas Lainnya"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     referral_code = models.CharField(max_length=24, unique=True, editable=False)
     case = models.ForeignKey(FollowUpCase, on_delete=models.CASCADE, related_name="referrals")
     referring_facility = models.CharField(max_length=160, default="Puskesmas Kecamatan Cilandak")
     destination_facility = models.CharField(max_length=180)
+    facility_tier = models.CharField(max_length=24, choices=FacilityTier.choices, default=FacilityTier.FKTL)
     referral_date = models.DateField(default=timezone.localdate)
     referral_reason = models.TextField()
     status = models.CharField(max_length=32, choices=Status.choices, default=Status.PREPARING)
@@ -193,3 +208,61 @@ class ReferralRecord(models.Model):
 
     def __str__(self) -> str:
         return f"{self.referral_code} ({self.destination_facility} - {self.get_status_display()})"
+
+
+class SchoolSupportAuthorization(models.Model):
+    """
+    Documents Puskesmas-authorized Guru BK / school mentoring per Buku Saku Kemenkes 2026 (hal. 7):
+      - Pembinaan Guru BK oleh Puskesmas
+      - Penilaian kelayakan tindak lanjut di sekolah oleh Puskesmas
+      - Otorisasi Puskesmas & penugasan pendampingan
+      - Pemantauan & mekanisme rujukan kembali ke Puskesmas
+    Grants ONLY sanitized coordination scope (minimum necessary access; never opens raw clinical notes/Q7-Q11).
+    """
+
+    class Status(models.TextChoices):
+        PENDING_ASSESSMENT = "PENDING_ASSESSMENT", "Menunggu Penilaian Kelayakan Puskesmas"
+        AUTHORIZED = "AUTHORIZED", "Diotorisasi Puskesmas untuk Pendampingan"
+        MONITORING = "MONITORING", "Dalam Pemantauan"
+        RETURNED_TO_PUSKESMAS = "RETURNED_TO_PUSKESMAS", "Dirujuk Kembali ke Puskesmas"
+        COMPLETED = "COMPLETED", "Pendampingan Selesai"
+        REVOKED = "REVOKED", "Otorisasi Dicabut"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    case = models.ForeignKey(FollowUpCase, on_delete=models.CASCADE, related_name="school_support_authorizations")
+    school = models.ForeignKey(School, on_delete=models.PROTECT, related_name="support_authorizations")
+    guru_bk_trained_by_puskesmas = models.BooleanField(
+        default=False, help_text="Konfirmasi Guru BK/sekolah telah mendapat pembinaan dari Puskesmas."
+    )
+    puskesmas_feasibility_assessed = models.BooleanField(
+        default=False, help_text="Konfirmasi penilaian Puskesmas bahwa kondisi peserta layak didampingi di sekolah."
+    )
+    school_capacity_verified = models.BooleanField(
+        default=False, help_text="Konfirmasi sekolah/Guru BK dinilai mampu melakukan pendampingan sesuai kewenangan."
+    )
+    status = models.CharField(max_length=28, choices=Status.choices, default=Status.PENDING_ASSESSMENT, db_index=True)
+    authorized_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="issued_school_support_authorizations"
+    )
+    authorized_at = models.DateTimeField(null=True, blank=True)
+    assigned_school_counselor = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="assigned_school_supports"
+    )
+    sanitized_guidance_notes = models.TextField(
+        blank=True,
+        default="",
+        help_text="Arahan pendampingan tersanitasi untuk Guru BK (dilarang memuat detail klinis/Q7-Q11).",
+    )
+    monitoring_notes = models.TextField(blank=True, default="")
+    return_referral_reason = models.TextField(blank=True, default="")
+    return_referral_date = models.DateField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Otorisasi Pendampingan Sekolah"
+        verbose_name_plural = "Otorisasi Pendampingan Sekolah"
+
+    def __str__(self) -> str:
+        return f"{self.case.case_code} · {self.school.name} ({self.get_status_display()})"

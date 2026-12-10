@@ -14,3 +14,5 @@ staticfiles/
 *.csv
 !tests/fixtures/*.csv
 external_governance/
+dist/
+.ruff_cache/

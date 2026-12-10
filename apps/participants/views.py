@@ -1,6 +1,7 @@
 """Views for participant list/search, participant detail/edit/transfer/screening, targets, and periods."""
 from django.contrib import messages
 from django.core.paginator import Paginator
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 
 from apps.accounts.models import User
@@ -14,7 +15,14 @@ from apps.participants.forms import (
     ScreeningRecordForm,
     TargetSetForm,
 )
-from apps.participants.models import GRADE_CHOICES, Participant, ReportingPeriod, TargetMember, TargetSet
+from apps.participants.models import (
+    GRADE_CHOICES,
+    Participant,
+    ReportingPeriod,
+    ScreeningRecord,
+    TargetMember,
+    TargetSet,
+)
 from apps.participants.normalizers import parse_flexible_date
 from apps.participants.services import (
     create_participant_with_enrollment,
@@ -26,6 +34,41 @@ from apps.participants.services import (
     update_participant_profile,
 )
 from apps.schools.models import School
+
+
+@require_roles(User.Role.ADMIN, User.Role.PJ_KESWA, User.Role.NAKES)
+def participant_picker_search(request):
+    """Server-side paginated participant search (prevents 100/150 truncation and disambiguates similar names)."""
+    q = (request.GET.get("q") or "").strip()
+    school_id = (request.GET.get("school") or "").strip()
+    qs = search_participants(user=request.user, query=q, school_id=school_id)
+    page_obj = Paginator(qs, 25).get_page(request.GET.get("page"))
+    items = []
+    for p in page_obj.object_list:
+        enr = p.current_enrollment
+        school_label = enr.school.name if enr else "-"
+        grade_label = f"Kelas {enr.grade}" if (enr and enr.grade) else "Kelas -"
+        dob_label = p.dob.strftime("%d/%m/%Y") if p.dob else "DOB -"
+        items.append(
+            {
+                "id": str(p.id),
+                "sijara_id": p.sijara_id,
+                "full_name": p.full_name,
+                "school_name": school_label,
+                "grade": enr.grade if enr else None,
+                "dob": p.dob.isoformat() if p.dob else None,
+                "display_label": f"{p.full_name} ({p.sijara_id} · {school_label} · {grade_label} · {dob_label})",
+            }
+        )
+    return JsonResponse(
+        {
+            "results": items,
+            "page": page_obj.number,
+            "num_pages": page_obj.paginator.num_pages,
+            "total_count": page_obj.paginator.count,
+            "has_next": page_obj.has_next(),
+        }
+    )
 
 
 @require_roles(User.Role.ADMIN, User.Role.PJ_KESWA, User.Role.NAKES)
@@ -181,6 +224,10 @@ def participant_detail(request, participant_id):
                         raw_responses={"notes": cd["notes"]},
                         consent_status=cd["consent_status"],
                         consent_source=cd.get("consent_source") or "Formulir Input Manual",
+                        respondent_type=cd.get("respondent_type") or ScreeningRecord.RespondentType.UNSPECIFIED,
+                        respondent_relationship=cd.get("respondent_relationship") or "",
+                        screening_purpose=cd.get("screening_purpose") or ScreeningRecord.ScreeningPurpose.ANNUAL_ROUTINE,
+                        rescreening_reason=cd.get("rescreening_reason") or "",
                     )
                     messages.success(request, f"Catatan skrining {rec.screening_code} disimpan (skoring aktif di S3).")
                 return redirect("participants:detail", participant_id=participant.id)

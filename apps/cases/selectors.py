@@ -241,19 +241,33 @@ def get_case_timeline(*, user, case: FollowUpCase) -> list[dict]:
 
 
 def visible_teacher_coordination_summary(*, user) -> dict:
-    """Strictly school-scoped, sanitized follow-up summary and approved school documents for Portal Guru."""
+    """Strictly counselor/case-scoped, sanitized follow-up summary and approved school documents for Portal Guru."""
+    from apps.screening.selectors import authorized_teacher_case_ids
+
     school_ids = authorized_school_ids(user)
+    authorized_case_ids = authorized_teacher_case_ids(user)
     closed_statuses = [FollowUpCase.Status.COMPLETED, FollowUpCase.Status.CLOSED, FollowUpCase.Status.CANCELLED]
-    cases_qs = FollowUpCase.objects.filter(school_id__in=school_ids).select_related("participant", "school")
+    cases_qs = (
+        FollowUpCase.objects.filter(id__in=authorized_case_ids, school_id__in=school_ids)
+        .select_related("participant", "school")
+    )
     active_cases_count = cases_qs.exclude(status__in=closed_statuses).count()
 
     safe_docs = list(
         CaseDocument.objects.filter(
+            case_id__in=authorized_case_ids,
             case__school_id__in=school_ids,
             visibility=Visibility.AUTHORIZED_SCHOOL_VIEW,
             is_sanitized_school_copy=True,
             is_current=True,
         ).select_related("case", "case__participant", "case__school", "visibility_authorized_by")
+    )
+    safe_follow_ups = list(
+        FollowUpRecord.objects.filter(
+            case_id__in=authorized_case_ids,
+            case__school_id__in=school_ids,
+            visibility=Visibility.AUTHORIZED_SCHOOL_VIEW,
+        ).select_related("case", "case__participant", "case__school")
     )
 
     safe_cases = []
@@ -270,4 +284,5 @@ def visible_teacher_coordination_summary(*, user) -> dict:
         "approved_documents_count": len(safe_docs),
         "safe_cases": safe_cases,
         "approved_documents": safe_docs,
+        "school_follow_ups": safe_follow_ups,
     }

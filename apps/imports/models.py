@@ -37,6 +37,8 @@ class ImportBatch(models.Model):
         SCREENING_RESULTS = "SCREENING_RESULTS", "Hasil Skrining"
 
     class Status(models.TextChoices):
+        STAGING_QUEUED = "STAGING_QUEUED", "Menunggu Staging Latar Belakang"
+        STAGING = "STAGING", "Staging"
         UPLOADED = "UPLOADED", "Diunggah"
         MAPPED = "MAPPED", "Dipetakan"
         VALIDATED = "VALIDATED", "Tervalidasi"
@@ -85,6 +87,7 @@ class ImportBatch(models.Model):
     @property
     def is_closed(self) -> bool:
         return self.status in {
+            self.Status.STAGING_QUEUED,
             self.Status.PROCESSING,
             self.Status.COMMITTED,
             self.Status.ROLLED_BACK,
@@ -186,9 +189,10 @@ class ImportBatchEffect(models.Model):
 
 
 class ImportJob(models.Model):
-    """DB-backed background job queue for large import batch commits (no external broker required)."""
+    """DB-backed background job queue with lease/heartbeat/fencing recovery for large import staging & commits."""
 
     class JobType(models.TextChoices):
+        STAGE = "STAGE", "Staging Berkas Besar"
         COMMIT = "COMMIT", "Simpan Batch"
 
     class Status(models.TextChoices):
@@ -210,6 +214,14 @@ class ImportJob(models.Model):
     )
     override_duplicate = models.BooleanField(default=False)
     override_reason = models.TextField(blank=True, default="")
+    staging_file_path = models.CharField(max_length=300, blank=True, default="")
+    staging_options = models.JSONField(default=dict, blank=True)
+    worker_id = models.CharField(max_length=80, blank=True, default="")
+    lease_token = models.UUIDField(null=True, blank=True, db_index=True)
+    lease_expires_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    heartbeat_at = models.DateTimeField(null=True, blank=True)
+    attempt_count = models.PositiveSmallIntegerField(default=0)
+    max_attempts = models.PositiveSmallIntegerField(default=3)
     total_rows = models.PositiveIntegerField(default=0)
     processed_rows = models.PositiveIntegerField(default=0)
     created_count = models.PositiveIntegerField(default=0)

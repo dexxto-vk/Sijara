@@ -194,7 +194,7 @@
     {% endif %}
 
     {% if case.status == 'COMPLETED' or case.status == 'CLOSED' %}
-    <div class="sijara-card p-3 border-warning">
+    <div class="sijara-card p-3 border-warning mb-3">
       <h2 class="h6 fw-bold mb-2">Buka Kembali Kasus Tertutup</h2>
       <form method="post" class="vstack gap-2">
         {% csrf_token %}
@@ -204,6 +204,57 @@
       </form>
     </div>
     {% endif %}
+
+    <div class="sijara-card p-3 mb-3">
+      <h2 class="h6 fw-bold mb-1">Otorisasi Pendampingan Guru BK (Kemenkes 2026 hal. 7)</h2>
+      <p class="small text-muted mb-2">
+        Pendampingan di sekolah hanya diaktifkan setelah seluruh prasyarat pembinaan, kelayakan, kapasitas sekolah, dan penunjukan Guru BK tertentu diverifikasi Puskesmas.
+      </p>
+      {% if school_support_authorizations %}
+      <div class="vstack gap-2 mb-3">
+        {% for auth in school_support_authorizations %}
+        <div class="border rounded p-2 small">
+          <div class="d-flex justify-content-between align-items-center">
+            <strong>{{ auth.assigned_school_counselor.full_name|default:"Guru BK Belum Ditunjuk" }}</strong>
+            <span class="badge text-bg-light border">{{ auth.get_status_display }}</span>
+          </div>
+          {% if auth.sanitized_guidance_notes %}
+          <div class="mt-1 text-muted">Panduan tersanitasi: {{ auth.sanitized_guidance_notes }}</div>
+          {% endif %}
+          {% if auth.return_referral_reason %}
+          <div class="mt-1 text-danger">Rujukan kembali ke Puskesmas: {{ auth.return_referral_reason }}</div>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+      <form method="post" action="{% url 'cases:authorize_school_support' case.id %}" class="vstack gap-2">
+        {% csrf_token %}
+        <div class="form-check small">
+          <input class="form-check-input" type="checkbox" name="guru_bk_trained_by_puskesmas" id="chkTrained" value="1" required>
+          <label class="form-check-label" for="chkTrained">Guru BK telah dibina oleh Puskesmas</label>
+        </div>
+        <div class="form-check small">
+          <input class="form-check-input" type="checkbox" name="puskesmas_feasibility_assessed" id="chkFeasible" value="1" required>
+          <label class="form-check-label" for="chkFeasible">Kelayakan tindak lanjut di sekolah telah dinilai Puskesmas</label>
+        </div>
+        <div class="form-check small">
+          <input class="form-check-input" type="checkbox" name="school_capacity_verified" id="chkCapacity" value="1" required>
+          <label class="form-check-label" for="chkCapacity">Kapasitas pendampingan sekolah telah diverifikasi</label>
+        </div>
+        <div>
+          <label class="form-label small fw-semibold mb-1" for="selCounselor">Guru BK yang Ditugaskan ({{ case.school.name }})</label>
+          <select name="assigned_school_counselor_id" id="selCounselor" class="form-select form-select-sm" required>
+            <option value="">-- Pilih Guru BK Sekolah --</option>
+            {% for g in school_counselors %}
+              <option value="{{ g.id }}">{{ g.full_name }} ({{ g.email }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <textarea name="sanitized_guidance_notes" rows="2" class="form-control form-control-sm" placeholder="Catatan panduan tersanitasi untuk Guru BK (jangan sertakan catatan klinis internal/NIK)..."></textarea>
+        <button type="submit" class="btn btn-sijara btn-sm">Terbitkan Otorisasi Pendampingan Guru BK</button>
+      </form>
+    </div>
   </div>
 </div>
 {% endblock %}

@@ -3,8 +3,8 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
   <div>
-    <h1 class="h3 fw-bold mb-0">Hasil Skoring MMYS (10–18 Tahun)</h1>
-    <p class="small text-muted mb-0">Hasil skrining adalah indikasi kemungkinan gejala, bukan diagnosis psikiatri</p>
+    <h1 class="h3 fw-bold mb-0">Hasil Skoring MMYS V.1 (7–18 Tahun)</h1>
+    <p class="small text-muted mb-0">{{ non_diagnostic_disclaimer }}</p>
   </div>
   {% if active_algo %}
     <span class="badge text-bg-light border">Algoritma aktif: {{ active_algo.version_number }} ({{ active_algo.get_status_display }})</span>
@@ -89,7 +89,8 @@
 </div>
 
 <div class="sijara-card p-3">
-  <h2 class="h6 fw-bold mb-3">Input Manual Skrining MMYS (Q1–Q11)</h2>
+  <h2 class="h6 fw-bold mb-1">Input Manual Skrining MMYS V.1 (7–18 Tahun)</h2>
+  <p class="small text-muted mb-3">Usia 7–9 tahun diisi oleh orang tua/wali; usia 10–18 tahun diisi secara mandiri. Periode penilaian: 14 hari (2 minggu) terakhir.</p>
   <form method="post">
     {% csrf_token %}
     <input type="hidden" name="action" value="manual_mmys">
@@ -118,16 +119,65 @@
       </div>
     </div>
     <div class="row g-2 mb-3">
-      {% for q in questions %}
-      <div class="col-md-4 col-sm-6">
-        <label class="form-label small fw-semibold mb-1">{{ q.label }}</label>
-        <select name="{{ q.code }}" class="form-select form-select-sm">
-          <option value="Tidak">Tidak</option>
-          <option value="Ya">Ya</option>
-          <option value="">Kosong / tidak diisi</option>
+      <div class="col-md-4">
+        <label class="form-label small fw-semibold mb-1">Jenis Responden</label>
+        <select name="respondent_type" class="form-select form-select-sm">
+          {% for val, lbl in respondent_choices %}<option value="{{ val }}">{{ lbl }}</option>{% endfor %}
         </select>
       </div>
-      {% endfor %}
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold mb-1">Hubungan Responden (bila diwakili)</label>
+        <input type="text" name="respondent_relationship" class="form-control form-control-sm" placeholder="Ibu / Ayah / Wali">
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold mb-1">Tujuan Skrining</label>
+        <select name="screening_purpose" class="form-select form-select-sm">
+          {% for val, lbl in purpose_choices %}<option value="{{ val }}">{{ lbl }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-semibold mb-1">Alasan Ulang (opsional)</label>
+        <input type="text" name="rescreening_reason" class="form-control form-control-sm" placeholder="Evaluasi 1 bln">
+      </div>
+    </div>
+
+    <div class="border rounded p-2 mb-3 bg-light">
+      <div class="small fw-bold mb-2">Bagian A — 6 Pertanyaan Inti MMYS V.1 (Resmi Buku Saku Kemenkes RI 2026, Wajib Lengkap)</div>
+      <div class="row g-2">
+        {% for q in core_questions %}
+        <div class="col-md-6">
+          <label class="form-label small fw-semibold mb-1">{{ q.scale }} · {{ q.code|upper }}: {{ q.label }}</label>
+          <select name="{{ q.code }}" class="form-select form-select-sm">
+            <option value="Tidak">Tidak</option>
+            <option value="Ya">Ya</option>
+            <option value="">Kosong / tidak diisi</option>
+          </select>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="border rounded p-2 mb-3">
+      <div class="small fw-bold mb-1">Bagian B — Indikator Keselamatan Tambahan Lokal SIJARA (Q7–Q11, Non-MMYS V.1)</div>
+      <div class="small text-muted mb-2">Bukan bagian dari 6 pertanyaan resmi MMYS V.1; tidak mengubah kategori ansietas/depresi MMYS. Jawaban kosong tetap tercatat kosong (tidak otomatis dianggap Tidak).</div>
+      <div class="form-check mb-2">
+        <input class="form-check-input" type="checkbox" name="supplemental_indicators_approved" value="yes" id="suppApprovedCheck">
+        <label class="form-check-label small" for="suppApprovedCheck">
+          Persetujuan pencatatan &amp; pemrosesan indikator tambahan Q7–Q11 diperoleh (tetap memerlukan persetujuan modul pada versi algoritma).
+        </label>
+      </div>
+      <div class="row g-2">
+        {% for q in supplemental_questions %}
+        <div class="col-md-4 col-sm-6">
+          <label class="form-label small fw-semibold mb-1">{{ q.label }}</label>
+          <select name="{{ q.code }}" class="form-select form-select-sm">
+            <option value="">Kosong / tidak diisi</option>
+            <option value="Tidak">Tidak</option>
+            <option value="Ya">Ya</option>
+          </select>
+        </div>
+        {% endfor %}
+      </div>
     </div>
     <button type="submit" class="btn btn-sijara btn-sm">Simpan &amp; Hitung Skoring MMYS</button>
   </form>

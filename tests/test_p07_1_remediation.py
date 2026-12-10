@@ -410,12 +410,13 @@ def test_p1_5_true_archive_removal_and_full_reconstruction_restoration(tmp_path)
         referral_date=datetime.date(2023, 6, 20), referral_reason="Evaluasi lanjutan",
     )
 
-    with override_settings(PRIVATE_STORAGE_ROOT=tmp_path):
+    with override_settings(PRIVATE_STORAGE_ROOT=tmp_path, ARCHIVE_ROOT=tmp_path / "archives"):
         att_rel = "case_docs/sample_note.txt"
         att_abs = tmp_path / att_rel
         att_abs.parent.mkdir(parents=True, exist_ok=True)
         att_bytes = b"lampiran-kasus-sintetis-p071"
         att_abs.write_bytes(att_bytes)
+        from apps.documentation.services import DOC_ENVELOPE_PREFIX, read_private_document_bytes
         from apps.retention.crypto import sha256_hex
 
         CaseDocument.objects.create(
@@ -443,7 +444,9 @@ def test_p1_5_true_archive_removal_and_full_reconstruction_restoration(tmp_path)
         assert restored.referrals.count() == 1
         assert restored.documents.count() == 1
         assert att_abs.exists() is True
-        assert att_abs.read_bytes() == att_bytes
+        # Restored attachment MUST remain encrypted at rest (SIJARA_DOC_V1) and decrypt to exact original bytes
+        assert att_abs.read_bytes().startswith(DOC_ENVELOPE_PREFIX)
+        assert read_private_document_bytes(user=pj, doc=restored.documents.first()) == att_bytes
 
         # Duplicate restoration MUST be blocked
         with pytest.raises(ValidationError, match="sudah pernah direstorasi"):
@@ -524,15 +527,26 @@ def test_p1_7_small_group_total_suppression_and_portal_guru_no_raw_count():
         code="PRV-2026", year=2026, label="2026",
         start_date=datetime.date(2026, 1, 1), end_date=datetime.date(2026, 12, 31),
     )
+    from apps.cases.models import SchoolSupportAuthorization
+
     for idx in range(2):
         p = Participant.objects.create(
             sijara_id=f"SJR-PRV-{idx:03d}", full_name=f"Siswa Privasi {idx}",
             normalized_name=f"siswa privasi {idx}",
         )
         Enrollment.objects.create(participant=p, school=school, grade=7, school_year="2026/2027", is_current=True)
-        FollowUpCase.objects.create(
+        c_obj = FollowUpCase.objects.create(
             participant=p, school=school, reporting_period=period,
             status=FollowUpCase.Status.FOLLOW_UP_IN_PROGRESS,
+        )
+        SchoolSupportAuthorization.objects.create(
+            case=c_obj,
+            school=school,
+            guru_bk_trained_by_puskesmas=True,
+            puskesmas_feasibility_assessed=True,
+            school_capacity_verified=True,
+            assigned_school_counselor=guru,
+            status=SchoolSupportAuthorization.Status.AUTHORIZED,
         )
 
     c_guru = Client()

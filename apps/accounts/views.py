@@ -345,10 +345,143 @@ def guru_hasil_skrining(request):
 
 @require_roles(User.Role.GURU, read_only=True)
 def guru_indikator_risiko(request):
+    """
+    Privacy-hardened teacher coordination view (Section 5.6 / P08-MED-05):
+    - NEVER exposes unauthorized individual student identities from raw screening risk flags
+      (prevents re-identification of n < 5 small-cell groups shown on the aggregate dashboard).
+    - Shows aggregate suppressed coordination count (n < 5 masked) with generalized non-clinical status.
+    - Individual student rows are restricted strictly to Puskesmas-authorized SchoolCopy documents
+      or AUTHORIZED_SCHOOL_VIEW coordination follow-ups.
+    """
+    from django.db.models import Q
+
+    from apps.cases.models import SchoolSupportAuthorization
+    from apps.participants.models import ScreeningRecord
+    from apps.schools.selectors import authorized_school_ids
+    from apps.screening.models import ScreeningResult
+    from apps.screening.selectors import TEACHER_GENERALIZED_RISK_STATUS
+
     schools, student_count, target_total, coordination = _guru_school_metrics(request.user)
-    all_rows = visible_teacher_results_sanitized(request.user)
-    all_attention_rows = [r for r in all_rows if r["needs_attention"]]
-    page_obj = Paginator(all_attention_rows, 25).get_page(request.GET.get("page"))
+    school_ids = authorized_school_ids(request.user)
+    raw_attention_count = (
+        ScreeningResult.objects.filter(
+            is_latest=True,
+            screening__school_id__in=school_ids,
+            screening__consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        )
+        .filter(
+            Q(anxiety_category__in=[ScreeningResult.Category.RINGAN, ScreeningResult.Category.BERAT])
+            | Q(depression_category__in=[ScreeningResult.Category.RINGAN, ScreeningResult.Category.BERAT])
+            | Q(risk_indicators__isnull=False)
+        )
+        .distinct()
+        .count()
+    )
+    suppressed_attention = {
+        "display": "<5" if 0 < raw_attention_count < 5 else str(raw_attention_count),
+        "suppressed": 0 < raw_attention_count < 5,
+    }
+
+    # P09-02: Individual rows strictly restricted to authorized_teacher_case_ids(request.user)
+    # (enforces assigned_school_counselor == request.user, active status, AND excludes DECLINED consent!)
+    from apps.screening.selectors import authorized_teacher_case_ids
+
+    allowed_case_ids = authorized_teacher_case_ids(request.user)
+    active_auths = list(
+        SchoolSupportAuthorization.objects.filter(
+            case_id__in=allowed_case_ids,
+            school_id__in=school_ids,
+            assigned_school_counselor=request.user,
+            status__in=[
+                SchoolSupportAuthorization.Status.AUTHORIZED,
+                SchoolSupportAuthorization.Status.MONITORING,
+            ],
+        ).select_related("case", "case__participant", "school")
+    )
+    auth_by_case_id = {auth.case_id: auth for auth in active_auths}
+    follow_ups_by_case_id: dict = {}
+    for fu in coordination.get("school_follow_ups", []):
+        if fu.case_id not in allowed_case_ids:
+            continue
+        follow_ups_by_case_id.setdefault(fu.case_id, []).append(fu)
+
+    def _collect_case_follow_up_summaries(case_id) -> list[str]:
+        summaries: list[str] = []
+        for fu_item in follow_ups_by_case_id.get(case_id, []):
+            txt = (fu_item.school_summary or "").strip()
+            if txt and txt not in summaries:
+                summaries.append(txt)
+        return summaries
+
+    authorized_entries = []
+    seen_case_ids = set()
+    for doc in coordination.get("approved_documents", []):
+        if doc.case_id not in allowed_case_ids:
+            continue
+        seen_case_ids.add(doc.case_id)
+        linked_auth = auth_by_case_id.get(doc.case_id)
+        summary_parts = [
+            p
+            for p in (
+                doc.description,
+                linked_auth.sanitized_guidance_notes if linked_auth else "",
+                *_collect_case_follow_up_summaries(doc.case_id),
+            )
+            if p
+        ]
+        authorized_entries.append(
+            {
+                "participant_name": doc.case.participant.full_name,
+                "school_name": doc.case.school.name,
+                "issued_at": doc.created_at,
+                "summary": " · ".join(summary_parts) if summary_parts else TEACHER_GENERALIZED_RISK_STATUS,
+                "document": doc,
+                "support_authorization": linked_auth,
+                "generalized_risk_status": TEACHER_GENERALIZED_RISK_STATUS,
+            }
+        )
+    for auth in active_auths:
+        if auth.case_id in seen_case_ids:
+            continue
+        seen_case_ids.add(auth.case_id)
+        summary_parts = [
+            p
+            for p in (
+                auth.sanitized_guidance_notes,
+                *_collect_case_follow_up_summaries(auth.case_id),
+            )
+            if p
+        ]
+        authorized_entries.append(
+            {
+                "participant_name": auth.case.participant.full_name,
+                "school_name": auth.school.name,
+                "issued_at": auth.authorized_at or auth.created_at,
+                "summary": " · ".join(summary_parts) if summary_parts else TEACHER_GENERALIZED_RISK_STATUS,
+                "document": None,
+                "support_authorization": auth,
+                "generalized_risk_status": TEACHER_GENERALIZED_RISK_STATUS,
+            }
+        )
+    for case_id, fu_list in follow_ups_by_case_id.items():
+        if case_id in seen_case_ids:
+            continue
+        seen_case_ids.add(case_id)
+        primary_fu = fu_list[0]
+        fu_summaries = _collect_case_follow_up_summaries(case_id)
+        authorized_entries.append(
+            {
+                "participant_name": primary_fu.case.participant.full_name,
+                "school_name": primary_fu.case.school.name,
+                "issued_at": primary_fu.activity_date,
+                "summary": " · ".join(fu_summaries) if fu_summaries else TEACHER_GENERALIZED_RISK_STATUS,
+                "document": None,
+                "support_authorization": auth_by_case_id.get(case_id),
+                "generalized_risk_status": TEACHER_GENERALIZED_RISK_STATUS,
+            }
+        )
+
+    page_obj = Paginator(authorized_entries, 25).get_page(request.GET.get("page"))
     return render(
         request,
         "portal_guru/module.html",
@@ -358,9 +491,14 @@ def guru_indikator_risiko(request):
             "target_total": target_total,
             "coordination": coordination,
             "attention_rows": page_obj.object_list,
+            "attention_summary": suppressed_attention,
+            "generalized_risk_status": TEACHER_GENERALIZED_RISK_STATUS,
             "page_obj": page_obj,
-            "module_title": "Indikator Risiko",
-            "module_note": "Status umum siswa yang memerlukan koordinasi dengan Puskesmas tanpa mengungkapkan jenis atau detail risiko klinis.",
+            "module_title": "Koordinasi & Indikator Risiko",
+            "module_note": (
+                "Ringkasan koordinasi sekolah dengan proteksi kelompok kecil (n < 5 disamarkan). "
+                "Identitas individu siswa hanya ditampilkan apabila Puskesmas menerbitkan arahan resmi (SchoolCopy)."
+            ),
             "active_nav": "guru_risiko",
             "view_mode": "risiko",
         },

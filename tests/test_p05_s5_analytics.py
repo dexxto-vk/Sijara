@@ -33,7 +33,7 @@ from apps.analytics.report_builder import (
 )
 from apps.analytics.selectors import SIMULATION_REPORT_LABEL, get_teacher_school_analytics
 from apps.cases.services import create_case_from_screening, create_referral
-from apps.participants.models import ReportingPeriod, TargetMember, TargetSet
+from apps.participants.models import ReportingPeriod, ScreeningRecord, TargetMember, TargetSet
 from apps.participants.services import create_participant_with_enrollment, record_screening_encounter
 from apps.schools.models import School, SchoolMembership
 from apps.screening.mmys_reference import MMYS_10_18_SCORING_RULES
@@ -201,19 +201,26 @@ def test_p05_instrument_agnostic_comparability_risk_cases_and_data_quality():
         instrument=inst_mmys,
         version_number="v2.0-incompat",
         status=AlgorithmVersion.Status.ACTIVE_SIMULATION,
+        validation_passed=True,
         scoring_rules=custom_rules,
         created_by=admin,
     )
 
-    p1 = create_participant_with_enrollment(actor=admin, full_name="Peserta Risiko 1", school=school, grade=8)
+    p1 = create_participant_with_enrollment(
+        actor=admin, full_name="Peserta Risiko 1", school=school, grade=8, dob=datetime.date(2012, 5, 10)
+    )
     s_rec1 = record_screening_encounter(
         actor=admin, participant=p1, school=school, period=period, screening_date=datetime.date(2026, 11, 5),
+        consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        respondent_type=ScreeningRecord.RespondentType.SELF,
         raw_responses={"Q1": "Ya", "Q2": "Ya", "Q3": "Ya", "Q4": "Tidak", "Q5": "Tidak", "Q6": "Tidak", "Q8": "Ya", "Q9": ""},
     )
     score_screening_record(screening=s_rec1, algorithm=algo1, actor=admin, allow_recalculate=True)
     # Second encounter for SAME participant with Q8=Ya, scored under algo2 -> 1 unique participant, 2 encounters!
     s_rec2 = record_screening_encounter(
         actor=admin, participant=p1, school=school, period=period, screening_date=datetime.date(2026, 11, 12),
+        consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        respondent_type=ScreeningRecord.RespondentType.SELF,
         raw_responses={"Q1": "Tidak", "Q2": "Tidak", "Q3": "Tidak", "Q4": "Tidak", "Q5": "Tidak", "Q6": "Tidak", "Q8": "Ya", "Q10": "Mungkin"},
     )
     score_screening_record(screening=s_rec2, algorithm=algo2, actor=admin, allow_recalculate=True)
@@ -276,16 +283,22 @@ def test_p05_report_runs_csv_xlsx_pdf_immutability_rbac_and_teacher_dashboard(cl
     for i in range(1, 8):
         pt = create_participant_with_enrollment(
             actor=admin, full_name=f"=HYPERLINK Siswa {i}" if i == 1 else f"Siswa Normal {i}",
-            school=school, grade=8, nik_plain=f"31740601011200{i:02d}",
+            school=school, grade=8, dob=datetime.date(2012, 5, 10), nik_plain=f"31740601011200{i:02d}",
         )
         record_screening_encounter(
             actor=admin, participant=pt, school=school, period=period, screening_date=datetime.date(2026, 11, 10),
+            consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            respondent_type=ScreeningRecord.RespondentType.SELF,
             raw_responses={"Q1": "Tidak", "Q2": "Tidak", "Q3": "Tidak", "Q4": "Tidak", "Q5": "Tidak", "Q6": "Tidak"},
         )
     for i in range(1, 3):
-        pt = create_participant_with_enrollment(actor=admin, full_name=f"Siswa Ringan {i}", school=school, grade=8)
+        pt = create_participant_with_enrollment(
+            actor=admin, full_name=f"Siswa Ringan {i}", school=school, grade=8, dob=datetime.date(2012, 5, 10)
+        )
         record_screening_encounter(
             actor=admin, participant=pt, school=school, period=period, screening_date=datetime.date(2026, 11, 10),
+            consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            respondent_type=ScreeningRecord.RespondentType.SELF,
             raw_responses={"Q1": "Ya", "Q2": "Tidak", "Q3": "Tidak", "Q4": "Tidak", "Q5": "Tidak", "Q6": "Tidak", "Q8": "Ya"},
         )
 

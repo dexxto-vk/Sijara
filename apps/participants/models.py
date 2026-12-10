@@ -246,6 +246,17 @@ class ScreeningRecord(models.Model):
         OBTAINED = "OBTAINED", "Diperoleh"
         DECLINED = "DECLINED", "Menolak"
 
+    class RespondentType(models.TextChoices):
+        SELF = "SELF", "Mandiri (Anak/Remaja 10-18 tahun)"
+        PARENT_GUARDIAN = "PARENT_GUARDIAN", "Orang Tua / Wali (Perwakilan 7-9 tahun)"
+        CAREGIVER = "CAREGIVER", "Pengasuh (Perwakilan 7-9 tahun — sesuai validasi institusi)"
+        UNSPECIFIED = "UNSPECIFIED", "Belum Ditentukan / Perlu Verifikasi"
+
+    class ScreeningPurpose(models.TextChoices):
+        ANNUAL_ROUTINE = "ANNUAL_ROUTINE", "Skrining Berkala Tahunan (CKG)"
+        FOLLOW_UP_RESCREENING = "FOLLOW_UP_RESCREENING", "Skrining Ulang / Evaluasi Tindak Lanjut"
+        INDICATED_RESCREENING = "INDICATED_RESCREENING", "Skrining Ulang Atas Indikasi Perubahan Kondisi"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     screening_code = models.CharField(max_length=32, unique=True, db_index=True, editable=False)
     participant = models.ForeignKey(Participant, on_delete=models.PROTECT, related_name="screening_records")
@@ -262,6 +273,23 @@ class ScreeningRecord(models.Model):
     consent_timestamp = models.DateTimeField(null=True, blank=True)
     consent_recorded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="recorded_consents"
+    )
+    respondent_type = models.CharField(
+        max_length=24, choices=RespondentType.choices, default=RespondentType.SELF, db_index=True
+    )
+    respondent_relationship = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        help_text="Hubungan responden dengan peserta bila diwakili (mis. Ibu, Ayah, Wali, Pengasuh); terpisah dari operator input.",
+    )
+    screening_purpose = models.CharField(
+        max_length=32, choices=ScreeningPurpose.choices, default=ScreeningPurpose.ANNUAL_ROUTINE, db_index=True
+    )
+    rescreening_reason = models.CharField(max_length=255, blank=True, default="")
+    supplemental_indicators_approved = models.BooleanField(
+        default=False,
+        help_text="Status persetujuan terpisah penggunaan indikator tambahan Q7-Q11 (non-MMYS V.1).",
     )
     bnba_age_range = models.CharField(max_length=16, blank=True, default="")
     age_estimated = models.BooleanField(default=False)

@@ -10,7 +10,7 @@ from django.urls import reverse
 from apps.accounts.models import User
 from apps.imports.models import ImportBatch
 from apps.imports.services import commit_import_batch, stage_import_batch
-from apps.participants.models import ReportingPeriod
+from apps.participants.models import ReportingPeriod, ScreeningRecord
 from apps.participants.services import create_participant_with_enrollment, record_screening_encounter
 from apps.schools.models import School, SchoolMembership
 from apps.screening.mmys_reference import MMYS_10_18_SCORING_RULES
@@ -252,14 +252,19 @@ def test_auto_scoring_reproducibility_history_and_recalculation():
         full_name="Siswa Uji Auto Skor",
         school=school,
         grade=8,
+        dob=datetime.date(2012, 5, 10),
         nik_plain="3174061010120001",
     )
+    AlgorithmVersion.objects.filter(pk=algo_v1.pk).update(supplemental_module_approved=True)
     rec = record_screening_encounter(
         actor=nakes,
         participant=participant,
         school=school,
         period=period,
         screening_date=datetime.date(2026, 11, 15),
+        consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        respondent_type=ScreeningRecord.RespondentType.SELF,
+        supplemental_indicators_approved=True,
         raw_responses={
             "Q1": "Ya", "Q2": "Tidak", "Q3": "Ya",
             "Q4": "Ya", "Q5": "Ya", "Q6": "Ya",
@@ -309,6 +314,7 @@ def test_teacher_portal_strict_isolation_and_q7_q11_hiding(client):
         full_name="Siswa Rahasia Sekolah A",
         school=school_a,
         grade=8,
+        dob=datetime.date(2012, 5, 10),
         nik_plain="3174061111120009",
     )
     p_b = create_participant_with_enrollment(
@@ -316,6 +322,7 @@ def test_teacher_portal_strict_isolation_and_q7_q11_hiding(client):
         full_name="Siswa Sekolah Lain B",
         school=school_b,
         grade=9,
+        dob=datetime.date(2011, 5, 10),
         nik_plain="3174062222120008",
     )
     record_screening_encounter(
@@ -324,6 +331,8 @@ def test_teacher_portal_strict_isolation_and_q7_q11_hiding(client):
         school=school_a,
         period=period,
         screening_date=datetime.date(2026, 11, 16),
+        consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        respondent_type=ScreeningRecord.RespondentType.SELF,
         raw_responses={
             "Q1": "Tidak", "Q2": "Tidak", "Q3": "Tidak",
             "Q4": "Tidak", "Q5": "Tidak", "Q6": "Tidak",
@@ -336,11 +345,34 @@ def test_teacher_portal_strict_isolation_and_q7_q11_hiding(client):
         school=school_b,
         period=period,
         screening_date=datetime.date(2026, 11, 16),
+        consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        respondent_type=ScreeningRecord.RespondentType.SELF,
         raw_responses={
             "Q1": "Ya", "Q2": "Ya", "Q3": "Ya",
             "Q4": "Ya", "Q5": "Ya", "Q6": "Ya",
             "Q7": "Tidak", "Q8": "Tidak", "Q9": "Tidak", "Q10": "Tidak", "Q11": "Tidak",
         },
+    )
+
+    # Authorize individual coordination for School A student (P09-02 minimum-necessary gate)
+    from apps.cases.services import authorize_school_support, create_case_from_screening
+
+    scr_a = ScreeningRecord.objects.filter(school=school_a).first()
+    AlgorithmVersion.objects.filter(status=AlgorithmVersion.Status.ACTIVE_SIMULATION).update(
+        supplemental_module_approved=True
+    )
+    ScreeningRecord.objects.filter(pk=scr_a.pk).update(supplemental_indicators_approved=True)
+    scr_a.refresh_from_db()
+    score_screening_record(screening=scr_a, actor=admin, allow_recalculate=True)
+    case_a = create_case_from_screening(actor=admin, screening=scr_a)
+    authorize_school_support(
+        actor=admin,
+        case=case_a,
+        guru_bk_trained_by_puskesmas=True,
+        puskesmas_feasibility_assessed=True,
+        school_capacity_verified=True,
+        assigned_school_counselor=guru_a,
+        sanitized_guidance_notes="Pendampingan terjadwal.",
     )
 
     # Selector level check
@@ -394,7 +426,9 @@ def test_dashboard_anti_double_counting_and_csv_import_auto_scoring(client):
     _setup_active_simulation_mmys(admin, version="v1.0-sim")
 
     # 1 participant screened twice -> total_screenings=2, unique_participants=1
-    p = create_participant_with_enrollment(actor=admin, full_name="Peserta Ganda", school=school, grade=8)
+    p = create_participant_with_enrollment(
+        actor=admin, full_name="Peserta Ganda", school=school, grade=8, dob=datetime.date(2012, 5, 10)
+    )
     for day in (10, 20):
         record_screening_encounter(
             actor=admin,
@@ -402,6 +436,8 @@ def test_dashboard_anti_double_counting_and_csv_import_auto_scoring(client):
             school=school,
             period=period,
             screening_date=datetime.date(2026, 11, day),
+            consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            respondent_type=ScreeningRecord.RespondentType.SELF,
             raw_responses={"Q1": "Tidak", "Q2": "Tidak", "Q3": "Tidak", "Q4": "Tidak", "Q5": "Tidak", "Q6": "Tidak"},
         )
 
@@ -419,7 +455,10 @@ def test_dashboard_anti_double_counting_and_csv_import_auto_scoring(client):
             dataset_type=ImportBatch.DatasetType.SCREENING_RESULTS,
             period=period,
         )
-    commit_import_batch(actor=admin, batch=batch)
+    AlgorithmVersion.objects.filter(status=AlgorithmVersion.Status.ACTIVE_SIMULATION).update(
+        supplemental_module_approved=True
+    )
+    commit_import_batch(actor=admin, batch=batch, supplemental_indicators_approved=True)
     assert ScreeningResult.objects.count() >= 7
     assert RiskIndicator.objects.filter(question_code="q8").exists()
     assert RiskIndicator.objects.filter(question_code="q11").exists()

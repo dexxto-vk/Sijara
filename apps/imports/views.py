@@ -15,6 +15,7 @@ from apps.imports.services import (
     build_error_rows_csv,
     cancel_import_batch,
     commit_import_batch,
+    enqueue_async_staging_job,
     enqueue_import_commit_job,
     resolve_review_row,
     resolve_school_by_name,
@@ -54,9 +55,29 @@ def import_center(request):
                 header_row = tpl.header_row
 
         try:
+            raw_bytes = uploaded.read()
+            async_bytes_threshold = int(getattr(settings, "IMPORT_ASYNC_STAGING_BYTES", 1024 * 1024))
+            if len(raw_bytes) > async_bytes_threshold:
+                batch, _ = enqueue_async_staging_job(
+                    actor=request.user,
+                    file_bytes=raw_bytes,
+                    file_name=uploaded.name,
+                    dataset_type=dataset_type,
+                    instrument_code=instrument_code,
+                    period=period,
+                    sheet_name=sheet_name,
+                    has_header=has_header,
+                    header_row=header_row,
+                    column_map=col_map,
+                )
+                messages.info(
+                    request,
+                    f"Berkas besar ({batch.batch_code}) dijadwalkan untuk staging di latar belakang. Halaman akan diperbarui otomatis.",
+                )
+                return redirect("imports:detail", batch_id=batch.id)
             batch = stage_import_batch(
                 actor=request.user,
-                file_bytes=uploaded.read(),
+                file_bytes=raw_bytes,
                 file_name=uploaded.name,
                 dataset_type=dataset_type,
                 instrument_code=instrument_code,

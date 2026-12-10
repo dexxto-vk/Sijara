@@ -1,5 +1,10 @@
 FROM python:3.11-slim
 
+ARG SIJARA_VERSION=1.0.0-rc.3
+LABEL org.opencontainers.image.title="SIJARA" \
+      org.opencontainers.image.description="Sistem Informasi Kesehatan Jiwa — Puskesmas Kecamatan Cilandak" \
+      org.opencontainers.image.version="${SIJARA_VERSION}"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1

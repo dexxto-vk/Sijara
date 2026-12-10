@@ -30,6 +30,7 @@ from apps.analytics.report_builder import (
     save_report_template,
 )
 from apps.analytics.selectors import SIMULATION_REPORT_LABEL, is_analytics_simulation_mode
+from apps.analytics.services import get_longitudinal_screening_metrics
 from apps.participants.models import Participant, ReportingPeriod
 from apps.participants.normalizers import parse_flexible_date
 from apps.schools.models import School
@@ -75,6 +76,7 @@ def master_dashboard_view(request):
     cases = compute_case_analytics(user=request.user, school_id=school_id, period_id=period_id)
     risk = compute_risk_analytics(user=request.user, school_id=school_id, period_id=period_id)
     dq = compute_data_quality_metrics(user=request.user)
+    longitudinal = get_longitudinal_screening_metrics(school_id=school_id or None, period_id=period_id or None)
 
     period_label = "Semua Periode"
     if period_id:
@@ -104,6 +106,7 @@ def master_dashboard_view(request):
             "cases": cases,
             "risk": risk,
             "dq": dq,
+            "longitudinal": longitudinal,
             "period_label": period_label,
             "chart_payload": chart_payload,
             "schools": School.objects.filter(active=True),

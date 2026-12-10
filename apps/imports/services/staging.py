@@ -18,33 +18,115 @@ from apps.imports.services.parsers import inspect_workbook_sheets, parse_tabular
 from apps.participants.models import Enrollment, Participant, ReportingPeriod, ScreeningRecord
 from apps.participants.normalizers import (
     compute_age_and_bnba_range,
+    evaluate_clinical_age_eligibility,
     normalize_grade,
     normalize_name,
     normalize_nik,
     parse_flexible_date,
+    parse_respondent_type_strict,
 )
-from apps.participants.security import _legacy_hash_nik, decrypt_nik, encrypt_nik, hash_nik, mask_nik
+from apps.participants.security import all_nik_hashes, decrypt_nik, encrypt_nik, hash_nik, mask_nik
 from apps.schools.models import School
+from apps.screening.models import Instrument
 
 _CONSENT_DECLINED_RE = re.compile(
-    r"\b(tidak\s+bersedia|tidak\s+setuju|menolak|tolak|declined|refused|no|tidak)\b"
+    r"\b("
+    r"(?:tidak|tak|nggak|enggak|gak|ga|ndak|bukan|jangan)\s+(?:bersedia|setuju|mau)"
+    r"|menolak|tolak|declined|refused|no|tidak"
+    r")\b"
 )
+_CONSENT_PENDING_RE = re.compile(
+    r"\b(belum\s+bersedia|belum\s+setuju|belum\s+memutuskan|belum|menunggu|pending)\b"
+)
+# P09-01: Strictly allowlisted positive consent phrases ONLY (substring positive words inside sentences are NEVER accepted)
+_CONSENT_OBTAINED_EXACT = {
+    "ya",
+    "iya",
+    "yes",
+    "bersedia",
+    "setuju",
+    "obtained",
+    "agreed",
+    "ya bersedia",
+    "ya, bersedia",
+    "ya setuju",
+    "ya, setuju",
+    "saya bersedia",
+    "saya setuju",
+    "bersedia mengikuti skrining",
+    "setuju mengikuti skrining",
+    "ya, saya bersedia",
+    "ya, saya setuju",
+    "ya, saya bersedia mengisi kuesioner",
+    "ya, saya setuju mengisi kuesioner",
+}
 _CONSENT_OBTAINED_RE = re.compile(
     r"\b(bersedia|setuju|ya|iya|yes|obtained|agreed)\b"
 )
+_CONSENT_EMPTY_MARKERS = {"", "-", "--", "none", "null", "n/a", "na", "kosong"}
 _RAW_NIK_16_RE = re.compile(r"^\d{16}$")
+_QUESTION_COL_RE = re.compile(r"^(q\d+|pertanyaan\s*\d+)", re.IGNORECASE)
+
+
+def parse_consent_with_diagnostics(raw_consent: str) -> tuple[str, str | None]:
+    """
+    Centralized strict consent parser (P09-01):
+    - Accepts ONLY exact normalized phrases in _CONSENT_OBTAINED_EXACT as OBTAINED.
+    - Maps 'belum bersedia', 'belum setuju', 'menunggu', 'pending' -> PENDING.
+    - Maps clear refusals (including 'Saya tak bersedia', 'Saya nggak setuju', 'Tidak bersedia', 'Menolak') -> DECLINED.
+    - Maps conflicting/ambiguous/hedged phrases ('Kurang setuju', 'Ya atau nanti', 'Ya / Tidak') and blanks -> UNKNOWN (held).
+    """
+    s = re.sub(r"\s+", " ", (raw_consent or "").strip().lower())
+    if s in _CONSENT_EMPTY_MARKERS:
+        return ScreeningRecord.ConsentStatus.UNKNOWN, None
+
+    if _CONSENT_PENDING_RE.search(s):
+        return (
+            ScreeningRecord.ConsentStatus.PENDING,
+            f"Status persetujuan belum diperoleh ('{raw_consent.strip()}'); ditahan sebagai PENDING.",
+        )
+
+    has_declined = bool(_CONSENT_DECLINED_RE.search(s))
+    if has_declined:
+        stripped_neg = re.sub(
+            r"\b(?:tidak|tak|nggak|enggak|gak|ga|ndak|bukan|jangan)\s+(?:bersedia|setuju|mau)\b",
+            "",
+            s,
+        )
+        if _CONSENT_OBTAINED_RE.search(stripped_neg):
+            return (
+                ScreeningRecord.ConsentStatus.UNKNOWN,
+                f"Nilai persetujuan bertentangan ('{raw_consent.strip()}'); ditahan untuk review petugas.",
+            )
+        return ScreeningRecord.ConsentStatus.DECLINED, None
+
+    s_clean = s.rstrip(".! ")
+    if s_clean in _CONSENT_OBTAINED_EXACT:
+        return ScreeningRecord.ConsentStatus.OBTAINED, None
+
+    return (
+        ScreeningRecord.ConsentStatus.UNKNOWN,
+        f"Nilai persetujuan tidak termasuk frasa positif yang disahkan ('{raw_consent.strip()}'); ditahan untuk review petugas.",
+    )
 
 
 def _parse_consent_from_row(raw_consent: str) -> str:
-    s = (raw_consent or "").strip().lower()
-    if not s:
-        return ScreeningRecord.ConsentStatus.UNKNOWN
-    # Check explicit refusal/negation BEFORE affirmative tokens (word-bounded to avoid matching 'saya' -> 'ya').
-    if _CONSENT_DECLINED_RE.search(s):
-        return ScreeningRecord.ConsentStatus.DECLINED
-    if _CONSENT_OBTAINED_RE.search(s):
-        return ScreeningRecord.ConsentStatus.OBTAINED
-    return ScreeningRecord.ConsentStatus.UNKNOWN
+    status, _ = parse_consent_with_diagnostics(raw_consent)
+    return status
+
+
+def _redact_clinical_answers_from_raw(safe_raw: dict, effective_map: dict) -> dict:
+    """When consent is DECLINED, remove clinical Q1-Q11 answers from staged raw_data so they are never persisted."""
+    question_mapped_cols = {
+        effective_map.get(f"q{i}") for i in range(1, 12) if effective_map.get(f"q{i}")
+    }
+    redacted = {}
+    for col, val in safe_raw.items():
+        if col in question_mapped_cols or _QUESTION_COL_RE.match(str(col).strip()):
+            redacted[col] = "[REDACTED: CONSENT_DECLINED]" if str(val or "").strip() else ""
+        else:
+            redacted[col] = val
+    return redacted
 
 
 def _sanitize_raw_row_for_staging(raw: dict, nik_col: str | None) -> dict:
@@ -139,8 +221,7 @@ class _BatchParticipantMatcher:
         *,
         sijara_id: str | None = None,
         full_name: str = "",
-        nik_hash_val: str | None = None,
-        legacy_nik_hash_val: str | None = None,
+        nik_hashes_list: list[str] | None = None,
         nisn: str | None = None,
         dob: datetime.date | None = None,
         school: School | None = None,
@@ -149,12 +230,8 @@ class _BatchParticipantMatcher:
             hit = self.by_sijara_id.get(sijara_id.strip().upper())
             if hit is not None:
                 return "EXACT_MATCH", hit
-        if nik_hash_val:
-            hit = self.by_nik_hash.get(nik_hash_val)
-            if hit is not None:
-                return "EXACT_MATCH", hit
-        if legacy_nik_hash_val:
-            hit = self.by_nik_hash.get(legacy_nik_hash_val)
+        for nh in (nik_hashes_list or ()):
+            hit = self.by_nik_hash.get(nh)
             if hit is not None:
                 return "EXACT_MATCH", hit
         if nisn:
@@ -255,6 +332,88 @@ def stage_import_batch(
     return batch
 
 
+@transaction.atomic
+def stage_into_existing_batch(
+    *,
+    actor,
+    batch: ImportBatch,
+    file_bytes: bytes,
+    sheet_name: str = "",
+    has_header: bool | str = "auto",
+    header_row: int = 1,
+    column_map: dict[str, str] | None = None,
+) -> ImportBatch:
+    """Populate an existing STAGING_QUEUED ImportBatch asynchronously from the DB-backed import worker."""
+    t0 = time.monotonic()
+    batch = ImportBatch.objects.select_for_update().get(pk=batch.pk)
+    sheets_meta = inspect_workbook_sheets(file_bytes, batch.file_name)
+    effective_has_header = True if has_header == "auto" else bool(has_header)
+    headers, rows, _, chosen_sheet = parse_tabular_file(
+        file_bytes, batch.file_name, sheet_name=sheet_name, has_header=effective_has_header, header_row=header_row
+    )
+    suggested_map, conf_map = suggest_column_mapping(headers)
+    if has_header == "auto" and column_map is None and _looks_like_data_row_not_header(headers, suggested_map):
+        headers_nh, rows_nh, _, chosen_sheet_nh = parse_tabular_file(
+            file_bytes, batch.file_name, sheet_name=sheet_name, has_header=False, header_row=1
+        )
+        map_nh, conf_nh = suggest_column_mapping(headers_nh)
+        if len(map_nh) > len(suggested_map):
+            effective_has_header = False
+            header_row = 1
+            headers, rows, chosen_sheet = headers_nh, rows_nh, chosen_sheet_nh
+            suggested_map, conf_map = map_nh, conf_nh
+    effective_map = column_map if column_map is not None else suggested_map
+    dup_batch = (
+        ImportBatch.objects.filter(
+            file_hash=batch.file_hash,
+            dataset_type=batch.dataset_type,
+            period=batch.period,
+            sheet_name=chosen_sheet,
+            instrument_code=batch.instrument_code,
+            status=ImportBatch.Status.COMMITTED,
+        )
+        .exclude(pk=batch.pk)
+        .first()
+    )
+
+    batch.sheet_name = chosen_sheet
+    batch.available_sheets = sheets_meta
+    batch.has_header = effective_has_header
+    batch.header_row = header_row
+    batch.detected_headers = headers
+    batch.column_map = effective_map
+    batch.mapping_confidence = conf_map
+    batch.duplicate_of_batch_code = dup_batch.batch_code if dup_batch else ""
+    batch.status = ImportBatch.Status.VALIDATED
+    batch.save(
+        update_fields=[
+            "sheet_name",
+            "available_sheets",
+            "has_header",
+            "header_row",
+            "detected_headers",
+            "column_map",
+            "mapping_confidence",
+            "duplicate_of_batch_code",
+            "status",
+        ]
+    )
+    _populate_batch_rows(batch, rows, effective_map, duplicate_batch_code=batch.duplicate_of_batch_code)
+    batch.processing_ms = int((time.monotonic() - t0) * 1000)
+    batch.save(update_fields=["processing_ms"])
+    record_audit(
+        actor=actor,
+        action="import.staged_async",
+        object_type="ImportBatch",
+        object_id=batch.id,
+        summary=(
+            f"Staging asinkron {batch.batch_code} ({batch.file_name}): "
+            f"{batch.valid_rows} valid, {batch.review_rows} review, {batch.error_rows} error"
+        ),
+    )
+    return batch
+
+
 def _populate_batch_rows(
     batch: ImportBatch,
     rows: list[tuple[int, dict]],
@@ -297,12 +456,8 @@ def _populate_batch_rows(
                 nik_plain, nik_err = normalize_nik(raw_nik_val)
             pre_nik_cache[row_num] = (nik_plain, nik_err)
             if nik_plain:
-                nh = hash_nik(nik_plain)
-                lnh = _legacy_hash_nik(nik_plain)
-                if nh:
+                for nh in all_nik_hashes(nik_plain):
                     q_nik_hashes.add(nh)
-                if lnh:
-                    q_nik_hashes.add(lnh)
             nisn_v = _pick(raw, "nisn")
             if nisn_v:
                 q_nisns.add(nisn_v)
@@ -319,6 +474,9 @@ def _populate_batch_rows(
         )
 
     today = timezone.localdate()
+    instrument_obj = Instrument.objects.filter(code=batch.instrument_code or "MMYS_10_18").first()
+    inst_min_age = instrument_obj.min_age if instrument_obj else 7
+    inst_max_age = instrument_obj.max_age if instrument_obj else 18
 
     for row_num, raw in rows:
         safe_raw = _sanitize_raw_row_for_staging(raw, nik_col)
@@ -451,20 +609,65 @@ def _populate_batch_rows(
         if age_info.get("warning"):
             warnings.append(age_info["warning"])
 
-        raw_responses = {}
-        for qk in [f"q{i}" for i in range(1, 12)]:
-            val = _pick(raw, qk)
-            if val:
-                raw_responses[qk] = val
-        for col_hdr, col_val in raw.items():
-            if col_hdr in mapped_source_cols or not col_val:
-                continue
-            if re.match(r"^(q\d+|pertanyaan\s*\d+)", col_hdr.strip().lower()):
-                raw_responses[col_hdr] = col_val
+        consent_status, consent_warning = parse_consent_with_diagnostics(_pick(raw, "consent"))
+        if consent_warning:
+            warnings.append(consent_warning)
 
-        consent_status = _parse_consent_from_row(_pick(raw, "consent"))
+        if consent_status == ScreeningRecord.ConsentStatus.DECLINED:
+            # Section 4.5: NEVER retain Q1-Q11 clinical answers in raw_data or normalized_data when DECLINED
+            raw_responses = {}
+            safe_raw = _redact_clinical_answers_from_raw(safe_raw, effective_map)
+        else:
+            raw_responses = {}
+            for qk in [f"q{i}" for i in range(1, 12)]:
+                val = _pick(raw, qk)
+                if val:
+                    raw_responses[qk] = val
+            for col_hdr, col_val in raw.items():
+                if col_hdr in mapped_source_cols or not col_val:
+                    continue
+                if _QUESTION_COL_RE.match(col_hdr.strip()):
+                    raw_responses[col_hdr] = col_val
+
+        respondent_col_mapped = bool(effective_map.get("respondent_type"))
+        respondent_raw = (_pick(raw, "respondent_type") or "").strip()
+        if respondent_col_mapped or respondent_raw:
+            parsed_respondent_type, resp_warn = parse_respondent_type_strict(respondent_raw)
+            if resp_warn and batch.dataset_type == ImportBatch.DatasetType.SCREENING_RESULTS:
+                warnings.append(resp_warn)
+        else:
+            # P09-04: NEVER infer SELF when respondent_type column is absent; always hold as UNSPECIFIED
+            parsed_respondent_type = ScreeningRecord.RespondentType.UNSPECIFIED
+            if batch.dataset_type == ImportBatch.DatasetType.SCREENING_RESULTS:
+                warnings.append(
+                    "Kolom jenis responden tidak ditemukan pada berkas impor; ditahan sebagai UNSPECIFIED untuk verifikasi petugas."
+                )
+
+        purpose_raw = (_pick(raw, "screening_purpose") or "").strip().lower()
+        if any(k in purpose_raw for k in ("tindak lanjut", "evaluasi", "follow")):
+            parsed_purpose = ScreeningRecord.ScreeningPurpose.FOLLOW_UP_RESCREENING
+        elif any(k in purpose_raw for k in ("indikasi", "perubahan", "ulang")):
+            parsed_purpose = ScreeningRecord.ScreeningPurpose.INDICATED_RESCREENING
+        else:
+            parsed_purpose = ScreeningRecord.ScreeningPurpose.ANNUAL_ROUTINE
+
+        if batch.dataset_type == ImportBatch.DatasetType.SCREENING_RESULTS:
+            if consent_status == ScreeningRecord.ConsentStatus.UNKNOWN:
+                warnings.append("Status persetujuan UNKNOWN; skoring klinis otomatis akan ditahan hingga diverifikasi.")
+            elif consent_status == ScreeningRecord.ConsentStatus.OBTAINED:
+                age_elig = evaluate_clinical_age_eligibility(
+                    dob=dob,
+                    screening_date=scr_date or today,
+                    min_age=inst_min_age,
+                    max_age=inst_max_age,
+                    explicit_age=explicit_age,
+                    respondent_type=parsed_respondent_type,
+                )
+                if not age_elig["eligible"]:
+                    warnings.append(age_elig["message"])
+
         nik_hash_val = hash_nik(nik_plain) if nik_plain else None
-        legacy_nik_hash_val = _legacy_hash_nik(nik_plain) if nik_plain else None
+        nik_hashes_list = all_nik_hashes(nik_plain) if nik_plain else []
         sex_raw = _pick(raw, "sex")
 
         normalized = {
@@ -488,6 +691,10 @@ def _populate_batch_rows(
             "bnba_age_range": age_info.get("bnba_age_range"),
             "age_estimated": age_info.get("age_estimated", False),
             "consent_status": consent_status,
+            "respondent_type": parsed_respondent_type,
+            "respondent_relationship": _pick(raw, "respondent_relationship"),
+            "screening_purpose": parsed_purpose,
+            "rescreening_reason": _pick(raw, "rescreening_reason"),
             "raw_responses": raw_responses,
         }
 
@@ -512,8 +719,7 @@ def _populate_batch_rows(
             match_level, existing = participant_matcher.match(
                 sijara_id=sijara_id,
                 full_name=full_name,
-                nik_hash_val=nik_hash_val,
-                legacy_nik_hash_val=legacy_nik_hash_val,
+                nik_hashes_list=nik_hashes_list,
                 nisn=normalized["nisn"],
                 dob=dob,
                 school=school,

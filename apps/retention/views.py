@@ -11,9 +11,9 @@ from apps.accounts.permissions import require_roles
 from apps.analytics.selectors import SIMULATION_REPORT_LABEL, is_analytics_simulation_mode
 from apps.retention.archive_services import (
     archive_unresolved_case,
+    export_archive_for_download,
     restore_archived_case,
     rotate_archive_record_key,
-    verify_and_read_archive,
 )
 from apps.retention.export_services import create_retention_export
 from apps.retention.models import ArchiveRecord, LegalHold, LifecycleEvent, RetentionBatch, RetentionExport
@@ -91,7 +91,11 @@ def retention_dashboard_view(request):
                     messages.warning(request, f"Purge selesai: {res['deleted_screenings']} skrining dihapus permanen (manifest {res['deletion_manifest_code']}).")
             elif action == "purge_expired_reports":
                 res = purge_expired_report_run_files(actor=request.user)
-                messages.info(request, f"{res['purged_report_files']} berkas ReportRun kedaluwarsa dihapus aman (metadata tetap utuh).")
+                messages.info(
+                    request,
+                    f"{res['purged_report_files']} berkas ReportRun kedaluwarsa dihapus aman "
+                    f"(metadata tetap utuh; deletion ledger: {res['deletion_ledger_status']}).",
+                )
         except (ValidationError, ValueError) as exc:
             msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
             messages.error(request, msg)
@@ -174,12 +178,32 @@ def archive_manager_view(request):
 
 @login_required
 def download_archive_view(request, archive_id):
-    """Authorized private archive download endpoint (decrypts AES-256-GCM after SHA-256 verification; blocks GURU with 403)."""
+    """
+    Least-privilege private archive download endpoint (ADMIN & PJ_KESWA only; NAKES & GURU blocked with 403).
+    Requires POST with explicit written justification and records AuditLog + LifecycleEvent.
+    """
     arc = get_object_or_404(ArchiveRecord, id=archive_id)
-    zip_bytes, _ = verify_and_read_archive(user=request.user, archive_record=arc)
+    if not request.user.is_approved or request.user.role not in {User.Role.ADMIN, User.Role.PJ_KESWA}:
+        export_archive_for_download(user=request.user, archive_record=arc, justification="")
+    if request.method != "POST":
+        messages.error(request, "Unduhan paket arsip klinis wajib melalui formulir POST dengan justifikasi tertulis.")
+        return redirect("retention:archives")
+    justification = (request.POST.get("download_justification") or request.POST.get("justification") or "").strip()
+    try:
+        zip_bytes = export_archive_for_download(
+            user=request.user,
+            archive_record=arc,
+            justification=justification,
+        )
+    except ValidationError as exc:
+        msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+        messages.error(request, msg)
+        return redirect("retention:archives")
+
     resp = HttpResponse(zip_bytes, content_type="application/zip")
     resp["Content-Disposition"] = f'attachment; filename="{arc.archive_code}.zip"'
     resp["X-Content-Type-Options"] = "nosniff"
+    resp["Cache-Control"] = "no-store, private"
     return resp
 
 

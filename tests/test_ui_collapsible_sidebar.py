@@ -40,6 +40,7 @@ def test_sidebar_groups_auto_expand_active_parent_and_preserve_all_urls():
     ):
         assert label in html_dash
     assert 'id="sijaraDrawerOpen"' in html_dash
+    assert 'id="sijaraSidebarCollapse"' in html_dash
     assert 'aria-controls="sijaraSidebar"' in html_dash
     assert 'data-nav-group="master"' in html_dash
     assert 'static/js/sidebar.js' in html_dash

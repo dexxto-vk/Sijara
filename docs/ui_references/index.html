@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pembanding 3 Referensi UI/UX | SIJARA Puskesmas Cilandak</title>
+  <style>
+    :root {
+      --bg: #F4F7F6;
+      --surface: #FFFFFF;
+      --border: #D7E3E0;
+      --text: #102623;
+      --muted: #455C58;
+      --teal: #135D53;
+      --teal-dark: #0E473F;
+      --mint: #E2F2EF;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      padding: 32px 20px 56px;
+    }
+    .wrap { max-width: 1140px; margin: 0 auto; }
+    .head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 28px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .logos { display: flex; align-items: center; gap: 12px; }
+    .logos img { height: 34px; width: auto; object-fit: contain; }
+    h1 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
+    .sub { margin: 4px 0 0; font-size: 14px; color: var(--muted); }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 20px;
+      margin-bottom: 28px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .tag {
+      align-self: flex-start;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--mint);
+      color: var(--teal-dark);
+    }
+    .card h2 { margin: 0; font-size: 18px; font-weight: 800; }
+    .card p { margin: 0; font-size: 14px; color: var(--muted); }
+    .spec {
+      margin: 4px 0 8px;
+      padding-left: 18px;
+      font-size: 13px;
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .btn {
+      margin-top: auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      padding: 10px 16px;
+      background: var(--teal);
+      color: #FFFFFF;
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 700;
+      border-radius: 8px;
+    }
+    .btn:hover { background: var(--teal-dark); }
+    .btn:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+
+    .table-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      overflow-x: auto;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #EEF2F1; }
+    th { font-size: 12px; color: var(--muted); font-weight: 700; }
+
+    @media (max-width: 900px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="head">
+      <div>
+        <h1>3 Referensi Arah UI/UX Baru untuk SIJARA</h1>
+        <p class="sub">Seluruh referensi mematuhi DESIGN.md, kontras WCAG 2.1 AA, tanpa CDN eksternal, dan responsif Desktop/Tablet/HP.</p>
+      </div>
+      <div class="logos">
+        <img src="../../static/img/logo_pkm_cilandak.png" alt="Puskesmas Kecamatan Cilandak">
+        <img src="../../static/img/logo_trisakti.png" alt="Universitas Trisakti">
+      </div>
+    </header>
+
+    <section class="grid">
+      <article class="card">
+        <span class="tag">Referensi 1 · Paling Tenang</span>
+        <h2>Klinis Tenang</h2>
+        <p>Ruang lega dengan hierarki prioritas klinis asimetris. Fokus utama pada antrean kasus dan cakupan skrining tanpa kelelahan mata.</p>
+        <ul class="spec">
+          <li>Sidebar kiri ramping yang bisa dilipat ke mode ikon di desktop dan drawer di HP</li>
+          <li>Filter prioritas kasus &amp; pencarian instan langsung bekerja di pratinjau</li>
+          <li>Cocok untuk pemakaian harian dokter/nakes di ruang poli</li>
+        </ul>
+        <a class="btn" href="ref_01_klinis_tenang.html">Buka Pratinjau Referensi 1</a>
+      </article>
+
+      <article class="card">
+        <span class="tag">Referensi 2 · Paling Cepat</span>
+        <h2>Komando Operasional</h2>
+        <p>Gaya workbench klinis padat dengan header gelap Puskesmas Cilandak, sub-tab horizontal penuh, dan panel triase split-pane.</p>
+        <ul class="spec">
+          <li>Lebar layar 100% maksimal untuk tabel besar &amp; impor ribuan baris</li>
+          <li>Klik baris kasus di kiri untuk menetapkan prioritas &amp; catatan langsung di kanan</li>
+          <li>Pencarian cepat shortcut Ctrl+K untuk operator &amp; PJ Keswa</li>
+        </ul>
+        <a class="btn" href="ref_02_komando_operasional.html">Buka Pratinjau Referensi 2</a>
+      </article>
+
+      <article class="card">
+        <span class="tag">Referensi 3 · Paling Ramah</span>
+        <h2>Fokus Alur Kerja</h2>
+        <p>Nuansa kertas klinis hangat yang menonjolkan 4 tahap alur kerja nyata (Impor, Skoring, Triase, Koordinasi Sekolah).</p>
+        <ul class="spec">
+          <li>Dilengkapi tombol simulasi perpindahan Portal Puskesmas vs Portal Sekolah (n &lt; 5)</li>
+          <li>Kurva belajar paling singkat untuk pengguna baru, Nakes, dan Guru BK</li>
+          <li>Nyaman dipakai di tablet saat kunjungan lapangan ke sekolah</li>
+        </ul>
+        <a class="btn" href="ref_03_fokus_alur_kerja.html">Buka Pratinjau Referensi 3</a>
+      </article>
+    </section>
+
+    <section class="table-card">
+      <h2 style="margin: 0 0 12px; font-size: 16px;">Ringkasan Perbandingan</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Aspek</th>
+            <th>Ref 1: Klinis Tenang</th>
+            <th>Ref 2: Komando Operasional</th>
+            <th>Ref 3: Fokus Alur Kerja</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Pola Navigasi</strong></td>
+            <td>Sidebar lipat + rail ikon</td>
+            <td>Top Command Bar + Sub-tab horizontal</td>
+            <td>Sidebar hangat + Portal Switcher</td>
+          </tr>
+          <tr>
+            <td><strong>Kepadatan Data</strong></td>
+            <td>Sedang (lega, tenang)</td>
+            <td>Tinggi (split-pane triase cepat)</td>
+            <td>Sedang (berbasis tahapan &amp; timeline)</td>
+          </tr>
+          <tr>
+            <td><strong>Kelebihan Utama</strong></td>
+            <td>Nyaman dipakai lama, struktur paling dekat dengan kode saat ini (migrasi cepat)</td>
+            <td>Paling produktif untuk triase banyak kasus &amp; tabel lebar</td>
+            <td>Paling intuitif untuk kolaborasi Puskesmas + Sekolah</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+</body>
+</html>

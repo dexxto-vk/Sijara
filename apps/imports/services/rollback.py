@@ -13,8 +13,9 @@ from apps.screening.models import RiskIndicator, ScoringExecution, ScreeningResu
 
 @transaction.atomic
 def cancel_import_batch(*, actor, batch: ImportBatch) -> ImportBatch:
-    if batch.is_closed:
-        raise ValidationError(f"Batch berstatus {batch.get_status_display()} tidak dapat dibatalkan.")
+    locked = ImportBatch.objects.select_for_update().get(pk=batch.pk)
+    if locked.is_closed:
+        raise ValidationError(f"Batch berstatus {locked.get_status_display()} tidak dapat dibatalkan.")
     batch.status = ImportBatch.Status.CANCELLED
     batch.save(update_fields=["status"])
     record_audit(
@@ -29,8 +30,9 @@ def cancel_import_batch(*, actor, batch: ImportBatch) -> ImportBatch:
 
 @transaction.atomic
 def rollback_import_batch(*, actor, batch: ImportBatch, reason: str = "") -> int:
-    """Automatic dependency-checked atomic rollback using ImportBatchEffect."""
-    if batch.status != ImportBatch.Status.COMMITTED:
+    """Automatic dependency-checked atomic rollback using ImportBatchEffect (row-locked against concurrent rollback)."""
+    locked = ImportBatch.objects.select_for_update().get(pk=batch.pk)
+    if locked.status != ImportBatch.Status.COMMITTED:
         raise ValidationError("Hanya batch berstatus Tersimpan yang dapat di-rollback.")
 
     protected = batch.rows.filter(has_dependent_records=True).count()

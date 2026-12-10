@@ -20,12 +20,22 @@ from apps.participants.models import (
     TargetMember,
     TargetSet,
 )
-from apps.participants.normalizers import compute_age_and_bnba_range, normalize_name, parse_flexible_date
-from apps.participants.security import decrypt_nik
+from apps.participants.normalizers import (
+    compute_age_and_bnba_range,
+    evaluate_clinical_age_eligibility,
+    normalize_name,
+    parse_flexible_date,
+)
+from apps.participants.security import all_nik_hashes, decrypt_nik
 from apps.participants.services import update_participant_profile
 from apps.schools.models import School, SchoolAlias, normalize_school_name
-from apps.screening.models import RiskIndicator, ScoringExecution, ScreeningResult
-from apps.screening.services import evaluate_answers_against_rules, get_active_algorithm
+from apps.screening.models import Instrument, RiskIndicator, ScoringExecution, ScreeningResult
+from apps.screening.services import (
+    assert_algorithm_authorized_for_scoring,
+    evaluate_answers_against_rules,
+    get_active_algorithm,
+    get_algorithm_age_bounds,
+)
 
 
 def _allocate_unique_codes(
@@ -62,12 +72,14 @@ def commit_import_batch(
     override_duplicate: bool = False,
     override_reason: str = "",
     allow_processing_status: bool = False,
+    supplemental_indicators_approved: bool = False,
     progress_callback: Callable[[int, int], None] | None = None,
 ) -> int:
     """
     Atomically commit a validated ImportBatch using preloaded lookups, IdSequence.next_range,
     bulk_create/bulk_update, batch clinical scoring, and a single summary AuditLog.
     """
+    batch = ImportBatch.objects.select_for_update().get(pk=batch.pk)
     allowed_statuses = {ImportBatch.Status.VALIDATED}
     if allow_processing_status:
         allowed_statuses.add(ImportBatch.Status.PROCESSING)
@@ -82,9 +94,12 @@ def commit_import_batch(
     if batch.status not in allowed_statuses:
         raise ValidationError("Hanya batch berstatus Tervalidasi yang dapat disimpan.")
 
-    unresolved = batch.rows.filter(
-        state=ImportRow.State.NEEDS_REVIEW, review_decision=ImportRow.ReviewDecision.PENDING
-    ).count()
+    rows = list(batch.rows.select_related("candidate_participant").order_by("row_number"))
+    unresolved = sum(
+        1
+        for r in rows
+        if r.state == ImportRow.State.NEEDS_REVIEW and r.review_decision == ImportRow.ReviewDecision.PENDING
+    )
     if unresolved > 0:
         raise ValidationError(f"Masih ada {unresolved} baris NEEDS_REVIEW yang belum diputuskan.")
 
@@ -120,7 +135,6 @@ def commit_import_batch(
             },
         )
 
-    rows = list(batch.rows.select_related("candidate_participant").order_by("row_number"))
     total_rows = len(rows)
     safe_actor = actor if getattr(actor, "is_authenticated", False) else None
     schools_by_id = {str(s.id): s for s in School.objects.all()}
@@ -270,15 +284,18 @@ def commit_import_batch(
 
     # --- DATASETS 3, 4, 5: PARTICIPANTS, INDIVIDUAL_TARGETS, SCREENING_RESULTS (BULK FAST-PATH) ---
     else:
-        # Step 1: Preload any existing Participants matching nik_hash in the batch (prevents in-file & race duplicates)
-        all_nik_hashes = {
-            row.normalized_data.get("nik_hash")
-            for row in rows
-            if row.normalized_data.get("nik_hash")
-        }
+        # Step 1: Preload any existing Participants matching current OR rotated nik_hash in the batch
+        all_nik_hashes_set: set[str] = set()
+        for row in rows:
+            nd = row.normalized_data
+            if nd.get("nik_hash"):
+                all_nik_hashes_set.add(nd["nik_hash"])
+            if nd.get("nik_encrypted"):
+                for h in all_nik_hashes(decrypt_nik(nd["nik_encrypted"])):
+                    all_nik_hashes_set.add(h)
         participants_by_nik_hash: dict[str, Participant] = (
-            {p.nik_hash: p for p in Participant.objects.filter(nik_hash__in=all_nik_hashes)}
-            if all_nik_hashes
+            {p.nik_hash: p for p in Participant.objects.filter(nik_hash__in=all_nik_hashes_set)}
+            if all_nik_hashes_set
             else {}
         )
 
@@ -459,11 +476,27 @@ def commit_import_batch(
             now_ts = timezone.now()
             instrument_code = batch.instrument_code or "MMYS_10_18"
             active_algo = get_active_algorithm(instrument_code)
+            if active_algo is not None:
+                active_algo = assert_algorithm_authorized_for_scoring(
+                    algo=active_algo,
+                    instrument_code=instrument_code,
+                )
+            instrument_obj = (
+                active_algo.instrument
+                if active_algo is not None
+                else Instrument.objects.filter(code=instrument_code).first()
+            )
+            if active_algo is not None:
+                inst_min_age, inst_max_age = get_algorithm_age_bounds(active_algo, instrument_obj)
+            else:
+                inst_min_age = instrument_obj.min_age if instrument_obj else 7
+                inst_max_age = instrument_obj.max_age if instrument_obj else 18
 
             new_screenings: list[ScreeningRecord] = []
             new_results: list[ScreeningResult] = []
             new_risks: list[RiskIndicator] = []
             new_executions: list[ScoringExecution] = []
+            safety_alert_codes: list[str] = []
 
             for code, row in zip(scr_codes, active_rows, strict=True):
                 nd = row.normalized_data
@@ -473,13 +506,43 @@ def commit_import_batch(
                 eff_scr_date = scr_date or today
                 age_info = compute_age_and_bnba_range(target_p.dob, eff_scr_date, school, target_p.age_years)
                 consent_status = nd.get("consent_status") or ScreeningRecord.ConsentStatus.UNKNOWN
+                if consent_status not in ScreeningRecord.ConsentStatus.values:
+                    consent_status = ScreeningRecord.ConsentStatus.UNKNOWN
+
+                is_declined = consent_status == ScreeningRecord.ConsentStatus.DECLINED
                 consent_ts = (
                     now_ts
                     if consent_status
                     in {ScreeningRecord.ConsentStatus.OBTAINED, ScreeningRecord.ConsentStatus.DECLINED}
                     else None
                 )
-                raw_responses = nd.get("raw_responses") or {}
+                raw_responses = {} if is_declined else (nd.get("raw_responses") or {})
+
+                respondent_type = nd.get("respondent_type") or ScreeningRecord.RespondentType.UNSPECIFIED
+                if respondent_type not in ScreeningRecord.RespondentType.values:
+                    respondent_type = ScreeningRecord.RespondentType.UNSPECIFIED
+                screening_purpose = nd.get("screening_purpose") or ScreeningRecord.ScreeningPurpose.ANNUAL_ROUTINE
+                if screening_purpose not in ScreeningRecord.ScreeningPurpose.values:
+                    screening_purpose = ScreeningRecord.ScreeningPurpose.ANNUAL_ROUTINE
+
+                age_elig = evaluate_clinical_age_eligibility(
+                    dob=target_p.dob,
+                    screening_date=eff_scr_date,
+                    min_age=inst_min_age,
+                    max_age=inst_max_age,
+                    explicit_age=target_p.age_years,
+                    respondent_type=respondent_type,
+                )
+
+                initial_ver_status = (
+                    ScreeningRecord.VerificationStatus.VERIFIED
+                    if is_declined
+                    else (
+                        ScreeningRecord.VerificationStatus.NEEDS_REVIEW
+                        if (consent_status != ScreeningRecord.ConsentStatus.OBTAINED or not age_elig["eligible"])
+                        else ScreeningRecord.VerificationStatus.PENDING
+                    )
+                )
 
                 scr = ScreeningRecord(
                     id=uuid.uuid4(),
@@ -501,28 +564,45 @@ def commit_import_batch(
                     consent_recorded_by=(
                         safe_actor if consent_status != ScreeningRecord.ConsentStatus.UNKNOWN else None
                     ),
+                    respondent_type=respondent_type,
+                    respondent_relationship=(nd.get("respondent_relationship") or "")[:64],
+                    screening_purpose=screening_purpose,
+                    rescreening_reason=(nd.get("rescreening_reason") or "")[:255],
+                    supplemental_indicators_approved=bool(supplemental_indicators_approved),
                     bnba_age_range=age_info["bnba_age_range"],
                     age_estimated=age_info["age_estimated"],
                     source=ScreeningRecord.Source.IMPORT,
                     import_batch_code=batch.batch_code,
-                    verification_status=ScreeningRecord.VerificationStatus.PENDING,
+                    verification_status=initial_ver_status,
                     created_by=safe_actor,
                 )
 
-                # Deterministic in-memory clinical scoring (zero DB round-trips per row!)
+                # Deterministic in-memory clinical scoring ONLY when algorithm is authorized, consent == OBTAINED, AND age is eligible
                 if (
                     active_algo is not None
                     and raw_responses
-                    and consent_status != ScreeningRecord.ConsentStatus.DECLINED
+                    and consent_status == ScreeningRecord.ConsentStatus.OBTAINED
+                    and age_elig["eligible"]
                 ):
                     evaluated = evaluate_answers_against_rules(raw_responses, active_algo.scoring_rules)
+                    supp_authorized = bool(
+                        active_algo.supplemental_module_approved and scr.supplemental_indicators_approved
+                    )
+                    effective_flags = evaluated["flags"] if supp_authorized else []
+                    eff_supp_status = evaluated["supplemental_completion_status"]
+                    if (
+                        not supp_authorized
+                        and eff_supp_status != ScreeningResult.SupplementalCompletionStatus.NOT_RECORDED
+                    ):
+                        eff_supp_status = ScreeningResult.SupplementalCompletionStatus.NOT_AUTHORIZED
+
                     checksum = hashlib.sha256(
                         json.dumps(
                             {
                                 "a": evaluated["anxiety_category"],
                                 "d": evaluated["depression_category"],
                                 "c": evaluated["completion_status"],
-                                "f": sorted(f["question_code"] for f in evaluated["flags"]),
+                                "f": sorted(f["question_code"] for f in effective_flags),
                             },
                             sort_keys=True,
                         ).encode("utf-8")
@@ -537,13 +617,14 @@ def commit_import_batch(
                         anxiety_category=evaluated["anxiety_category"],
                         depression_category=evaluated["depression_category"],
                         completion_status=evaluated["completion_status"],
+                        supplemental_completion_status=eff_supp_status,
                         explanation=evaluated["explanation"],
                         processing_status="PROCESSED",
                         is_latest=True,
                     )
                     new_results.append(res)
 
-                    for flg in evaluated["flags"]:
+                    for flg in effective_flags:
                         new_risks.append(
                             RiskIndicator(
                                 id=uuid.uuid4(),
@@ -557,6 +638,13 @@ def commit_import_batch(
                                 priority_status=flg["priority_status"],
                             )
                         )
+
+                    # P09-03: Preserve internal safety escalation to PJ Keswa for critical Q8-Q11 'Ya'
+                    # responses even when supplemental_authorized is False during bulk import.
+                    if not supp_authorized and any(
+                        f["question_code"] in {"q8", "q9", "q10", "q11"} for f in evaluated["flags"]
+                    ):
+                        safety_alert_codes.append(scr.screening_code)
 
                     scr.verification_status = (
                         ScreeningRecord.VerificationStatus.VERIFIED
@@ -595,6 +683,34 @@ def commit_import_batch(
                 RiskIndicator.objects.bulk_create(new_risks, batch_size=500)
             if new_executions:
                 ScoringExecution.objects.bulk_create(new_executions, batch_size=500)
+            if safety_alert_codes:
+                from apps.accounts.models import User
+                from apps.notifications.models import Notification
+                from apps.notifications.services import notify_role
+
+                # Never truncate critical Q8-Q11 screening codes (respecting Notification.message 300-char cap);
+                # chunk into 5-code notifications so PJ Keswa can identify every single flagged record in the batch.
+                chunk_size = 5
+                total_alerts = len(safety_alert_codes)
+                chunks = [
+                    safety_alert_codes[i : i + chunk_size]
+                    for i in range(0, total_alerts, chunk_size)
+                ]
+                total_chunks = len(chunks)
+                for idx, chunk in enumerate(chunks, start=1):
+                    part_label = f" ({idx}/{total_chunks})" if total_chunks > 1 else ""
+                    codes_text = ", ".join(chunk)
+                    notify_role(
+                        role=User.Role.PJ_KESWA,
+                        category=Notification.Category.CASE_REVIEW_REQUIRED,
+                        title=f"Peninjauan Keselamatan Manual ({batch.batch_code}){part_label}",
+                        message=(
+                            f"Q8-Q11 'Ya' pada {total_alerts} skrining impor {batch.batch_code} "
+                            f"(modul Q7-Q11 belum disetujui){part_label}: {codes_text}. "
+                            "Mohon tinjau langsung sesuai SOP."
+                        ),
+                        action_url="/skrining/hasil/",
+                    )
             created_screenings_count = len(new_screenings)
 
         # Step 4B: Individual Targets

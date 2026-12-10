@@ -19,6 +19,7 @@ from django.utils import timezone
 from apps.accounts.models import MFADevice, MFARecoveryCode, User
 from apps.audit.services import record_audit
 from apps.core.security import is_rate_limited, record_rate_limit_hit, reset_rate_limit
+from config.settings.crypto_keys import resolve_previous_domain_keys
 
 MFA_ENVELOPE_PREFIX = "SIJARA_MFA_V1"
 MFA_MAX_ATTEMPTS = 5
@@ -40,6 +41,13 @@ def _encrypt_totp_secret(plain_secret: str) -> tuple[str, str]:
     return f"{MFA_ENVELOPE_PREFIX}:{key_id}:{b64}", key_id
 
 
+def is_current_mfa_key_version(envelope: str) -> bool:
+    if not envelope:
+        return True
+    key_id = getattr(settings, "MFA_ENCRYPTION_KEY_ID", "mk1")
+    return envelope.startswith(f"{MFA_ENVELOPE_PREFIX}:{key_id}:")
+
+
 def _decrypt_totp_secret(envelope: str) -> str:
     parts = (envelope or "").split(":", 2)
     if len(parts) != 3 or parts[0] != MFA_ENVELOPE_PREFIX:
@@ -52,9 +60,15 @@ def _decrypt_totp_secret(envelope: str) -> str:
     nonce, ct = raw[:12], raw[12:]
 
     candidate_keys = [settings.MFA_ENCRYPTION_KEY]
-    prev = getattr(settings, "MFA_ENCRYPTION_KEY_PREVIOUS", "")
-    if prev:
-        candidate_keys.append(prev)
+    env_snapshot = {
+        "MFA_ENCRYPTION_KEY_PREVIOUS": str(getattr(settings, "MFA_ENCRYPTION_KEY_PREVIOUS", "") or ""),
+        "SIJARA_MASTER_KEY_PREVIOUS": str(
+            getattr(settings, "SIJARA_MASTER_KEY_PREVIOUS", "") or os.environ.get("SIJARA_MASTER_KEY_PREVIOUS", "")
+        ),
+    }
+    for _, kval in resolve_previous_domain_keys(env_snapshot, "MFA_ENCRYPTION_KEY"):
+        if kval not in candidate_keys:
+            candidate_keys.append(kval)
 
     for candidate in candidate_keys:
         try:
@@ -64,6 +78,22 @@ def _decrypt_totp_secret(envelope: str) -> str:
         except (InvalidTag, ValueError):
             continue
     raise ValidationError("Gagal mendekripsi rahasia MFA (kunci tidak cocok atau data rusak).")
+
+
+@transaction.atomic
+def rotate_mfa_device_key(device: MFADevice, *, dry_run: bool = False) -> bool:
+    """Idempotently rotate an MFADevice secret envelope to the active MFA_ENCRYPTION_KEY_ID."""
+    if not device.secret_encrypted or is_current_mfa_key_version(device.secret_encrypted):
+        return False
+    plain_secret = _decrypt_totp_secret(device.secret_encrypted)
+    if dry_run:
+        return True
+    new_env, _ = _encrypt_totp_secret(plain_secret)
+    if _decrypt_totp_secret(new_env) != plain_secret:
+        raise ValidationError("Verifikasi pasca-rotasi rahasia MFA gagal.")
+    device.secret_encrypted = new_env
+    device.save(update_fields=["secret_encrypted", "updated_at"])
+    return True
 
 
 def is_privileged_user(user: User) -> bool:

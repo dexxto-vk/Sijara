@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Referensi 2: Komando Operasional | SIJARA Puskesmas Cilandak</title>
+  <style>
+    :root {
+      --bg: #EEF2F1;
+      --surface: #FFFFFF;
+      --header-bg: #0E3D37;
+      --header-border: #19544C;
+      --border: #D2DDD9;
+      --text: #102623;
+      --muted: #455C58;
+      --teal: #135D53;
+      --teal-dark: #0D443D;
+      --mint: #E2F2EF;
+      --warn-bg: #FEF3C7;
+      --warn-fg: #854D0E;
+      --danger-bg: #FEE2E2;
+      --danger-fg: #991B1B;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      overflow-x: hidden;
+    }
+    button, input, select { font-family: inherit; }
+    button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 2px solid var(--teal);
+      outline-offset: 2px;
+    }
+
+    /* Dark Clinical Anchor Header */
+    .cmd-header {
+      background: var(--header-bg);
+      color: #FFFFFF;
+      padding: 10px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .brand-cluster {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-logo-wrap {
+      background: #FFFFFF;
+      border-radius: 6px;
+      padding: 4px 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .brand-logo-wrap img { height: 22px; width: auto; object-fit: contain; }
+    .brand-name { font-size: 16px; font-weight: 800; letter-spacing: 0.01em; }
+    .brand-unit { font-size: 11px; color: #C7E3DE; }
+
+    .cmd-search {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 6px;
+      padding: 0 12px;
+      min-height: 38px;
+      width: 320px;
+      max-width: 100%;
+    }
+    .cmd-search input {
+      background: transparent;
+      border: 0;
+      color: #FFFFFF;
+      width: 100%;
+      font-size: 13px;
+      outline: none;
+    }
+    .cmd-search input::placeholder { color: #CBE4DF; }
+    .kbd {
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.18);
+      color: #FFFFFF;
+      white-space: nowrap;
+    }
+
+    /* Horizontal Module Tabs (100% Width Data Canvas) */
+    .subnav {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      overflow-x: auto;
+    }
+    .tab-btn {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 12px 14px;
+      min-height: 44px;
+      border-bottom: 2px solid transparent;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .tab-btn:hover { color: var(--text); }
+    .tab-btn.active {
+      color: var(--teal);
+      border-bottom-color: var(--teal);
+      font-weight: 700;
+    }
+
+    /* Compact Metric Strip */
+    .metric-strip {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 20px;
+      display: grid;
+      grid-template-columns: repeat(5, minmax(120px, 1fr));
+      gap: 12px;
+      overflow-x: auto;
+    }
+    .metric-cell {
+      border-right: 1px solid var(--border);
+      padding-right: 12px;
+    }
+    .metric-cell:last-child { border-right: 0; }
+    .metric-val {
+      font-size: 20px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.1;
+    }
+    .metric-lbl { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    /* Split-Pane Triage Workbench */
+    .workbench {
+      display: grid;
+      grid-template-columns: 7fr 5fr;
+      gap: 16px;
+      padding: 16px 20px 64px;
+      max-width: 1440px;
+      margin: 0 auto;
+    }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .panel-bar {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      background: #FAFBFB;
+    }
+    .panel-bar h2 { margin: 0; font-size: 14px; font-weight: 700; }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th {
+      text-align: left;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+      background: #FAFBFB;
+      white-space: nowrap;
+    }
+    td {
+      padding: 10px 12px;
+      border-bottom: 1px solid #EEF2F1;
+      vertical-align: middle;
+    }
+    tbody tr { cursor: pointer; }
+    tbody tr:hover { background: #F5F9F8; }
+    tbody tr.selected { background: var(--mint); }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .b-normal { background: var(--mint); color: var(--teal-dark); }
+    .b-ringan { background: var(--warn-bg); color: var(--warn-fg); }
+    .b-berat { background: var(--danger-bg); color: var(--danger-fg); }
+
+    /* Right Inspector Panel */
+    .inspector-body { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+    .meta-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      background: #F6F8F7;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      font-size: 13px;
+    }
+    .meta-k { font-size: 11px; color: var(--muted); }
+    .meta-v { font-weight: 700; }
+    .risk-alert {
+      background: var(--danger-bg);
+      color: var(--danger-fg);
+      border: 1px solid #FECACA;
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-size: 13px;
+    }
+    .form-row { display: flex; flex-direction: column; gap: 6px; }
+    .form-row label { font-size: 12px; font-weight: 700; color: var(--muted); }
+    .form-row select, .form-row textarea {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 9px 10px;
+      font-size: 13px;
+      color: var(--text);
+    }
+    .btn-primary {
+      background: var(--teal);
+      color: #FFFFFF;
+      border: 0;
+      padding: 10px 14px;
+      min-height: 44px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-primary:hover { background: var(--teal-dark); }
+    .save-toast {
+      display: none;
+      background: var(--mint);
+      color: var(--teal-dark);
+      padding: 8px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .ref-tag {
+      position: fixed;
+      bottom: 14px;
+      right: 14px;
+      background: var(--text);
+      color: #FFFFFF;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 8px 14px;
+      border-radius: 6px;
+      text-decoration: none;
+      z-index: 40;
+    }
+    @media (max-width: 960px) {
+      .workbench { grid-template-columns: 1fr; }
+      .metric-strip { grid-template-columns: repeat(2, 1fr); }
+      .cmd-search { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <header class="cmd-header">
+    <div class="brand-cluster">
+      <div class="brand-logo-wrap">
+        <img src="../../static/img/logo_pkm_cilandak.png" alt="Puskesmas Kecamatan Cilandak">
+        <img src="../../static/img/logo_trisakti.png" alt="Universitas Trisakti">
+      </div>
+      <div>
+        <div class="brand-name">SIJARA</div>
+        <div class="brand-unit">Puskesmas Kecamatan Cilandak · Tahun 2026</div>
+      </div>
+    </div>
+
+    <label class="cmd-search">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <input type="search" id="quickSearch" placeholder="Cari kasus, nama siswa, atau sekolah..." aria-label="Pencarian cepat">
+      <span class="kbd">Ctrl+K</span>
+    </label>
+
+    <div style="display: flex; align-items: center; gap: 10px; font-size: 12px;">
+      <span style="background: rgba(255,255,255,0.16); padding: 5px 10px; border-radius: 4px; font-weight: 600;">PJ Keswa (MFA Aktif)</span>
+    </div>
+  </header>
+
+  <nav class="subnav" aria-label="Navigasi modul">
+    <button type="button" class="tab-btn active">Triase Kasus</button>
+    <button type="button" class="tab-btn">Import Data (Worker Aktif)</button>
+    <button type="button" class="tab-btn">Peserta &amp; Sekolah</button>
+    <button type="button" class="tab-btn">Hasil Skrining MMYS</button>
+    <button type="button" class="tab-btn">Analitik &amp; Ekspor</button>
+    <button type="button" class="tab-btn">Retensi &amp; Audit</button>
+  </nav>
+
+  <section class="metric-strip" aria-label="Indikator kunci operasional">
+    <div class="metric-cell">
+      <div class="metric-val" style="color: var(--teal);">1.855</div>
+      <div class="metric-lbl">Peserta Diskrining (74,2%)</div>
+    </div>
+    <div class="metric-cell">
+      <div class="metric-val" style="color: var(--danger-fg);">6</div>
+      <div class="metric-lbl">Menunggu Penilaian Prioritas</div>
+    </div>
+    <div class="metric-cell">
+      <div class="metric-val" style="color: var(--warn-fg);">14</div>
+      <div class="metric-lbl">Tindak Lanjut Aktif</div>
+    </div>
+    <div class="metric-cell">
+      <div class="metric-val">4</div>
+      <div class="metric-lbl">Rujukan Berjalan</div>
+    </div>
+    <div class="metric-cell">
+      <div class="metric-val">0</div>
+      <div class="metric-lbl">Antrean Import Worker</div>
+    </div>
+  </section>
+
+  <main class="workbench">
+    <section class="panel" aria-label="Daftar kasus">
+      <div class="panel-bar">
+        <h2>Antrean Triase Kasus (Klik baris untuk detail di kanan)</h2>
+        <span style="font-size: 12px; color: var(--muted);">4 kasus ditampilkan</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Kode</th>
+              <th>Siswa</th>
+              <th>Sekolah</th>
+              <th>Ansietas</th>
+              <th>Depresi</th>
+              <th>Flag Q7-Q11</th>
+            </tr>
+          </thead>
+          <tbody id="triageBody">
+            <tr class="selected" data-idx="0">
+              <td><strong>CASE-00104</strong></td>
+              <td>Nadira P. (Kls 8)</td>
+              <td>SMPN 86 Jakarta</td>
+              <td><span class="badge b-berat">Berat</span></td>
+              <td><span class="badge b-ringan">Ringan</span></td>
+              <td><span class="badge b-berat">Q8, Q10</span></td>
+            </tr>
+            <tr data-idx="1">
+              <td><strong>CASE-00103</strong></td>
+              <td>Rafi A. (Kls 11)</td>
+              <td>SMAN 34 Jakarta</td>
+              <td><span class="badge b-normal">Normal</span></td>
+              <td><span class="badge b-berat">Berat</span></td>
+              <td><span class="badge b-berat">Q9</span></td>
+            </tr>
+            <tr data-idx="2">
+              <td><strong>CASE-00101</strong></td>
+              <td>Citra M. (Kls 7)</td>
+              <td>SMPN 68 Jakarta</td>
+              <td><span class="badge b-ringan">Ringan</span></td>
+              <td><span class="badge b-normal">Normal</span></td>
+              <td><span class="badge b-normal">Tidak ada</span></td>
+            </tr>
+            <tr data-idx="3">
+              <td><strong>CASE-00098</strong></td>
+              <td>Dimas K. (Kls 9)</td>
+              <td>MTsN 3 Jakarta</td>
+              <td><span class="badge b-ringan">Ringan</span></td>
+              <td><span class="badge b-ringan">Ringan</span></td>
+              <td><span class="badge b-ringan">Q7</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <aside class="panel" aria-label="Panel detail kasus cepat">
+      <div class="panel-bar">
+        <h2 id="insCode">CASE-00104 · Panel Aksi Cepat</h2>
+        <span class="badge b-berat" id="insBadge">Asesmen Keselamatan</span>
+      </div>
+      <div class="inspector-body">
+        <div class="meta-grid">
+          <div><div class="meta-k">Peserta</div><div class="meta-v" id="insName">Nadira P. (SIJARA-01842)</div></div>
+          <div><div class="meta-k">Sekolah</div><div class="meta-v" id="insSchool">SMPN 86 Jakarta · Kelas 8</div></div>
+          <div><div class="meta-k">Hasil MMYS</div><div class="meta-v" id="insScore">Ansietas Berat / Depresi Ringan</div></div>
+          <div><div class="meta-k">Status Kasus</div><div class="meta-v" id="insStatus">Menunggu Peninjauan</div></div>
+        </div>
+
+        <div class="risk-alert" id="insRisk">
+          <strong>Indikator Risiko Terdeteksi (Internal Puskesmas):</strong> Q8, Q10. Wajib asesmen keselamatan oleh tenaga kesehatan (bukan diagnosis otomatis).
+        </div>
+
+        <form id="quickActionForm" style="display: flex; flex-direction: column; gap: 10px;">
+          <div class="form-row">
+            <label for="prioSelect">Tetapkan Prioritas Operasional (Manual Staf)</label>
+            <select id="prioSelect">
+              <option value="URGENT">Mendesak</option>
+              <option value="PRIORITY">Prioritas</option>
+              <option value="ROUTINE">Rutin</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label for="noteBox">Catatan Tindak Lanjut Singkat</label>
+            <textarea id="noteBox" rows="3" placeholder="Contoh: Menghubungi orang tua untuk jadwal konseling di Puskesmas..."></textarea>
+          </div>
+          <button type="submit" class="btn-primary">Simpan Prioritas &amp; Catatan (Demo)</button>
+          <div class="save-toast" id="saveToast">Tersimpan secara lokal pada pratinjau.</div>
+        </form>
+      </div>
+    </aside>
+  </main>
+
+  <a href="index.html" class="ref-tag">Ref 2: Komando Operasional (Kembali ke Pembanding)</a>
+
+  <script>
+    const cases = [
+      {
+        code: "CASE-00104", name: "Nadira P. (SIJARA-01842)", school: "SMPN 86 Jakarta · Kelas 8",
+        score: "Ansietas Berat / Depresi Ringan", status: "Menunggu Peninjauan",
+        badge: "Asesmen Keselamatan", risk: "Indikator Risiko Terdeteksi (Internal Puskesmas): Q8, Q10. Wajib asesmen keselamatan oleh tenaga kesehatan."
+      },
+      {
+        code: "CASE-00103", name: "Rafi A. (SIJARA-01819)", school: "SMAN 34 Jakarta · Kelas 11",
+        score: "Ansietas Normal / Depresi Berat", status: "Menunggu Peninjauan",
+        badge: "Asesmen Keselamatan", risk: "Indikator Risiko Terdeteksi (Internal Puskesmas): Q9. Prioritaskan kontak keluarga dan evaluasi keselamatan."
+      },
+      {
+        code: "CASE-00101", name: "Citra M. (SIJARA-01790)", school: "SMPN 68 Jakarta · Kelas 7",
+        score: "Ansietas Ringan / Depresi Normal", status: "Tindak Lanjut Berjalan",
+        badge: "Pemantauan", risk: "Tidak ada flag Q7 sampai Q11. Lanjutkan pemantauan dan koordinasi dukungan sekolah."
+      },
+      {
+        code: "CASE-00098", name: "Dimas K. (SIJARA-01744)", school: "MTsN 3 Jakarta · Kelas 9",
+        score: "Ansietas Ringan / Depresi Ringan", status: "Menunggu Keluarga",
+        badge: "Perlu Review", risk: "Indikator Risiko Terdeteksi (Internal Puskesmas): Q7. Jadwalkan wawancara klinis lanjutan."
+      }
+    ];
+
+    const trs = Array.from(document.querySelectorAll("#triageBody tr"));
+    trs.forEach((tr) => {
+      tr.addEventListener("click", () => {
+        trs.forEach((r) => r.classList.remove("selected"));
+        tr.classList.add("selected");
+        const c = cases[Number(tr.dataset.idx)];
+        document.getElementById("insCode").textContent = c.code + " · Panel Aksi Cepat";
+        document.getElementById("insName").textContent = c.name;
+        document.getElementById("insSchool").textContent = c.school;
+        document.getElementById("insScore").textContent = c.score;
+        document.getElementById("insStatus").textContent = c.status;
+        document.getElementById("insBadge").textContent = c.badge;
+        document.getElementById("insRisk").innerHTML = "<strong>Catatan Klinis:</strong> " + c.risk;
+        document.getElementById("saveToast").style.display = "none";
+      });
+    });
+
+    const quickSearch = document.getElementById("quickSearch");
+    quickSearch.addEventListener("input", () => {
+      const q = quickSearch.value.trim().toLowerCase();
+      trs.forEach((tr) => {
+        tr.style.display = !q || tr.textContent.toLowerCase().includes(q) ? "" : "none";
+      });
+    });
+    document.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        quickSearch.focus();
+      }
+    });
+
+    document.getElementById("quickActionForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      document.getElementById("saveToast").style.display = "block";
+    });
+  </script>
+</body>
+</html>

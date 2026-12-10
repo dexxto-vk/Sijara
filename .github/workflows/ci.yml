@@ -57,9 +57,17 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
 
-      - name: Verify shell pipefail propagation with tee
+      - name: Verify shell pipefail propagation with tee & record CI provenance
         run: |
           set -euo pipefail
+          {
+            echo "run_id=${GITHUB_RUN_ID:-local}"
+            echo "run_number=${GITHUB_RUN_NUMBER:-0}"
+            echo "git_ref=${GITHUB_REF:-}"
+            echo "git_head=$(git rev-parse HEAD)"
+            echo "git_parents=$(git rev-list --parents -n 1 HEAD)"
+            echo "python_version=$(python --version)"
+          } | tee ci_artifacts/logs/ci_provenance.log
           if (set -o pipefail; python -c "import sys; sys.exit(7)" | tee /dev/null); then
             echo "ERROR: pipefail did not propagate non-zero exit code through tee!" >&2
             exit 1
@@ -79,7 +87,10 @@ jobs:
       - name: Dependency vulnerability audit (pip-audit)
         run: |
           set -euo pipefail
-          pip-audit -r requirements.txt | tee ci_artifacts/security/pip_audit.log
+          pip-audit -r requirements.txt 2>&1 | tee ci_artifacts/security/pip_audit.log
+          if [ ! -s ci_artifacts/security/pip_audit.log ]; then
+            echo "No known vulnerabilities found (pip-audit exit 0)." | tee ci_artifacts/security/pip_audit.log
+          fi
 
       - name: Django system & migration drift checks (PostgreSQL 16)
         env:
@@ -91,17 +102,14 @@ jobs:
           python manage.py check | tee ci_artifacts/logs/django_check.log
           python manage.py makemigrations --check --dry-run | tee ci_artifacts/logs/migration_drift.log
 
-      - name: Django deployment security check (production profile, 5 distinct keys)
+      - name: Django deployment security check (production profile, 4 independent secrets)
         env:
           DJANGO_SETTINGS_MODULE: config.settings.production
           SECRET_KEY: "ci-ephemeral-secret-key-at-least-fifty-characters-long-0123456789"
           ALLOWED_HOSTS: "sijara.example.go.id"
           CSRF_TRUSTED_ORIGINS: "https://sijara.example.go.id"
           DATABASE_URL: "postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_ci"
-          NIK_ENCRYPTION_KEY: "ci-ephemeral-nik-encryption-key-distinct-001"
-          NIK_HASH_PEPPER: "ci-ephemeral-nik-hash-pepper-distinct-002"
-          ARCHIVE_ENCRYPTION_KEY: "ci-ephemeral-archive-encryption-key-distinct-003"
-          MFA_ENCRYPTION_KEY: "ci-ephemeral-mfa-encryption-key-distinct-004"
+          SIJARA_MASTER_KEY: "ci-ephemeral-app-master-key-independent-entropy-0123456789"
           BACKUP_ENCRYPTION_KEY: "ci-ephemeral-backup-encryption-key-distinct-005"
           DELETION_LEDGER_HMAC_KEY: "ci-ephemeral-deletion-ledger-hmac-key-distinct-006"
         run: |
@@ -127,48 +135,66 @@ jobs:
           DELETION_LEDGER_CHECKPOINT_PATH: /tmp/sijara_ci_checkpoints/deletion_ledger.checkpoint.json
         run: |
           set -euo pipefail
-          rm -rf /tmp/sijara_ci_priv_a /tmp/sijara_ci_priv_b /tmp/sijara_ci_backups /tmp/sijara_ci_ledger /tmp/sijara_ci_checkpoints
-          mkdir -p /tmp/sijara_ci_priv_a/cases /tmp/sijara_ci_priv_b/cases /tmp/sijara_ci_backups /tmp/sijara_ci_ledger /tmp/sijara_ci_checkpoints
+          rm -rf /tmp/sijara_ci_priv_a /tmp/sijara_ci_priv_b /tmp/sijara_ci_arc_a /tmp/sijara_ci_arc_b /tmp/sijara_ci_backups /tmp/sijara_ci_ledger /tmp/sijara_ci_checkpoints
+          mkdir -p /tmp/sijara_ci_priv_a/cases /tmp/sijara_ci_priv_b/cases /tmp/sijara_ci_arc_a /tmp/sijara_ci_arc_b /tmp/sijara_ci_backups /tmp/sijara_ci_ledger /tmp/sijara_ci_checkpoints
 
           psql -h 127.0.0.1 -U sijara -d sijara_ci -c "DROP DATABASE IF EXISTS sijara_dr_a;"
           psql -h 127.0.0.1 -U sijara -d sijara_ci -c "DROP DATABASE IF EXISTS sijara_dr_b;"
           psql -h 127.0.0.1 -U sijara -d sijara_ci -c "CREATE DATABASE sijara_dr_a OWNER sijara;"
           psql -h 127.0.0.1 -U sijara -d sijara_ci -c "CREATE DATABASE sijara_dr_b OWNER sijara;"
 
-          # T0: Seed DB A with 2 synthetic screenings + active CaseDocument attachment & create encrypted backup
+          # T0: Seed DB A with 2 synthetic screenings + active CaseDocument attachment + real ArchiveRecord in ARCHIVE_ROOT
           export DATABASE_URL="postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_dr_a"
           export PRIVATE_STORAGE_ROOT="/tmp/sijara_ci_priv_a"
+          export ARCHIVE_ROOT="/tmp/sijara_ci_arc_a"
           python manage.py migrate --noinput
           python - << 'EOF'
           import django; django.setup()
-          import datetime, hashlib
-          from pathlib import Path
+          import datetime
           from apps.accounts.models import User
           from apps.schools.models import School
           from apps.participants.models import Participant, ReportingPeriod, ScreeningRecord
           from apps.cases.models import FollowUpCase
-          from apps.documentation.models import CaseDocument
+          from apps.documentation.services import upload_case_document
+          from apps.retention.archive_services import archive_unresolved_case
+          from reportlab.lib.pagesizes import A4
+          from reportlab.pdfgen import canvas
+          import io
+
           admin = User.objects.create_user(email="dr_admin@sijara.local", password="SijaraPass123!", full_name="DR Admin", role="ADMIN", approval_status="APPROVED", is_active=True, is_staff=True)
           s = School.objects.create(npsn="20109911", name="SMPN DR A", kelurahan="Cilandak Barat")
           p2023 = ReportingPeriod.objects.create(code="DR-2023", year=2023, label="2023", start_date=datetime.date(2023,1,1), end_date=datetime.date(2023,12,31))
           p2026 = ReportingPeriod.objects.create(code="DR-2026", year=2026, label="2026", start_date=datetime.date(2026,1,1), end_date=datetime.date(2026,12,31))
-          part1 = Participant.objects.create(sijara_id="SJR-DR-001", full_name="Peserta Purge T1", normalized_name="peserta purge t1")
-          part2 = Participant.objects.create(sijara_id="SJR-DR-002", full_name="Peserta Aktif Keep", normalized_name="peserta aktif keep")
+          part1 = Participant.objects.create(sijara_id="SJR-DR-001", full_name="Peserta Purge T1", normalized_name="peserta purge t1", dob=datetime.date(2010,5,10))
+          part2 = Participant.objects.create(sijara_id="SJR-DR-002", full_name="Peserta Aktif Keep", normalized_name="peserta aktif keep", dob=datetime.date(2012,5,10))
+          part3 = Participant.objects.create(sijara_id="SJR-DR-003", full_name="Peserta Arsip DR", normalized_name="peserta arsip dr", dob=datetime.date(2011,5,10))
           ScreeningRecord.objects.create(screening_code="SCR-DR-PURGE-T1", participant=part1, school=s, period=p2023, screening_date=datetime.date(2023,5,10), created_by=admin)
           scr2 = ScreeningRecord.objects.create(screening_code="SCR-DR-KEEP-2026", participant=part2, school=s, period=p2026, screening_date=datetime.date(2026,5,10), created_by=admin)
+          scr3 = ScreeningRecord.objects.create(screening_code="SCR-DR-ARC-2023", participant=part3, school=s, period=p2023, screening_date=datetime.date(2023,6,10), created_by=admin)
           case2 = FollowUpCase.objects.create(participant=part2, school=s, reporting_period=p2026, source_screening=scr2, status=FollowUpCase.Status.FOLLOW_UP_IN_PROGRESS, created_by=admin)
-          att_bytes = b"synthetic-case-attachment-dr-verified-v083"
-          att_path = Path("/tmp/sijara_ci_priv_a/cases/active_doc.txt")
-          att_path.write_bytes(att_bytes)
-          CaseDocument.objects.create(
-              case=case2, original_filename="active_doc.txt", stored_relative_path="cases/active_doc.txt",
-              file_extension=".txt", file_size=len(att_bytes), sha256_hash=hashlib.sha256(att_bytes).hexdigest(),
-              uploaded_by=admin,
+          case3 = FollowUpCase.objects.create(participant=part3, school=s, reporting_period=p2023, source_screening=scr3, status=FollowUpCase.Status.FOLLOW_UP_IN_PROGRESS, created_by=admin)
+          pdf_buf = io.BytesIO()
+          c = canvas.Canvas(pdf_buf, pagesize=A4)
+          c.drawString(50, 750, "synthetic-encrypted-case-attachment-dr-verified")
+          c.save()
+          upload_case_document(
+              actor=admin,
+              case=case2,
+              file_bytes=pdf_buf.getvalue(),
+              original_filename="active_doc.pdf",
           )
+          arc = archive_unresolved_case(actor=admin, case=case3)
+          assert arc.stored_relative_path
           EOF
+          # Negative backup check (P09-07): backup MUST fail-closed if ARCHIVE_ROOT is missing while ArchiveRecord exists!
+          if ARCHIVE_ROOT=/tmp/sijara_ci_missing_arc sh deploy/scripts/backup.sh /tmp/sijara_ci_backups_fail >/dev/null 2>&1; then
+            echo "ERROR: backup.sh succeeded with missing ARCHIVE_ROOT despite active ArchiveRecord!" >&2; exit 1
+          fi
+          rm -rf /tmp/sijara_ci_backups_fail
           sh deploy/scripts/backup.sh /tmp/sijara_ci_backups
           PKG=$(ls -1 /tmp/sijara_ci_backups/*.sijara.bkp.enc | head -n1)
           MAN=$(ls -1 /tmp/sijara_ci_backups/*.manifest.json | head -n1)
+          python -c "import json,sys; m=json.load(open(sys.argv[1])); assert m.get('archives_file_count',0)>=1 and m.get('expected_archive_count',0)>=1, m" "$MAN"
 
           # T1: Permanently delete SCR-DR-PURGE-T1 via authorized retention workflow & drop origin DB A to prove snapshot-only restore!
           sleep 1
@@ -188,9 +214,10 @@ jobs:
           EOF
           psql -h 127.0.0.1 -U sijara -d sijara_ci -c "DROP DATABASE sijara_dr_a;"
 
-          # Pre-seed DB B & priv_b with sentinel data to prove failed restores NEVER mutate target!
+          # Pre-seed DB B & priv_b & arc_b with sentinel data to prove failed restores NEVER mutate target!
           export DATABASE_URL="postgres://sijara:sijara_ci_password@127.0.0.1:5432/sijara_dr_b"
           export PRIVATE_STORAGE_ROOT="/tmp/sijara_ci_priv_b"
+          export ARCHIVE_ROOT="/tmp/sijara_ci_arc_b"
           python manage.py migrate --noinput
           echo "sentinel-target-b" > /tmp/sijara_ci_priv_b/cases/sentinel.txt
           SENTINEL_HASH=$(sha256sum /tmp/sijara_ci_priv_b/cases/sentinel.txt | awk '{print $1}')
@@ -270,13 +297,23 @@ jobs:
           import hashlib
           from pathlib import Path
           from apps.participants.models import ScreeningRecord
+          from apps.accounts.models import User
           from apps.documentation.models import CaseDocument
+          from apps.documentation.services import DOC_ENVELOPE_PREFIX, read_private_document_bytes
+          from apps.retention.models import ArchiveRecord
+          from apps.retention.archive_services import verify_and_read_archive
           assert not ScreeningRecord.objects.filter(screening_code="SCR-DR-PURGE-T1").exists(), "Purged T1 record reappeared!"
           assert ScreeningRecord.objects.filter(screening_code="SCR-DR-KEEP-2026").exists(), "Unrelated active record was lost!"
-          doc = CaseDocument.objects.get(original_filename="active_doc.txt")
+          doc = CaseDocument.objects.get(original_filename="active_doc.pdf")
           fbytes = Path("/tmp/sijara_ci_priv_b") / doc.stored_relative_path
-          assert fbytes.exists() and hashlib.sha256(fbytes.read_bytes()).hexdigest() == doc.sha256_hash
-          print("T0->T1->T2 ISOLATED DR VERIFIED ON POSTGRESQL 16 (origin DB dropped): Purged record blocked, active record & attachment hash preserved!")
+          assert fbytes.exists() and fbytes.read_bytes().startswith(DOC_ENVELOPE_PREFIX)
+          admin_user = User.objects.get(email="dr_admin@sijara.local")
+          decrypted = read_private_document_bytes(user=admin_user, doc=doc)
+          assert decrypted.startswith(b"%PDF-") and hashlib.sha256(decrypted).hexdigest() == doc.sha256_hash
+          arc = ArchiveRecord.objects.get(original_participant_sijara_id="SJR-DR-003")
+          _, bundle = verify_and_read_archive(user=admin_user, archive_record=arc)
+          assert bundle["participant"]["sijara_id"] == "SJR-DR-003"
+          print("T0->T1->T2 ISOLATED DR VERIFIED ON POSTGRESQL 16 (encrypted CaseDocument + ArchiveRecord + origin DB dropped)!")
           EOF
 
       - name: Authentic Tag v0.8.2 -> Candidate Upgrade & Reconciliation Verification (PostgreSQL 16)
@@ -395,6 +432,7 @@ jobs:
           pj = mk("pj_e2e@sijara.local", User.Role.PJ_KESWA, "PJ Keswa E2E")
           mk("nakes_e2e@sijara.local", User.Role.NAKES, "Nakes E2E")
           guru = mk("guru_e2e@sijara.local", User.Role.GURU, "Guru BK E2E")
+          guru_b = mk("guru_b_e2e@sijara.local", User.Role.GURU, "Guru BK Unassigned E2E")
 
           # Enroll active TOTP MFA for privileged users (ADMIN + PJ_KESWA) via real MFA service
           a_enr = begin_mfa_enrollment(user=admin)
@@ -405,9 +443,12 @@ jobs:
           p_enr["device"].refresh_from_db(); p_enr["device"].last_used_timestep = 0; p_enr["device"].save(update_fields=["last_used_timestep"])
 
           sch = School.objects.create(npsn="20107199", name="SMPN Cilandak E2E", kelurahan="Cilandak Barat")
+          guru.assigned_school = sch; guru.save(update_fields=["assigned_school"])
+          guru_b.assigned_school = sch; guru_b.save(update_fields=["assigned_school"])
           SchoolMembership.objects.create(user=guru, school=sch)
+          SchoolMembership.objects.create(user=guru_b, school=sch)
           per = ReportingPeriod.objects.create(code="E2E-2026", year=2026, label="2026", start_date=datetime.date(2026,1,1), end_date=datetime.date(2026,12,31))
-          inst, _ = Instrument.objects.get_or_create(code="MMYS_10_18", defaults={"name": "MMYS 10-18", "min_age": 10, "max_age": 18, "created_by": admin})
+          inst, _ = Instrument.objects.get_or_create(code="MMYS_10_18", defaults={"name": "MMYS V.1", "min_age": 7, "max_age": 18, "created_by": admin})
           algo = AlgorithmVersion.objects.create(
               instrument=inst, version_number="1.0-e2e",
               status=AlgorithmVersion.Status.ACTIVE_SIMULATION, created_by=admin,
@@ -415,10 +456,17 @@ jobs:
 
           # Seed 14 synthetic MMYS screenings: 12 NORMAL/NORMAL + 2 BERAT/RINGAN
           # Produces Primary Suppression (<5) on 2 AND Complementary Suppression (neutral label) on 12!
+          first_case_id = ""
           for i in range(14):
-              p = Participant.objects.create(sijara_id=f"SJR-E2E-{i:03d}", full_name=f"Siswa E2E {i}", normalized_name=f"siswa e2e {i}")
+              p = Participant.objects.create(sijara_id=f"SJR-E2E-{i:03d}", full_name=f"Siswa E2E {i}", normalized_name=f"siswa e2e {i}", dob=datetime.date(2012,5,10))
               Enrollment.objects.create(participant=p, school=sch, grade=8, school_year="2026/2027", is_current=True)
-              scr = ScreeningRecord.objects.create(screening_code=f"SCR-E2E-{i:03d}", participant=p, school=sch, period=per, screening_date=datetime.date(2026,5,10), created_by=admin)
+              scr = ScreeningRecord.objects.create(
+                  screening_code=f"SCR-E2E-{i:03d}", participant=p, school=sch, period=per,
+                  screening_date=datetime.date(2026,5,10),
+                  consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+                  respondent_type=ScreeningRecord.RespondentType.SELF,
+                  created_by=admin,
+              )
               is_high = i < 2
               ScreeningResult.objects.create(
                   screening=scr, algorithm_version=algo, is_latest=True,
@@ -426,7 +474,9 @@ jobs:
                   depression_category="RINGAN" if is_high else "NORMAL",
               )
               if is_high:
-                  FollowUpCase.objects.create(participant=p, school=sch, reporting_period=per, source_screening=scr, status=FollowUpCase.Status.FOLLOW_UP_IN_PROGRESS, created_by=admin)
+                  c_obj = FollowUpCase.objects.create(participant=p, school=sch, reporting_period=per, source_screening=scr, status=FollowUpCase.Status.FOLLOW_UP_IN_PROGRESS, created_by=admin)
+                  if not first_case_id:
+                      first_case_id = str(c_obj.id)
 
           # Seed synthetic ImportBatch + ImportRow for /import/<batch_id>/ preview verification
           batch = ImportBatch.objects.create(
@@ -440,13 +490,14 @@ jobs:
               raw_data={"nama": "Siswa Impor E2E", "sekolah": "SMPN Cilandak E2E"},
               normalized_data={"full_name": "Siswa Impor E2E", "school_name": "SMPN Cilandak E2E"},
           )
-          print(json.dumps({"admin_secret": a_enr["secret_display"], "admin_codes": ",".join(a_codes[:3]), "pj_secret": p_enr["secret_display"], "batch_id": str(batch.id)}))
+          print(json.dumps({"admin_secret": a_enr["secret_display"], "admin_codes": ",".join(a_codes[:3]), "pj_secret": p_enr["secret_display"], "batch_id": str(batch.id), "case_id": first_case_id}))
           EOF
           )
           export SIJARA_E2E_ADMIN_TOTP_SECRET=$(python -c "import json,sys; print(json.loads(sys.argv[1])['admin_secret'])" "$SEED_OUT")
           export SIJARA_E2E_ADMIN_RECOVERY_CODES=$(python -c "import json,sys; print(json.loads(sys.argv[1])['admin_codes'])" "$SEED_OUT")
           export SIJARA_E2E_PJ_TOTP_SECRET=$(python -c "import json,sys; print(json.loads(sys.argv[1])['pj_secret'])" "$SEED_OUT")
           export SIJARA_E2E_IMPORT_BATCH_ID=$(python -c "import json,sys; print(json.loads(sys.argv[1])['batch_id'])" "$SEED_OUT")
+          export SIJARA_E2E_CASE_ID=$(python -c "import json,sys; print(json.loads(sys.argv[1])['case_id'])" "$SEED_OUT")
 
           python manage.py runserver 127.0.0.1:8765 --noreload &
           SRV_PID=$!
@@ -471,6 +522,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sijara-v0.8.3-ci-verification-artifacts
+          name: sijara-ci-verification-artifacts
           path: ci_artifacts/
           retention-days: 14

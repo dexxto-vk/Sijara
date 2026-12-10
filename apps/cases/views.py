@@ -3,6 +3,7 @@ from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
+from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -119,6 +120,14 @@ def case_list(request):
         assigned_staff_id=request.GET.get("staff", ""),
     )
     page_obj = Paginator(qs, 25).get_page(request.GET.get("page"))
+    participant_q = (request.GET.get("participant_q") or "").strip()
+    if participant_q:
+        from apps.participants.services import search_participants
+
+        participants_qs = search_participants(user=request.user, query=participant_q)[:50]
+    else:
+        participants_qs = Participant.objects.prefetch_related("enrollments__school").order_by("-created_at")[:50]
+
     return render(
         request,
         "cases/list.html",
@@ -126,7 +135,8 @@ def case_list(request):
             "page_obj": page_obj,
             "schools": School.objects.filter(active=True),
             "periods": ReportingPeriod.objects.all(),
-            "participants": Participant.objects.all()[:150],
+            "participants": participants_qs,
+            "participant_q": participant_q,
             "staff_list": _approved_staff_qs(),
             "status_choices": FollowUpCase.Status.choices,
             "priority_choices": FollowUpCase.Priority.choices,
@@ -262,6 +272,31 @@ def case_detail(request, case_id):
         for code, label in FollowUpCase.Status.choices
         if code in ALLOWED_TRANSITIONS.get(case.status, set())
     ]
+    school_support_authorizations = (
+        case.school_support_authorizations.select_related("authorized_by", "assigned_school_counselor")
+        .order_by("-created_at")
+    )
+    today = timezone.localdate()
+    school_counselors = (
+        User.objects.filter(
+            role=User.Role.GURU,
+            approval_status=User.ApprovalStatus.APPROVED,
+            is_active=True,
+        )
+        .filter(
+            Q(assigned_school=case.school)
+            | Q(
+                school_memberships__school=case.school,
+                school_memberships__active_to__isnull=True,
+            )
+            | Q(
+                school_memberships__school=case.school,
+                school_memberships__active_to__gte=today,
+            )
+        )
+        .distinct()
+        .order_by("full_name")
+    )
     return render(
         request,
         "cases/detail.html",
@@ -275,6 +310,8 @@ def case_detail(request, case_id):
             "visibility_choices": Visibility.choices,
             "today_str": timezone.localdate().strftime("%Y-%m-%d"),
             "staff_list": _approved_staff_qs(),
+            "school_support_authorizations": school_support_authorizations,
+            "school_counselors": school_counselors,
             "priority_options": [
                 (FollowUpCase.Priority.ROUTINE, "Rutin"),
                 (FollowUpCase.Priority.PRIORITY, "Prioritas"),
@@ -378,12 +415,16 @@ def referral_tracking(request):
         referrals = referrals.filter(status=status_filter)
     page_obj = Paginator(referrals, 25).get_page(request.GET.get("page"))
 
+    case_q = (request.GET.get("case_q") or "").strip()
+    active_cases_qs = search_cases(user=request.user, query=case_q).filter(is_archived=False)[:50]
+
     return render(
         request,
         "cases/referrals.html",
         {
             "page_obj": page_obj,
-            "cases": FollowUpCase.objects.select_related("participant", "school").all()[:100],
+            "cases": active_cases_qs,
+            "case_q": case_q,
             "status_choices": ReferralRecord.Status.choices,
             "selected_status": status_filter,
             "active_nav": "cases_referrals",
@@ -496,3 +537,54 @@ def case_export_view(request):
             "active_nav": "cases_export",
         },
     )
+
+
+@require_roles(User.Role.ADMIN, User.Role.PJ_KESWA, User.Role.NAKES)
+def authorize_school_support_view(request, case_id):
+    """P09-09: Puskesmas HTTP view to authorize Guru BK / school mentoring per Buku Saku Kemenkes 2026 hal. 7."""
+    from apps.cases.services import authorize_school_support
+
+    case = get_object_or_404(FollowUpCase, id=case_id)
+    if request.method != "POST":
+        return redirect("cases:detail", case_id=case.id)
+    try:
+        counselor_id = (request.POST.get("assigned_school_counselor_id") or "").strip()
+        counselor = User.objects.filter(id=counselor_id).first() if counselor_id else None
+        authorize_school_support(
+            actor=request.user,
+            case=case,
+            guru_bk_trained_by_puskesmas=request.POST.get("guru_bk_trained_by_puskesmas") in {"1", "true", "on", "yes"},
+            puskesmas_feasibility_assessed=request.POST.get("puskesmas_feasibility_assessed") in {"1", "true", "on", "yes"},
+            school_capacity_verified=request.POST.get("school_capacity_verified") in {"1", "true", "on", "yes"},
+            assigned_school_counselor=counselor,
+            sanitized_guidance_notes=request.POST.get("sanitized_guidance_notes", ""),
+        )
+        messages.success(request, f"Otorisasi pendampingan Guru BK untuk {case.case_code} berhasil diterbitkan.")
+    except (ValidationError, PermissionDenied) as exc:
+        msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+        messages.error(request, msg)
+    return redirect("cases:detail", case_id=case.id)
+
+
+@require_roles(User.Role.GURU, User.Role.ADMIN, User.Role.PJ_KESWA, User.Role.NAKES)
+def return_school_support_view(request, auth_id):
+    """P09-09: Guru BK / Puskesmas HTTP view to record return referral from school mentoring back to Puskesmas."""
+    from apps.cases.models import SchoolSupportAuthorization
+    from apps.cases.services import return_school_support_to_puskesmas
+
+    auth = get_object_or_404(SchoolSupportAuthorization.objects.select_related("case", "school"), id=auth_id)
+    if request.method != "POST":
+        return redirect("accounts:guru_risiko" if request.user.role == User.Role.GURU else "cases:detail", **({} if request.user.role == User.Role.GURU else {"case_id": auth.case_id}))
+    try:
+        return_school_support_to_puskesmas(
+            actor=request.user,
+            authorization=auth,
+            reason=request.POST.get("return_referral_reason", ""),
+        )
+        messages.success(request, f"Rujukan kembali ke Puskesmas untuk {auth.case.case_code} berhasil dicatat.")
+    except ValidationError as exc:
+        msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+        messages.error(request, msg)
+    if request.user.role == User.Role.GURU:
+        return redirect("accounts:guru_risiko")
+    return redirect("cases:detail", case_id=auth.case_id)
