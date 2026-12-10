@@ -461,7 +461,7 @@ def main() -> int:
                 expected_w=1366,
                 expected_h=768,
                 required_selectors=["main"],
-                required_texts=["Portal Guru"],
+                required_texts=["Portal Sekolah SIJARA"],
             )
             assert "Siswa E2E 0" not in d_desk.page_source
             assert "Panduan E2E khusus Guru A." not in d_desk.page_source
