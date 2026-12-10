@@ -939,5 +939,12 @@ def update_screening_consent(
     )
 
     if new_status == ScreeningRecord.ConsentStatus.OBTAINED and screening.raw_responses:
-        score_screening_record(screening=screening, actor=actor, execution_source="CONSENT_REVIEW")
+        # Allow recalculation so results previously deactivated on PENDING/UNKNOWN are reactivated
+        # and active RiskIndicator rows are cleanly restored under the same algorithm version.
+        score_screening_record(
+            screening=screening,
+            actor=actor,
+            execution_source="CONSENT_REVIEW",
+            allow_recalculate=True,
+        )
     return screening

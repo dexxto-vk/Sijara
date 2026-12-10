@@ -993,3 +993,251 @@ def test_carbon_audit_p09_02_guru_bk_return_action_with_school_copy_and_school_f
         # School follow-up summary MUST appear (and internal description MUST NOT)
         assert "Ringkasan koordinasi sekolah resmi untuk Guru BK" in body
         assert "Catatan internal Puskesmas rahasia" not in body
+
+
+@pytest.mark.django_db
+def test_codex_recheck_consent_regrant_after_pending_and_unknown_restores_result_and_risks():
+    """
+    Codex Finding 1 (BLOCKING):
+    OBTAINED -> PENDING -> OBTAINED and OBTAINED -> UNKNOWN -> OBTAINED under the same algorithm
+    MUST reactivate ScreeningResult(is_latest=True) and restore active RiskIndicator rows.
+    """
+    from apps.screening.models import RiskIndicator, ScreeningResult
+    from apps.screening.selectors import visible_screening_results
+    from apps.screening.services import update_screening_consent
+
+    admin, _, nakes, _, _, _, school_a, _, period, algo = _setup_rc3_env()
+    algo.supplemental_module_approved = True
+    algo.save(update_fields=["supplemental_module_approved"])
+
+    for idx, hold_status in enumerate(
+        [ScreeningRecord.ConsentStatus.PENDING, ScreeningRecord.ConsentStatus.UNKNOWN], start=1
+    ):
+        p = create_participant_with_enrollment(
+            actor=nakes,
+            full_name=f"Siswa Regrant {hold_status} {idx}",
+            school=school_a,
+            grade=8,
+            dob=datetime.date(2012, 5, idx),
+        )
+        scr = record_screening_encounter(
+            actor=nakes,
+            participant=p,
+            school=school_a,
+            period=period,
+            screening_date=datetime.date(2026, 6, 15),
+            raw_responses={
+                "q1": "Ya", "q2": "Ya", "q3": "Ya",
+                "q4": "Tidak", "q5": "Tidak", "q6": "Tidak",
+                "q8": "Ya",
+            },
+            consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            respondent_type=ScreeningRecord.RespondentType.SELF,
+            supplemental_indicators_approved=True,
+        )
+        assert ScreeningResult.objects.filter(screening=scr, is_latest=True).exists()
+        assert RiskIndicator.objects.filter(screening=scr, question_code="q8").exists()
+
+        # Hold consent -> deactivates result & removes risk indicators
+        update_screening_consent(
+            actor=nakes,
+            screening=scr,
+            new_status=hold_status,
+            consent_source="Verifikasi ulang berkas",
+            reason=f"Ditahan sementara ({hold_status})",
+        )
+        assert not ScreeningResult.objects.filter(screening=scr, is_latest=True).exists()
+        assert not RiskIndicator.objects.filter(screening=scr).exists()
+
+        # Re-grant consent -> MUST restore active result & RiskIndicator under same algorithm
+        update_screening_consent(
+            actor=nakes,
+            screening=scr,
+            new_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            consent_source="Lembar persetujuan terverifikasi ulang",
+            reason="Persetujuan terverifikasi kembali",
+        )
+        res = ScreeningResult.objects.get(screening=scr, is_latest=True)
+        assert res.anxiety_category == ScreeningResult.Category.BERAT
+        assert RiskIndicator.objects.filter(screening=scr, result=res, question_code="q8").exists()
+        assert visible_screening_results(admin, school_id=str(school_a.id)).filter(screening=scr).exists()
+
+
+@pytest.mark.django_db
+def test_codex_recheck_bulk_import_11_safety_alerts_lists_every_screening_code_without_truncation():
+    """
+    Codex Finding 2 (BLOCKING):
+    A batch with >=11 Q8-Q11='Ya' screenings (when supplemental_authorized=False) MUST list EVERY
+    flagged screening_code in PJ_KESWA notifications without truncating after 10.
+    """
+    import csv
+    import io
+
+    from apps.imports.models import ImportBatch
+    from apps.imports.services.committers import commit_import_batch
+    from apps.imports.services.staging import stage_import_batch
+    from apps.notifications.models import Notification
+
+    admin, pj_keswa, _, _, _, _, school_a, _, period, algo = _setup_rc3_env()
+    algo.supplemental_module_approved = False
+    algo.save(update_fields=["supplemental_module_approved"])
+
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow([
+        "nama", "nik", "tanggal lahir", "sekolah", "kelas", "tanggal skrining",
+        "persetujuan", "jenis responden", "q1", "q2", "q3", "q4", "q5", "q6", "q8",
+    ])
+    for i in range(1, 12):
+        w.writerow([
+            f"Remaja Kritis Impor {i:02d}",
+            f"317406010112{i:04d}",
+            "10/05/2012",
+            school_a.name,
+            "8",
+            "15/06/2026",
+            "Bersedia",
+            "SELF",
+            "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Ya",
+        ])
+
+    batch = stage_import_batch(
+        actor=admin,
+        dataset_type=ImportBatch.DatasetType.SCREENING_RESULTS,
+        file_bytes=buf.getvalue().encode("utf-8"),
+        file_name="codex_11_safety_alerts.csv",
+        period=period,
+    )
+    commit_import_batch(actor=admin, batch=batch)
+
+    flagged_codes = list(
+        ScreeningRecord.objects.filter(import_batch_code=batch.batch_code)
+        .order_by("screening_code")
+        .values_list("screening_code", flat=True)
+    )
+    assert len(flagged_codes) == 11
+
+    combined_msgs = "\n".join(
+        Notification.objects.filter(
+            recipient=pj_keswa,
+            category=Notification.Category.CASE_REVIEW_REQUIRED,
+        ).values_list("message", flat=True)
+    )
+    assert "lainnya" not in combined_msgs
+    for code in flagged_codes:
+        assert code in combined_msgs
+
+
+@pytest.mark.django_db
+def test_codex_recheck_guru_bk_mixed_case_renders_school_copy_auth_and_multiple_follow_ups(tmp_path):
+    """
+    Codex Finding 3 (MEDIUM):
+    - On a mixed case (SchoolCopy + SchoolSupportAuthorization + 2 AUTHORIZED_SCHOOL_VIEW FollowUpRecords),
+      /guru/indikator-risiko/ MUST display SchoolCopy, authorization guidance + return form, AND BOTH follow-up summaries.
+    - On a follow-up-only case with 2 AUTHORIZED_SCHOOL_VIEW FollowUpRecords, BOTH summaries MUST display.
+    """
+    from apps.cases.services import authorize_school_support, create_case_from_screening
+    from apps.documentation.models import FollowUpRecord, Visibility
+    from apps.documentation.services import create_authorized_school_copy
+
+    _, pj_keswa, nakes, guru_bk_a, _, _, school_a, _, period, _ = _setup_rc3_env()
+
+    priv_dir = tmp_path / "priv_codex_mixed"
+    priv_dir.mkdir()
+    with override_settings(PRIVATE_STORAGE_ROOT=priv_dir):
+        # Mixed case: SchoolCopy + Auth + 2 FollowUps
+        p_mix = create_participant_with_enrollment(
+            actor=nakes, full_name="Siswa Campuran Lengkap", school=school_a, grade=8, dob=datetime.date(2012, 6, 1)
+        )
+        s_mix = record_screening_encounter(
+            actor=nakes,
+            participant=p_mix,
+            school=school_a,
+            period=period,
+            screening_date=datetime.date(2026, 6, 14),
+            raw_responses={"q1": "Ya", "q2": "Ya", "q3": "Ya", "q4": "Tidak", "q5": "Tidak", "q6": "Tidak"},
+            consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            respondent_type=ScreeningRecord.RespondentType.SELF,
+        )
+        c_mix = create_case_from_screening(actor=nakes, screening=s_mix)
+        auth_mix = authorize_school_support(
+            actor=pj_keswa,
+            case=c_mix,
+            guru_bk_trained_by_puskesmas=True,
+            puskesmas_feasibility_assessed=True,
+            school_capacity_verified=True,
+            assigned_school_counselor=guru_bk_a,
+            sanitized_guidance_notes="Panduan pendampingan campuran",
+        )
+        create_authorized_school_copy(
+            actor=pj_keswa,
+            case=c_mix,
+            reason="Koordinasi campuran",
+            summary_text="Salinan dokumen campuran tersanitasi",
+        )
+        FollowUpRecord.objects.create(
+            case=c_mix,
+            activity_type=FollowUpRecord.ActivityType.SCHOOL_COORDINATION,
+            description="Rahasia internal 1",
+            visibility=Visibility.AUTHORIZED_SCHOOL_VIEW,
+            school_summary="Ringkasan follow-up campuran pertama",
+            created_by=pj_keswa,
+        )
+        FollowUpRecord.objects.create(
+            case=c_mix,
+            activity_type=FollowUpRecord.ActivityType.FOLLOW_UP_EVALUATION,
+            description="Rahasia internal 2",
+            visibility=Visibility.AUTHORIZED_SCHOOL_VIEW,
+            school_summary="Ringkasan follow-up campuran kedua",
+            created_by=pj_keswa,
+        )
+
+        # FollowUp-only case with 2 FollowUps
+        p_fu = create_participant_with_enrollment(
+            actor=nakes, full_name="Siswa Dua FollowUp", school=school_a, grade=9, dob=datetime.date(2011, 7, 2)
+        )
+        s_fu = record_screening_encounter(
+            actor=nakes,
+            participant=p_fu,
+            school=school_a,
+            period=period,
+            screening_date=datetime.date(2026, 6, 15),
+            raw_responses={"q1": "Ya", "q2": "Tidak", "q3": "Tidak", "q4": "Tidak", "q5": "Tidak", "q6": "Tidak"},
+            consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            respondent_type=ScreeningRecord.RespondentType.SELF,
+        )
+        c_fu = create_case_from_screening(actor=nakes, screening=s_fu)
+        FollowUpRecord.objects.create(
+            case=c_fu,
+            activity_type=FollowUpRecord.ActivityType.SCHOOL_COORDINATION,
+            description="Rahasia internal 3",
+            visibility=Visibility.AUTHORIZED_SCHOOL_VIEW,
+            school_summary="Ringkasan khusus FU satu",
+            created_by=pj_keswa,
+        )
+        FollowUpRecord.objects.create(
+            case=c_fu,
+            activity_type=FollowUpRecord.ActivityType.FOLLOW_UP_EVALUATION,
+            description="Rahasia internal 4",
+            visibility=Visibility.AUTHORIZED_SCHOOL_VIEW,
+            school_summary="Ringkasan khusus FU dua",
+            created_by=pj_keswa,
+        )
+
+        client = Client()
+        client.force_login(guru_bk_a)
+        resp = client.get("/guru/indikator-risiko/")
+        assert resp.status_code == 200
+        body = resp.content.decode("utf-8")
+        # Mixed case: ALL 4 elements MUST appear
+        assert "Salinan dokumen campuran tersanitasi" in body
+        assert "Panduan pendampingan campuran" in body
+        assert reverse("cases:return_school_support", args=[auth_mix.id]) in body
+        assert "Ringkasan follow-up campuran pertama" in body
+        assert "Ringkasan follow-up campuran kedua" in body
+        # FollowUp-only case: BOTH follow-ups MUST appear
+        assert "Ringkasan khusus FU satu" in body
+        assert "Ringkasan khusus FU dua" in body
+        # Internal descriptions MUST NEVER leak
+        for secret in ("Rahasia internal 1", "Rahasia internal 2", "Rahasia internal 3", "Rahasia internal 4"):
+            assert secret not in body

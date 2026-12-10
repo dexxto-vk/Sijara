@@ -688,21 +688,29 @@ def commit_import_batch(
                 from apps.notifications.models import Notification
                 from apps.notifications.services import notify_role
 
-                sample_codes = ", ".join(safety_alert_codes[:10])
-                extra_suffix = (
-                    f" (+{len(safety_alert_codes) - 10} lainnya)" if len(safety_alert_codes) > 10 else ""
-                )
-                notify_role(
-                    role=User.Role.PJ_KESWA,
-                    category=Notification.Category.CASE_REVIEW_REQUIRED,
-                    title=f"Peninjauan Keselamatan Manual Diperlukan (Impor {batch.batch_code})",
-                    message=(
-                        f"Respons indikator keselamatan Q8-Q11 terdeteksi pada {len(safety_alert_codes)} "
-                        f"catatan skrining impor ({sample_codes}{extra_suffix}) namun modul Q7-Q11 belum "
-                        "memiliki persetujuan ganda; mohon peninjauan keselamatan langsung oleh PJ Keswa sesuai SOP."
-                    ),
-                    action_url="/skrining/hasil/",
-                )
+                # Never truncate critical Q8-Q11 screening codes (respecting Notification.message 300-char cap);
+                # chunk into 5-code notifications so PJ Keswa can identify every single flagged record in the batch.
+                chunk_size = 5
+                total_alerts = len(safety_alert_codes)
+                chunks = [
+                    safety_alert_codes[i : i + chunk_size]
+                    for i in range(0, total_alerts, chunk_size)
+                ]
+                total_chunks = len(chunks)
+                for idx, chunk in enumerate(chunks, start=1):
+                    part_label = f" ({idx}/{total_chunks})" if total_chunks > 1 else ""
+                    codes_text = ", ".join(chunk)
+                    notify_role(
+                        role=User.Role.PJ_KESWA,
+                        category=Notification.Category.CASE_REVIEW_REQUIRED,
+                        title=f"Peninjauan Keselamatan Manual ({batch.batch_code}){part_label}",
+                        message=(
+                            f"Q8-Q11 'Ya' pada {total_alerts} skrining impor {batch.batch_code} "
+                            f"(modul Q7-Q11 belum disetujui){part_label}: {codes_text}. "
+                            "Mohon tinjau langsung sesuai SOP."
+                        ),
+                        action_url="/skrining/hasil/",
+                    )
             created_screenings_count = len(new_screenings)
 
         # Step 4B: Individual Targets

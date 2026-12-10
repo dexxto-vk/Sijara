@@ -399,6 +399,19 @@ def guru_indikator_risiko(request):
         ).select_related("case", "case__participant", "school")
     )
     auth_by_case_id = {auth.case_id: auth for auth in active_auths}
+    follow_ups_by_case_id: dict = {}
+    for fu in coordination.get("school_follow_ups", []):
+        if fu.case_id not in allowed_case_ids:
+            continue
+        follow_ups_by_case_id.setdefault(fu.case_id, []).append(fu)
+
+    def _collect_case_follow_up_summaries(case_id) -> list[str]:
+        summaries: list[str] = []
+        for fu_item in follow_ups_by_case_id.get(case_id, []):
+            txt = (fu_item.school_summary or "").strip()
+            if txt and txt not in summaries:
+                summaries.append(txt)
+        return summaries
 
     authorized_entries = []
     seen_case_ids = set()
@@ -407,7 +420,15 @@ def guru_indikator_risiko(request):
             continue
         seen_case_ids.add(doc.case_id)
         linked_auth = auth_by_case_id.get(doc.case_id)
-        summary_parts = [p for p in (doc.description, linked_auth.sanitized_guidance_notes if linked_auth else "") if p]
+        summary_parts = [
+            p
+            for p in (
+                doc.description,
+                linked_auth.sanitized_guidance_notes if linked_auth else "",
+                *_collect_case_follow_up_summaries(doc.case_id),
+            )
+            if p
+        ]
         authorized_entries.append(
             {
                 "participant_name": doc.case.participant.full_name,
@@ -423,29 +444,39 @@ def guru_indikator_risiko(request):
         if auth.case_id in seen_case_ids:
             continue
         seen_case_ids.add(auth.case_id)
+        summary_parts = [
+            p
+            for p in (
+                auth.sanitized_guidance_notes,
+                *_collect_case_follow_up_summaries(auth.case_id),
+            )
+            if p
+        ]
         authorized_entries.append(
             {
                 "participant_name": auth.case.participant.full_name,
                 "school_name": auth.school.name,
                 "issued_at": auth.authorized_at or auth.created_at,
-                "summary": auth.sanitized_guidance_notes or TEACHER_GENERALIZED_RISK_STATUS,
+                "summary": " · ".join(summary_parts) if summary_parts else TEACHER_GENERALIZED_RISK_STATUS,
                 "document": None,
                 "support_authorization": auth,
                 "generalized_risk_status": TEACHER_GENERALIZED_RISK_STATUS,
             }
         )
-    for fu in coordination.get("school_follow_ups", []):
-        if fu.case_id not in allowed_case_ids or fu.case_id in seen_case_ids:
+    for case_id, fu_list in follow_ups_by_case_id.items():
+        if case_id in seen_case_ids:
             continue
-        seen_case_ids.add(fu.case_id)
+        seen_case_ids.add(case_id)
+        primary_fu = fu_list[0]
+        fu_summaries = _collect_case_follow_up_summaries(case_id)
         authorized_entries.append(
             {
-                "participant_name": fu.case.participant.full_name,
-                "school_name": fu.case.school.name,
-                "issued_at": fu.activity_date,
-                "summary": fu.school_summary or TEACHER_GENERALIZED_RISK_STATUS,
+                "participant_name": primary_fu.case.participant.full_name,
+                "school_name": primary_fu.case.school.name,
+                "issued_at": primary_fu.activity_date,
+                "summary": " · ".join(fu_summaries) if fu_summaries else TEACHER_GENERALIZED_RISK_STATUS,
                 "document": None,
-                "support_authorization": auth_by_case_id.get(fu.case_id),
+                "support_authorization": auth_by_case_id.get(case_id),
                 "generalized_risk_status": TEACHER_GENERALIZED_RISK_STATUS,
             }
         )
