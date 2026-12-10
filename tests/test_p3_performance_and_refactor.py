@@ -74,12 +74,12 @@ def test_p3_bulk_staging_commit_query_bounds_and_summary_audit():
     admin = _make_user("admin_p3_bulk@sijara.local", User.Role.ADMIN)
     school, period = _setup_env(admin)
 
-    lines = ["Nama Lengkap,NIK,Tanggal Lahir,Sekolah,Kelas,Tanggal Skrining,Persetujuan,Q1,Q2,Q3,Q4,Q5,Q6,Q8"]
+    lines = ["Nama Lengkap,NIK,Tanggal Lahir,Sekolah,Kelas,Tanggal Skrining,Persetujuan,Jenis Responden,Q1,Q2,Q3,Q4,Q5,Q6,Q8"]
     for i in range(1, 41):
         nik = f"317406111112{i:04d}"
         q8 = "Ya" if i % 10 == 0 else "Tidak"
         lines.append(
-            f"Peserta Bulk {i},{nik},10/05/2012,{school.name},8,15/05/2026,Bersedia,Tidak,Tidak,Tidak,Tidak,Tidak,Tidak,{q8}"
+            f"Peserta Bulk {i},{nik},10/05/2012,{school.name},8,15/05/2026,Bersedia,Mandiri,Tidak,Tidak,Tidak,Tidak,Tidak,Tidak,{q8}"
         )
     csv_bytes = ("\n".join(lines) + "\n").encode("utf-8")
 

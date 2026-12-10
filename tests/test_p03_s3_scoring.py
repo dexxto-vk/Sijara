@@ -437,6 +437,7 @@ def test_dashboard_anti_double_counting_and_csv_import_auto_scoring(client):
             period=period,
             screening_date=datetime.date(2026, 11, day),
             consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            respondent_type=ScreeningRecord.RespondentType.SELF,
             raw_responses={"Q1": "Tidak", "Q2": "Tidak", "Q3": "Tidak", "Q4": "Tidak", "Q5": "Tidak", "Q6": "Tidak"},
         )
 

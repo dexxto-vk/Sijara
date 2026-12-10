@@ -633,11 +633,11 @@ def test_p081_consent_protection_declined_unknown_invalid_and_audit_command():
 
     # 1. Import CSV with DECLINED, UNKNOWN, conflicting consent, and OBTAINED
     csv_bytes = (
-        "Nama Lengkap,NIK,Tanggal Lahir,Sekolah,Kelas,Tanggal Skrining,Persetujuan,Q1,Q2,Q3,Q4,Q5,Q6,Q8\n"
-        f"Siswa Menolak,3174060000010001,10/05/2012,{school.name},8,15/05/2026,Tidak Bersedia,Ya,Ya,Ya,Ya,Ya,Ya,Ya\n"
-        f"Siswa Unknown,3174060000010002,10/05/2012,{school.name},8,15/05/2026,,Ya,Ya,Ya,Tidak,Tidak,Tidak,Ya\n"
-        f"Siswa Konflik,3174060000010003,10/05/2012,{school.name},8,15/05/2026,Bersedia dan Menolak,Ya,Ya,Ya,Tidak,Tidak,Tidak,Tidak\n"
-        f"Siswa Sah,3174060000010004,10/05/2012,{school.name},8,15/05/2026,Bersedia,Ya,Ya,Ya,Tidak,Tidak,Tidak,Tidak\n"
+        "Nama Lengkap,NIK,Tanggal Lahir,Sekolah,Kelas,Tanggal Skrining,Persetujuan,Jenis Responden,Q1,Q2,Q3,Q4,Q5,Q6,Q8\n"
+        f"Siswa Menolak,3174060000010001,10/05/2012,{school.name},8,15/05/2026,Tidak Bersedia,Mandiri,Ya,Ya,Ya,Ya,Ya,Ya,Ya\n"
+        f"Siswa Unknown,3174060000010002,10/05/2012,{school.name},8,15/05/2026,,Mandiri,Ya,Ya,Ya,Tidak,Tidak,Tidak,Ya\n"
+        f"Siswa Konflik,3174060000010003,10/05/2012,{school.name},8,15/05/2026,Bersedia dan Menolak,Mandiri,Ya,Ya,Ya,Tidak,Tidak,Tidak,Tidak\n"
+        f"Siswa Sah,3174060000010004,10/05/2012,{school.name},8,15/05/2026,Bersedia,Mandiri,Ya,Ya,Ya,Tidak,Tidak,Tidak,Tidak\n"
     ).encode()
 
     batch = stage_import_batch(

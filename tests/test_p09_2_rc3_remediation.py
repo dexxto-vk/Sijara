@@ -602,3 +602,137 @@ def test_rc3_p09_09_case_detail_auth_form_and_dashboard_longitudinal_rendered():
     dash_html = r_dash.content.decode("utf-8")
     assert "Ringkasan Longitudinal &amp; Kelompok Usia" in dash_html or "Ringkasan Longitudinal" in dash_html
     assert "Skrining Ulang" in dash_html
+
+
+@pytest.mark.django_db
+def test_rc3_codex_01_teacher_docs_page_and_returned_auth_stay_isolated(tmp_path):
+    """Codex Finding 1: /guru/dokumentasi-tindak-lanjut/ hides other-counselor & DECLINED cases; returning auth never widens access to peers."""
+    from apps.cases.services import return_school_support_to_puskesmas
+    from apps.documentation.services import create_authorized_school_copy
+
+    admin, pj, nakes, guru_a, guru_b, _, school_a, _, period, _ = _setup_rc3_env()
+    with override_settings(PRIVATE_STORAGE_ROOT=tmp_path / "priv"):
+        p = create_participant_with_enrollment(
+            actor=nakes, full_name="Siswa Rahasia Doc GuruA", school=school_a, grade=8, dob=datetime.date(2012, 5, 10)
+        )
+        scr = record_screening_encounter(
+            actor=nakes,
+            participant=p,
+            school=school_a,
+            period=period,
+            screening_date=datetime.date(2026, 6, 15),
+            raw_responses={"q1": "Ya", "q2": "Tidak", "q3": "Ya", "q4": "Tidak", "q5": "Tidak", "q6": "Tidak"},
+            consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            respondent_type=ScreeningRecord.RespondentType.SELF,
+        )
+        case = create_case_from_screening(actor=nakes, screening=scr)
+        auth = authorize_school_support(
+            actor=nakes,
+            case=case,
+            guru_bk_trained_by_puskesmas=True,
+            puskesmas_feasibility_assessed=True,
+            school_capacity_verified=True,
+            assigned_school_counselor=guru_a,
+            sanitized_guidance_notes="Catatan khusus Guru A",
+        )
+        create_authorized_school_copy(
+            actor=pj,
+            case=case,
+            reason="Koordinasi BK resmi",
+            summary_text="Ringkasan Khusus Guru A Saja",
+        )
+
+        # Guru A sees case & SchoolCopy on /guru/dokumentasi-tindak-lanjut/
+        ca = Client()
+        ca.force_login(guru_a)
+        html_a = ca.get(reverse("accounts:guru_dokumentasi")).content.decode("utf-8")
+        assert "Siswa Rahasia Doc GuruA" in html_a
+
+        # Guru B (same school, unassigned) MUST NOT see case name or SchoolCopy metadata!
+        cb = Client()
+        cb.force_login(guru_b)
+        html_b = cb.get(reverse("accounts:guru_dokumentasi")).content.decode("utf-8")
+        assert "Siswa Rahasia Doc GuruA" not in html_b
+        assert "Ringkasan Khusus Guru A Saja" not in html_b
+
+        # After Guru A returns assignment while SchoolCopy remains, Guru B STILL MUST NOT see it!
+        return_school_support_to_puskesmas(actor=guru_a, authorization=auth, reason="Selesai pendampingan sekolah")
+        html_b_after_return = cb.get(reverse("accounts:guru_dokumentasi")).content.decode("utf-8")
+        assert "Siswa Rahasia Doc GuruA" not in html_b_after_return
+        assert "Ringkasan Khusus Guru A Saja" not in html_b_after_return
+
+        # After DECLINED, Guru A ALSO sees nothing on /guru/dokumentasi-tindak-lanjut/
+        update_screening_consent(
+            actor=admin,
+            screening=scr,
+            new_status=ScreeningRecord.ConsentStatus.DECLINED,
+            consent_source="Pencabutan Wali",
+            reason="Wali menolak",
+        )
+        html_a_declined = ca.get(reverse("accounts:guru_dokumentasi")).content.decode("utf-8")
+        assert "Siswa Rahasia Doc GuruA" not in html_a_declined
+
+
+@pytest.mark.django_db
+def test_rc3_codex_02_csv_without_respondent_col_and_archive_missing_fields_stay_unverified(tmp_path):
+    """Codex Finding 2: CSV without respondent column stays UNSPECIFIED (unscored); archive missing consent/respondent defaults to UNKNOWN/UNSPECIFIED."""
+    import zipfile
+
+    from apps.retention.archive_services import _reconstruct_case_from_bundle
+
+    admin, _, nakes, _, _, _, school_a, _, period, _ = _setup_rc3_env()
+
+    # 1. Screening CSV WITHOUT respondent column for 14-year-old MUST hold as UNSPECIFIED & NOT auto-score
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["nama", "nik", "tanggal lahir", "sekolah", "kelas", "tanggal skrining", "persetujuan", "q1", "q2", "q3", "q4", "q5", "q6"])
+    w.writerow(["Remaja CSV Tanpa Responden", "3174060101120988", "10/05/2012", school_a.name, "8", "15/06/2026", "Bersedia", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak"])
+    batch = stage_import_batch(
+        actor=admin,
+        dataset_type=ImportBatch.DatasetType.SCREENING_RESULTS,
+        file_bytes=buf.getvalue().encode("utf-8"),
+        file_name="codex_no_respondent_col.csv",
+        period=period,
+    )
+    commit_import_batch(actor=admin, batch=batch)
+    scr_csv = ScreeningRecord.objects.get(participant__full_name="Remaja CSV Tanpa Responden")
+    assert scr_csv.respondent_type == ScreeningRecord.RespondentType.UNSPECIFIED
+    assert not ScreeningResult.objects.filter(screening=scr_csv).exists()
+
+    # 2. Archive bundle with missing/empty consent_status & respondent_type MUST default to UNKNOWN / UNSPECIFIED
+    priv_dir = tmp_path / "priv"
+    arc_dir = tmp_path / "arc"
+    priv_dir.mkdir()
+    arc_dir.mkdir()
+    with override_settings(PRIVATE_STORAGE_ROOT=priv_dir, ARCHIVE_ROOT=arc_dir):
+        p = create_participant_with_enrollment(
+            actor=nakes, full_name="Peserta Arsip Legacy Kosong", school=school_a, grade=8, dob=datetime.date(2012, 5, 10)
+        )
+        scr = record_screening_encounter(
+            actor=nakes,
+            participant=p,
+            school=school_a,
+            period=period,
+            screening_date=datetime.date(2026, 5, 10),
+            raw_responses={"q1": "Ya", "q2": "Tidak", "q3": "Tidak", "q4": "Tidak", "q5": "Tidak", "q6": "Tidak"},
+            consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            respondent_type=ScreeningRecord.RespondentType.SELF,
+        )
+        case = create_case_from_screening(actor=nakes, screening=scr)
+        arc = archive_unresolved_case(actor=admin, case=case)
+        from apps.retention.archive_services import verify_and_read_archive
+
+        zip_bytes, bundle = verify_and_read_archive(user=admin, archive_record=arc)
+        remove_archived_operational_case(actor=admin, archive_record=arc)
+
+        # Strip historical consent_status & respondent_type from bundle to simulate legacy/incomplete archive
+        bundle["source_screening"].pop("consent_status", None)
+        bundle["source_screening"]["respondent_type"] = ""
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("case_bundle.json", json.dumps(bundle).encode("utf-8"))
+        restored = _reconstruct_case_from_bundle(
+            actor=admin, archive_record=arc, zip_bytes=zbuf.getvalue(), bundle=bundle
+        )
+        assert restored.source_screening.consent_status == ScreeningRecord.ConsentStatus.UNKNOWN
+        assert restored.source_screening.respondent_type == ScreeningRecord.RespondentType.UNSPECIFIED

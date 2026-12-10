@@ -838,7 +838,7 @@ def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord,
                 instrument_code=scr_data.get("instrument_code") or "MMYS_10_18",
                 instrument_version=scr_data.get("instrument_version") or "v1",
                 raw_responses=scr_data.get("raw_responses") or {},
-                consent_status=scr_data.get("consent_status") or ScreeningRecord.ConsentStatus.OBTAINED,
+                consent_status=scr_data.get("consent_status") or ScreeningRecord.ConsentStatus.UNKNOWN,
                 consent_source=scr_data.get("consent_source") or "",
                 consent_timestamp=(
                     datetime.datetime.fromisoformat(scr_data["consent_timestamp"])
@@ -846,7 +846,7 @@ def _reconstruct_case_from_bundle(*, actor: User, archive_record: ArchiveRecord,
                     else None
                 ),
                 consent_recorded_by=consent_rec_by,
-                respondent_type=scr_data.get("respondent_type") or ScreeningRecord.RespondentType.SELF,
+                respondent_type=scr_data.get("respondent_type") or ScreeningRecord.RespondentType.UNSPECIFIED,
                 respondent_relationship=scr_data.get("respondent_relationship") or "",
                 screening_purpose=scr_data.get("screening_purpose") or ScreeningRecord.ScreeningPurpose.ANNUAL_ROUTINE,
                 rescreening_reason=scr_data.get("rescreening_reason") or "",

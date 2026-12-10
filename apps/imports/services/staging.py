@@ -636,12 +636,12 @@ def _populate_batch_rows(
             if resp_warn and batch.dataset_type == ImportBatch.DatasetType.SCREENING_RESULTS:
                 warnings.append(resp_warn)
         else:
-            # P09-04: When respondent_type column is absent on a 7-9yo record, NEVER assume SELF
-            resolved_age = age_info.get("age")
-            if resolved_age is not None and 7 <= resolved_age <= 9:
-                parsed_respondent_type = ScreeningRecord.RespondentType.UNSPECIFIED
-            else:
-                parsed_respondent_type = ScreeningRecord.RespondentType.SELF
+            # P09-04: NEVER infer SELF when respondent_type column is absent; always hold as UNSPECIFIED
+            parsed_respondent_type = ScreeningRecord.RespondentType.UNSPECIFIED
+            if batch.dataset_type == ImportBatch.DatasetType.SCREENING_RESULTS:
+                warnings.append(
+                    "Kolom jenis responden tidak ditemukan pada berkas impor; ditahan sebagai UNSPECIFIED untuk verifikasi petugas."
+                )
 
         purpose_raw = (_pick(raw, "screening_purpose") or "").strip().lower()
         if any(k in purpose_raw for k in ("tindak lanjut", "evaluasi", "follow")):

@@ -68,15 +68,12 @@ def authorized_teacher_case_ids(user) -> set:
         ).values_list("case_id", flat=True)
     )
 
-    # Cases explicitly assigned to ANOTHER counselor are NOT visible via generic school docs
+    # Cases explicitly assigned to ANOTHER counselor (active OR returned/closed) are NOT visible
+    # to unassigned same-school peers via generic school docs, preventing visibility widening on return.
     other_assigned_case_ids = set(
         SchoolSupportAuthorization.objects.filter(
             school_id__in=school_ids,
             assigned_school_counselor__isnull=False,
-            status__in=[
-                SchoolSupportAuthorization.Status.AUTHORIZED,
-                SchoolSupportAuthorization.Status.MONITORING,
-            ],
         )
         .exclude(assigned_school_counselor=user)
         .values_list("case_id", flat=True)

@@ -323,10 +323,11 @@ rollback_promotion() {
         fi
     fi
 
-    # 3. Rollback target database if Phase 3c promotion started
+    # 3. Rollback target database if Phase 3c promotion started (reset public schema so newly promoted tables are dropped too)
     if [ "${DB_PROMOTION_STARTED}" = "1" ]; then
         if [ -s "${PRE_PROMOTE_DB_DUMP}" ]; then
-            if ! pg_restore --clean --if-exists --no-owner --no-privileges \
+            if ! psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;" || \
+               ! pg_restore --no-owner --no-privileges \
                 --dbname="${DATABASE_URL}" "${PRE_PROMOTE_DB_DUMP}"; then
                 echo "[RESTORE] CRITICAL ROLLBACK ERROR: Gagal memulihkan database target dari ${PRE_PROMOTE_DB_DUMP}" >&2
                 ROLLBACK_ERR=1
@@ -599,7 +600,8 @@ fi
 
 echo "[RESTORE] Phase 3c: Promoting reconciled database into target ${TARGET_DB_NAME} (${ENV_NAME})..."
 DB_PROMOTION_STARTED="1"
-if ! pg_restore --clean --if-exists --no-owner --no-privileges \
+if ! psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;" || \
+   ! pg_restore --no-owner --no-privileges \
     --dbname="${DATABASE_URL}" \
     "${WORK_TMP}/verified_reconciled.dump"; then
     rollback_promotion || true

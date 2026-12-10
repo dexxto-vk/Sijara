@@ -527,15 +527,26 @@ def test_p1_7_small_group_total_suppression_and_portal_guru_no_raw_count():
         code="PRV-2026", year=2026, label="2026",
         start_date=datetime.date(2026, 1, 1), end_date=datetime.date(2026, 12, 31),
     )
+    from apps.cases.models import SchoolSupportAuthorization
+
     for idx in range(2):
         p = Participant.objects.create(
             sijara_id=f"SJR-PRV-{idx:03d}", full_name=f"Siswa Privasi {idx}",
             normalized_name=f"siswa privasi {idx}",
         )
         Enrollment.objects.create(participant=p, school=school, grade=7, school_year="2026/2027", is_current=True)
-        FollowUpCase.objects.create(
+        c_obj = FollowUpCase.objects.create(
             participant=p, school=school, reporting_period=period,
             status=FollowUpCase.Status.FOLLOW_UP_IN_PROGRESS,
+        )
+        SchoolSupportAuthorization.objects.create(
+            case=c_obj,
+            school=school,
+            guru_bk_trained_by_puskesmas=True,
+            puskesmas_feasibility_assessed=True,
+            school_capacity_verified=True,
+            assigned_school_counselor=guru,
+            status=SchoolSupportAuthorization.Status.AUTHORIZED,
         )
 
     c_guru = Client()
