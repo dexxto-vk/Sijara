@@ -422,16 +422,25 @@ def main() -> int:
                 required_selectors=["#chkTrained", "#chkFeasible", "#chkCapacity", "#selCounselor"],
                 required_texts=["Otorisasi Pendampingan Guru BK", "Guru BK E2E"],
             )
-            d_desk.find_element(By.ID, "chkTrained").click()
-            d_desk.find_element(By.ID, "chkFeasible").click()
-            d_desk.find_element(By.ID, "chkCapacity").click()
-            sel = Select(d_desk.find_element(By.ID, "selCounselor"))
+            for chk_id in ("chkTrained", "chkFeasible", "chkCapacity"):
+                chk_el = d_desk.find_element(By.ID, chk_id)
+                d_desk.execute_script("arguments[0].scrollIntoView({block: 'center'});", chk_el)
+                time.sleep(0.1)
+                chk_el.click()
+            sel_el = d_desk.find_element(By.ID, "selCounselor")
+            d_desk.execute_script("arguments[0].scrollIntoView({block: 'center'});", sel_el)
+            sel = Select(sel_el)
             for opt in sel.options:
                 if "guru_e2e@sijara.local" in opt.text:
                     sel.select_by_visible_text(opt.text)
                     break
-            d_desk.find_element(By.NAME, "sanitized_guidance_notes").send_keys("Panduan E2E khusus Guru A.")
-            d_desk.find_element(By.CSS_SELECTOR, "form[action*='otorisasi-sekolah'] button[type='submit']").click()
+            notes_el = d_desk.find_element(By.NAME, "sanitized_guidance_notes")
+            d_desk.execute_script("arguments[0].scrollIntoView({block: 'center'});", notes_el)
+            notes_el.send_keys("Panduan E2E khusus Guru A.")
+            submit_el = d_desk.find_element(By.CSS_SELECTOR, "form[action*='otorisasi-sekolah'] button[type='submit']")
+            d_desk.execute_script("arguments[0].scrollIntoView({block: 'center'});", submit_el)
+            time.sleep(0.1)
+            submit_el.click()
             time.sleep(0.5)
             assert "Panduan E2E khusus Guru A." in d_desk.page_source
             p_cd = OUT_DIR / "16_case_detail_guru_bk_auth_desktop.png"
