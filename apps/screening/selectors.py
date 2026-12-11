@@ -68,8 +68,10 @@ def authorized_teacher_case_ids(user) -> set:
         ).values_list("case_id", flat=True)
     )
 
-    # Cases explicitly assigned to ANOTHER counselor (active OR returned/closed) are NOT visible
-    # to unassigned same-school peers via generic school docs, preventing visibility widening on return.
+    # Cases explicitly assigned to ANOTHER counselor (active OR returned/closed) OR previously assigned
+    # to THIS user with an inactive/returned/revoked authorization (and no current active re-assignment)
+    # are NOT visible via generic school docs/follow-ups, preventing both peer widening AND stale access
+    # for the former counselor after return/revocation.
     other_assigned_case_ids = set(
         SchoolSupportAuthorization.objects.filter(
             school_id__in=school_ids,
@@ -78,6 +80,21 @@ def authorized_teacher_case_ids(user) -> set:
         .exclude(assigned_school_counselor=user)
         .values_list("case_id", flat=True)
     )
+    inactive_self_auth_case_ids = set(
+        SchoolSupportAuthorization.objects.filter(
+            school_id__in=school_ids,
+            assigned_school_counselor=user,
+        )
+        .exclude(
+            status__in=[
+                SchoolSupportAuthorization.Status.AUTHORIZED,
+                SchoolSupportAuthorization.Status.MONITORING,
+            ]
+        )
+        .exclude(case_id__in=my_auth_case_ids)
+        .values_list("case_id", flat=True)
+    )
+    excluded_generic_case_ids = other_assigned_case_ids | inactive_self_auth_case_ids
 
     doc_case_ids = set(
         CaseDocument.objects.filter(
@@ -87,7 +104,7 @@ def authorized_teacher_case_ids(user) -> set:
             is_sanitized_school_copy=True,
             is_current=True,
         )
-        .exclude(case_id__in=other_assigned_case_ids)
+        .exclude(case_id__in=excluded_generic_case_ids)
         .values_list("case_id", flat=True)
     )
     fu_case_ids = set(
@@ -96,7 +113,7 @@ def authorized_teacher_case_ids(user) -> set:
             case__school_id__in=school_ids,
             visibility=Visibility.AUTHORIZED_SCHOOL_VIEW,
         )
-        .exclude(case_id__in=other_assigned_case_ids)
+        .exclude(case_id__in=excluded_generic_case_ids)
         .values_list("case_id", flat=True)
     )
     return my_auth_case_ids | doc_case_ids | fu_case_ids

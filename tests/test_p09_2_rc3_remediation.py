@@ -1241,3 +1241,168 @@ def test_codex_recheck_guru_bk_mixed_case_renders_school_copy_auth_and_multiple_
         # Internal descriptions MUST NEVER leak
         for secret in ("Rahasia internal 1", "Rahasia internal 2", "Rahasia internal 3", "Rahasia internal 4"):
             assert secret not in body
+
+
+@pytest.mark.django_db
+def test_opus_f1_returned_counselor_loses_access_even_with_school_copy_and_followup(tmp_path):
+    """
+    Claude Opus F1:
+    Once the assigned Guru BK (guru_a) returns school support (RETURNED) — even if a sanitized
+    SchoolCopy and AUTHORIZED_SCHOOL_VIEW FollowUpRecord exist on the case — BOTH guru_a (former
+    counselor) AND guru_b (unassigned same-school peer) MUST receive ZERO rows and be denied document access.
+    """
+    from apps.cases.services import (
+        authorize_school_support,
+        create_case_from_screening,
+        return_school_support_to_puskesmas,
+    )
+    from apps.documentation.models import FollowUpRecord, Visibility
+    from apps.documentation.services import can_access_document, create_authorized_school_copy
+    from apps.screening.selectors import authorized_teacher_case_ids, visible_teacher_results_sanitized
+
+    _, pj_keswa, nakes, guru_a, guru_b, _, school_a, _, period, _ = _setup_rc3_env()
+
+    priv_dir = tmp_path / "priv_opus_f1"
+    priv_dir.mkdir()
+    with override_settings(PRIVATE_STORAGE_ROOT=priv_dir):
+        p = create_participant_with_enrollment(
+            actor=nakes, full_name="Siswa Rujuk Balik F1", school=school_a, grade=8, dob=datetime.date(2012, 5, 10)
+        )
+        scr = record_screening_encounter(
+            actor=nakes,
+            participant=p,
+            school=school_a,
+            period=period,
+            screening_date=datetime.date(2026, 6, 15),
+            raw_responses={"q1": "Ya", "q2": "Ya", "q3": "Ya", "q4": "Tidak", "q5": "Tidak", "q6": "Tidak"},
+            consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+            respondent_type=ScreeningRecord.RespondentType.SELF,
+        )
+        case = create_case_from_screening(actor=nakes, screening=scr)
+        auth = authorize_school_support(
+            actor=pj_keswa,
+            case=case,
+            guru_bk_trained_by_puskesmas=True,
+            puskesmas_feasibility_assessed=True,
+            school_capacity_verified=True,
+            assigned_school_counselor=guru_a,
+            sanitized_guidance_notes="Pendampingan awal F1",
+        )
+        doc = create_authorized_school_copy(
+            actor=pj_keswa,
+            case=case,
+            reason="Salinan koordinasi F1",
+            summary_text="Dokumen sekolah F1",
+        )
+        FollowUpRecord.objects.create(
+            case=case,
+            activity_type=FollowUpRecord.ActivityType.SCHOOL_COORDINATION,
+            description="Catatan klinis rahasia F1",
+            visibility=Visibility.AUTHORIZED_SCHOOL_VIEW,
+            school_summary="Ringkasan FU F1",
+            created_by=pj_keswa,
+        )
+
+        # Before return: guru_a has access; guru_b does not
+        assert case.id in authorized_teacher_case_ids(guru_a)
+        assert can_access_document(user=guru_a, doc=doc) is True
+        assert case.id not in authorized_teacher_case_ids(guru_b)
+
+        # Return to Puskesmas -> status becomes RETURNED
+        return_school_support_to_puskesmas(
+            actor=guru_a,
+            authorization=auth,
+            reason="Perlu evaluasi klinis lanjutan di Puskesmas",
+        )
+
+        # After return: BOTH former counselor (guru_a) AND peer (guru_b) MUST have ZERO access
+        assert case.id not in authorized_teacher_case_ids(guru_a)
+        assert case.id not in authorized_teacher_case_ids(guru_b)
+        assert visible_teacher_results_sanitized(guru_a) == []
+        assert visible_teacher_results_sanitized(guru_b) == []
+        assert can_access_document(user=guru_a, doc=doc) is False
+        assert can_access_document(user=guru_b, doc=doc) is False
+
+        client = Client()
+        client.force_login(guru_a)
+        resp = client.get("/guru/indikator-risiko/")
+        assert resp.status_code == 200
+        body = resp.content.decode("utf-8")
+        assert "Siswa Rujuk Balik F1" not in body
+        assert "Dokumen sekolah F1" not in body
+        assert "Ringkasan FU F1" not in body
+
+
+@pytest.mark.django_db
+def test_opus_f2_authorized_q8_q11_notifies_pj_keswa_on_manual_and_bulk_import():
+    """
+    Claude Opus F2:
+    When Q7-Q11 IS authorized (supplemental_module_approved=True AND supplemental_indicators_approved=True),
+    critical Q8-Q11='Ya' responses MUST emit both RiskIndicator AND immediate PJ_KESWA Notification
+    on BOTH manual scoring and bulk import.
+    """
+    import csv
+    import io
+
+    from apps.imports.models import ImportBatch
+    from apps.imports.services.committers import commit_import_batch
+    from apps.imports.services.staging import stage_import_batch
+    from apps.notifications.models import Notification
+    from apps.screening.models import RiskIndicator
+
+    admin, pj_keswa, nakes, _, _, _, school_a, _, period, algo = _setup_rc3_env()
+    algo.supplemental_module_approved = True
+    algo.save(update_fields=["supplemental_module_approved"])
+
+    # 1. Manual scoring with authorized Q8='Ya'
+    p_manual = create_participant_with_enrollment(
+        actor=nakes, full_name="Remaja Q8 Manual Auth", school=school_a, grade=8, dob=datetime.date(2012, 5, 10)
+    )
+    scr_manual = record_screening_encounter(
+        actor=nakes,
+        participant=p_manual,
+        school=school_a,
+        period=period,
+        screening_date=datetime.date(2026, 6, 15),
+        raw_responses={
+            "q1": "Tidak", "q2": "Tidak", "q3": "Tidak",
+            "q4": "Tidak", "q5": "Tidak", "q6": "Tidak",
+            "q8": "Ya",
+        },
+        consent_status=ScreeningRecord.ConsentStatus.OBTAINED,
+        respondent_type=ScreeningRecord.RespondentType.SELF,
+        supplemental_indicators_approved=True,
+    )
+    assert RiskIndicator.objects.filter(screening=scr_manual, question_code="q8").exists()
+    assert Notification.objects.filter(
+        recipient=pj_keswa,
+        category=Notification.Category.CASE_REVIEW_REQUIRED,
+        message__contains=scr_manual.screening_code,
+    ).exists()
+
+    # 2. Bulk import with authorized Q9='Ya'
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow([
+        "nama", "nik", "tanggal lahir", "sekolah", "kelas", "tanggal skrining",
+        "persetujuan", "jenis responden", "q1", "q2", "q3", "q4", "q5", "q6", "q9",
+    ])
+    w.writerow([
+        "Remaja Q9 Impor Auth", "3174060101129901", "10/05/2012", school_a.name, "8", "15/06/2026",
+        "Bersedia", "SELF", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Ya",
+    ])
+    batch = stage_import_batch(
+        actor=admin,
+        dataset_type=ImportBatch.DatasetType.SCREENING_RESULTS,
+        file_bytes=buf.getvalue().encode("utf-8"),
+        file_name="opus_f2_auth_q9.csv",
+        period=period,
+    )
+    commit_import_batch(actor=admin, batch=batch, supplemental_indicators_approved=True)
+    scr_imp = ScreeningRecord.objects.get(participant__full_name="Remaja Q9 Impor Auth")
+    assert RiskIndicator.objects.filter(screening=scr_imp, question_code="q9").exists()
+    assert Notification.objects.filter(
+        recipient=pj_keswa,
+        category=Notification.Category.CASE_REVIEW_REQUIRED,
+        message__contains=scr_imp.screening_code,
+    ).exists()

@@ -796,20 +796,30 @@ def score_screening_record(
             },
         )
 
-    # P09-03: Even when Q7-Q11 is not authorized to emit RiskIndicator rows, alert PJ Keswa through
-    # the authorized internal safety channel if critical safety items (Q8-Q11) were answered 'Ya'.
-    if not supplemental_authorized and any(f["question_code"] in {"q8", "q9", "q10", "q11"} for f in evaluated["flags"]):
+    # P09-03 + Opus F2: Always alert PJ Keswa through the authorized internal safety channel when
+    # critical safety items (Q8-Q11) are answered 'Ya' — BOTH when Q7-Q11 is authorized (IMMEDIATE_SAFETY_REVIEW)
+    # AND when it is not yet authorized (manual safety review).
+    if any(f["question_code"] in {"q8", "q9", "q10", "q11"} for f in evaluated["flags"]):
         from apps.notifications.models import Notification
         from apps.notifications.services import notify_role
 
+        if supplemental_authorized:
+            alert_title = f"Indikator Keselamatan Segera Q8-Q11 ({screening.screening_code})"
+            alert_message = (
+                f"Indikator keselamatan prioritas segera (Q8-Q11) terdeteksi pada {screening.screening_code}; "
+                "mohon peninjauan dan tindak lanjut klinis segera oleh PJ Keswa sesuai SOP."
+            )
+        else:
+            alert_title = f"Peninjauan Keselamatan Manual Diperlukan ({screening.screening_code})"
+            alert_message = (
+                f"Respons indikator tambahan terdeteksi pada {screening.screening_code} namun modul Q7-Q11 "
+                "belum memiliki persetujuan ganda; mohon peninjauan keselamatan langsung oleh PJ Keswa sesuai SOP."
+            )
         notify_role(
             role=User.Role.PJ_KESWA,
             category=Notification.Category.CASE_REVIEW_REQUIRED,
-            title=f"Peninjauan Keselamatan Manual Diperlukan ({screening.screening_code})",
-            message=(
-                f"Respons indikator tambahan terdeteksi pada {screening.screening_code} namun modul Q7-Q11 "
-                "belum memiliki persetujuan ganda; mohon peninjauan keselamatan langsung oleh PJ Keswa sesuai SOP."
-            ),
+            title=alert_title,
+            message=alert_message,
             action_url="/skrining/hasil/",
         )
 
