@@ -496,7 +496,8 @@ def commit_import_batch(
             new_results: list[ScreeningResult] = []
             new_risks: list[RiskIndicator] = []
             new_executions: list[ScoringExecution] = []
-            safety_alert_codes: list[str] = []
+            authorized_safety_codes: list[str] = []
+            unauthorized_safety_codes: list[str] = []
 
             for code, row in zip(scr_codes, active_rows, strict=True):
                 nd = row.normalized_data
@@ -639,12 +640,14 @@ def commit_import_batch(
                             )
                         )
 
-                    # P09-03: Preserve internal safety escalation to PJ Keswa for critical Q8-Q11 'Ya'
-                    # responses even when supplemental_authorized is False during bulk import.
-                    if not supp_authorized and any(
-                        f["question_code"] in {"q8", "q9", "q10", "q11"} for f in evaluated["flags"]
-                    ):
-                        safety_alert_codes.append(scr.screening_code)
+                    # P09-03 + Opus F2: Always preserve internal safety escalation to PJ Keswa for critical
+                    # Q8-Q11 'Ya' responses during bulk import — BOTH when supplemental_authorized is True
+                    # (IMMEDIATE_SAFETY_REVIEW) AND when it is False (manual safety review).
+                    if any(f["question_code"] in {"q8", "q9", "q10", "q11"} for f in evaluated["flags"]):
+                        if supp_authorized:
+                            authorized_safety_codes.append(scr.screening_code)
+                        else:
+                            unauthorized_safety_codes.append(scr.screening_code)
 
                     scr.verification_status = (
                         ScreeningRecord.VerificationStatus.VERIFIED
@@ -683,7 +686,7 @@ def commit_import_batch(
                 RiskIndicator.objects.bulk_create(new_risks, batch_size=500)
             if new_executions:
                 ScoringExecution.objects.bulk_create(new_executions, batch_size=500)
-            if safety_alert_codes:
+            if authorized_safety_codes or unauthorized_safety_codes:
                 from apps.accounts.models import User
                 from apps.notifications.models import Notification
                 from apps.notifications.services import notify_role
@@ -691,26 +694,38 @@ def commit_import_batch(
                 # Never truncate critical Q8-Q11 screening codes (respecting Notification.message 300-char cap);
                 # chunk into 5-code notifications so PJ Keswa can identify every single flagged record in the batch.
                 chunk_size = 5
-                total_alerts = len(safety_alert_codes)
-                chunks = [
-                    safety_alert_codes[i : i + chunk_size]
-                    for i in range(0, total_alerts, chunk_size)
-                ]
-                total_chunks = len(chunks)
-                for idx, chunk in enumerate(chunks, start=1):
-                    part_label = f" ({idx}/{total_chunks})" if total_chunks > 1 else ""
-                    codes_text = ", ".join(chunk)
-                    notify_role(
-                        role=User.Role.PJ_KESWA,
-                        category=Notification.Category.CASE_REVIEW_REQUIRED,
-                        title=f"Peninjauan Keselamatan Manual ({batch.batch_code}){part_label}",
-                        message=(
-                            f"Q8-Q11 'Ya' pada {total_alerts} skrining impor {batch.batch_code} "
-                            f"(modul Q7-Q11 belum disetujui){part_label}: {codes_text}. "
-                            "Mohon tinjau langsung sesuai SOP."
-                        ),
-                        action_url="/skrining/hasil/",
-                    )
+                for is_auth_group, code_list in (
+                    (True, authorized_safety_codes),
+                    (False, unauthorized_safety_codes),
+                ):
+                    if not code_list:
+                        continue
+                    total_alerts = len(code_list)
+                    chunks = [code_list[i : i + chunk_size] for i in range(0, total_alerts, chunk_size)]
+                    total_chunks = len(chunks)
+                    for idx, chunk in enumerate(chunks, start=1):
+                        part_label = f" ({idx}/{total_chunks})" if total_chunks > 1 else ""
+                        codes_text = ", ".join(chunk)
+                        if is_auth_group:
+                            title = f"Indikator Keselamatan Segera Q8-Q11 ({batch.batch_code}){part_label}"
+                            msg = (
+                                f"Q8-Q11 prioritas segera pada {total_alerts} skrining impor {batch.batch_code}"
+                                f"{part_label}: {codes_text}. Mohon tindak lanjut klinis segera sesuai SOP."
+                            )
+                        else:
+                            title = f"Peninjauan Keselamatan Manual ({batch.batch_code}){part_label}"
+                            msg = (
+                                f"Q8-Q11 'Ya' pada {total_alerts} skrining impor {batch.batch_code} "
+                                f"(modul Q7-Q11 belum disetujui){part_label}: {codes_text}. "
+                                "Mohon tinjau langsung sesuai SOP."
+                            )
+                        notify_role(
+                            role=User.Role.PJ_KESWA,
+                            category=Notification.Category.CASE_REVIEW_REQUIRED,
+                            title=title,
+                            message=msg,
+                            action_url="/skrining/hasil/",
+                        )
             created_screenings_count = len(new_screenings)
 
         # Step 4B: Individual Targets
